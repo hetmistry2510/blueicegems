@@ -1,0 +1,9 @@
+.git
+.claude
+.vscode
+node_modules
+backend
+*.md
+docker-compose*.yml
+.env
+.env.*

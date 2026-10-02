@@ -1,0 +1,93 @@
+// =============================================================
+// Auth middleware (Fastify plugin)
+//   - Extracts JWT from Authorization: Bearer <token>
+//   - Verifies via Supabase
+//   - Loads role + permissions
+//   - Adds request.user and request.requireAuth() / request.requirePermission()
+// =============================================================
+import fp from "fastify-plugin";
+import { serviceClient, getUserContext } from "../supabase.js";
+import config from "../config.js";
+
+// Synthetic dev-only Owner used when DEV_ALLOW_UNAUTH=true and no JWT is sent.
+// Has roleId="owner" so requirePermission() short-circuits via the Owner override.
+const DEV_OWNER = {
+  id: "00000000-0000-0000-0000-000000000000",
+  code: "DEV",
+  name: "Dev Owner",
+  email: "dev@local",
+  roleId: "owner",
+  roleName: "Owner",
+  departmentId: null,
+  permissions: [],
+  hourlyCost: 0,
+  isDev: true,
+  token: null,
+};
+
+async function plugin(fastify) {
+  fastify.decorateRequest("user", null);
+
+  fastify.addHook("preHandler", async (request) => {
+    const header = request.headers.authorization;
+
+    // No JWT — fall back to dev-only synthetic owner if allowed
+    if (!header || !header.startsWith("Bearer ")) {
+      if (!config.isProd && config.devAllowUnauth) {
+        request.user = DEV_OWNER;
+      }
+      return;
+    }
+
+    const token = header.slice(7);
+    try {
+      const { data, error } = await serviceClient.auth.getUser(token);
+      if (error || !data?.user) return;
+      const ctx = await getUserContext(data.user.id);
+      if (!ctx) return;
+      request.user = { ...ctx, token, supabaseUser: data.user };
+    } catch (err) {
+      request.log.warn({ err }, "auth: jwt verification failed");
+    }
+  });
+
+  // Force-401 helper used by protected routes.
+  fastify.decorateRequest("requireAuth", function () {
+    if (!this.user) {
+      const e = new Error("Authentication required");
+      e.statusCode = 401;
+      e.code = "unauthenticated";
+      throw e;
+    }
+    return this.user;
+  });
+
+  // Permission check helper. Pass one or many keys; throws 403 if user lacks all.
+  // Owner role always has every permission (matches the seeded role_permissions).
+  fastify.decorateRequest("requirePermission", function (...keys) {
+    const u = this.requireAuth();
+    if (u.roleId === "owner") return u;
+    const has = keys.every(k => u.permissions.includes(k));
+    if (!has) {
+      const e = new Error(`Missing required permission(s): ${keys.join(", ")}`);
+      e.statusCode = 403;
+      e.code = "forbidden";
+      throw e;
+    }
+    return u;
+  });
+
+  fastify.decorateRequest("requireOwner", function () {
+    const u = this.requireAuth();
+    if (u.roleId !== "owner") {
+      const e = new Error("Owner only");
+      e.statusCode = 403;
+      e.code = "forbidden";
+      throw e;
+    }
+    return u;
+  });
+}
+
+// fastify-plugin marker so decorators leak to parent scope
+export const authPlugin = fp(plugin, { name: "aurum-auth" });

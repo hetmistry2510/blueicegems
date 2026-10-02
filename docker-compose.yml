@@ -1,0 +1,38 @@
+# Aurum ERP — Docker Compose
+#   docker compose up -d --build
+# UI  -> http://localhost:${WEB_PORT:-8200}
+# API -> http://localhost:${WEB_PORT:-8200}/api  (proxied by nginx)
+# All settings live in ./.env
+
+services:
+  api:
+    build:
+      context: ./backend
+    image: aurum-erp-api:latest
+    container_name: aurum-api
+    restart: unless-stopped
+    env_file:
+      - ./.env                  # copy .env.example -> .env first
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+    volumes:
+      - uploads:/app/uploads    # local file fallback (when Spaces is not used)
+    expose:
+      - "8080"
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: aurum-erp-web:latest
+    container_name: aurum-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8200}:80"
+
+volumes:
+  uploads:

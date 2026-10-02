@@ -1,0 +1,469 @@
+// =============================================================
+// Cards + assignees + watchers + labels + comments + checklists + activity + time-logs
+// =============================================================
+import { z } from "zod";
+import { serviceClient, userClient } from "../supabase.js";
+import { notFound, audit, logCardActivity } from "../helpers.js";
+
+export default async function cardsRoutes(fastify) {
+  // -------- LIST --------
+  fastify.get("/", async (req) => {
+    const user = req.requireAuth();
+    const supabase = userClient(user.token);
+    const q = supabase.from("cards").select(`
+      *,
+      assignees:card_assignees(user_id),
+      watchers:card_watchers(user_id)
+    `).eq("archived", false);
+
+    if (req.query.boardId)   q.eq("board_id", req.query.boardId);
+    if (req.query.columnId)  q.eq("column_id", req.query.columnId);
+    if (req.query.assignee)  q.eq("card_assignees.user_id", req.query.assignee);
+    if (req.query.priority)  q.eq("priority", req.query.priority);
+
+    const { data, error } = await q.order("position", { ascending: true });
+    if (error) throw error;
+    return { cards: data?.map(flatten) ?? [] };
+  });
+
+  // -------- GET ONE (with detail) --------
+  fastify.get("/:id", async (req) => {
+    const user = req.requireAuth();
+    const supabase = userClient(user.token);
+    const { data, error } = await supabase.from("cards").select(`
+      *,
+      assignees:card_assignees(user_id),
+      watchers:card_watchers(user_id),
+      comments:card_comments(*),
+      checklists:card_checklists(*, items:card_checklist_items(*)),
+      time_logs:card_time_logs(*)
+    `).eq("id", req.params.id).single();
+    if (error || !data) throw notFound("Card not found");
+    return flatten(data);
+  });
+
+  // -------- CREATE (quick-add) --------
+  fastify.post("/", async (req) => {
+    const user = req.requirePermission("create_cards");
+    const schema = z.object({
+      boardId: z.string().uuid(),
+      columnId: z.string().uuid(),
+      title: z.string().min(1),
+      description: z.string().optional(),
+      clientId: z.string().uuid().nullable().optional(),
+      priority: z.enum(["low","medium","high","urgent"]).default("medium"),
+      metal: z.string().optional(),
+      icon: z.string().optional(),
+      labels: z.array(z.string()).optional(),
+      budget: z.number().optional(),
+      dueDate: z.string().optional(),
+      estimateHours: z.number().optional(),
+      diamondType: z.string().optional(),
+      gemstone: z.string().optional(),
+      size: z.string().optional(),
+      opportunityPct: z.number().int().min(0).max(100).optional(),
+      assignees: z.array(z.string().uuid()).optional(),
+    });
+    const body = schema.parse(req.body);
+
+    // Auto-generate human code based on board (DES, PRD, MKT, etc.)
+    const { data: board } = await serviceClient.from("boards").select("name, icon").eq("id", body.boardId).single();
+    const prefix = (board?.name ?? "CARD").split(/[\s-]/)[0].slice(0,3).toUpperCase();
+    const { data: maxCode } = await serviceClient.from("cards")
+      .select("code").like("code", `${prefix}-%`)
+      .order("code", { ascending: false }).limit(1);
+    const lastNum = maxCode?.[0]?.code ? parseInt(maxCode[0].code.split("-")[1] ?? "100", 10) : 100;
+    const code = `${prefix}-${lastNum + 1}`;
+
+    // Next position in target column
+    const { data: tail } = await serviceClient.from("cards")
+      .select("position").eq("column_id", body.columnId)
+      .order("position", { ascending: false }).limit(1);
+    const nextPos = (tail?.[0]?.position ?? -1) + 1;
+
+    const { data: card, error } = await serviceClient.from("cards").insert({
+      code,
+      board_id:        body.boardId,
+      column_id:       body.columnId,
+      title:           body.title,
+      description:     body.description,
+      client_id:       body.clientId,
+      priority:        body.priority,
+      metal:           body.metal,
+      icon:            body.icon ?? board?.icon ?? "💎",
+      labels:          body.labels ?? [],
+      budget:          body.budget,
+      due_date:        body.dueDate ?? null,
+      diamond_type:    body.diamondType,
+      gemstone:        body.gemstone,
+      size:            body.size,
+      estimate_hours:  body.estimateHours ?? 0,
+      opportunity_pct: body.opportunityPct ?? 0,
+      position:        nextPos,
+      created_by:      user.id,
+    }).select().single();
+    if (error) throw error;
+
+    if (body.assignees?.length) {
+      await serviceClient.from("card_assignees").insert(
+        body.assignees.map(uid => ({ card_id: card.id, user_id: uid }))
+      );
+    }
+    await logCardActivity({ cardId: card.id, actorId: user.id, action: "card_created", meta: { code } });
+    return card;
+  });
+
+  // -------- UPDATE --------
+  fastify.patch("/:id", async (req) => {
+    const user = req.requireAuth();
+    const schema = z.object({
+      title: z.string().optional(),
+      description: z.string().optional(),
+      priority: z.enum(["low","medium","high","urgent"]).optional(),
+      column_id: z.string().uuid().optional(),
+      labels: z.array(z.string()).optional(),
+      metal: z.string().optional(),
+      budget: z.number().nullable().optional(),
+      final_price: z.number().nullable().optional(),
+      due_date: z.string().nullable().optional(),
+      diamond_type: z.string().optional(),
+      gemstone: z.string().optional(),
+      size: z.string().optional(),
+      estimate_hours: z.number().optional(),
+      opportunity_pct: z.number().int().min(0).max(100).optional(),
+      cover_file_id: z.string().uuid().nullable().optional(),
+      voiceNoteFileId: z.string().uuid().nullable().optional(),
+      // Added for migration 0002 — approval workflow persistence. Without
+      // these, every Owner/Sales approve/reject was rejected by this schema
+      // with "Unrecognized key(s)" even though the columns exist in the DB,
+      // so the decision only ever lived in memory/localStorage and reverted
+      // on refresh.
+      approval_status: z.enum(["pending", "approved", "rejected"]).nullable().optional(),
+      rejection_reason: z.string().nullable().optional(),
+      // Optional friendly label for the activity log (not stored as a column)
+      _activity: z.string().optional(),
+    }).strict();
+    const body = schema.parse(req.body);
+    const { _activity, voiceNoteFileId, ...patch } = body;
+    if (voiceNoteFileId !== undefined) patch.voice_note_file_id = voiceNoteFileId;
+    const { data, error } = await serviceClient.from("cards")
+      .update(patch).eq("id", req.params.id).select().single();
+    if (error) throw error;
+    // Infer a specific, truthful label from whichever fields were actually
+    // patched when the caller didn't supply one — covers cases like
+    // changing the cover photo or voice note, where the frontend only ever
+    // sends { cover_file_id } / { voice_note_file_id } with no _activity,
+    // which previously fell through to a generic, unhelpful "card_updated".
+    let inferredAction = _activity;
+    if (!inferredAction) {
+      const keys = Object.keys(patch);
+      if (keys.length === 1 && keys[0] === "cover_file_id") {
+        inferredAction = patch.cover_file_id ? "cover_photo_changed" : "cover_photo_removed";
+      } else if (keys.length === 1 && keys[0] === "voice_note_file_id") {
+        inferredAction = patch.voice_note_file_id ? "voice_note_added" : "voice_note_removed";
+      } else if (keys.length === 1 && keys[0] === "column_id") {
+        inferredAction = "status_changed";
+      } else if (keys.length === 1 && keys[0] === "priority") {
+        inferredAction = "priority_changed";
+      } else if (keys.includes("archived")) {
+        inferredAction = patch.archived ? "card_archived" : "card_unarchived";
+      }
+    }
+    await logCardActivity({
+      cardId: data.id, actorId: user.id,
+      action: inferredAction || "card_updated",
+      meta: patch,
+    });
+    return data;
+  });
+
+  // -------- DELETE --------
+  fastify.delete("/:id", async (req) => {
+    const user = req.requirePermission("delete_cards");
+    await serviceClient.from("cards").delete().eq("id", req.params.id);
+    await audit({ actorId: user.id, action: "card_deleted", entityType: "card", entityId: req.params.id });
+    return { ok: true };
+  });
+
+  // -------- ARCHIVE / UNARCHIVE --------
+  fastify.post("/:id/archive", async (req) => {
+    const user = req.requireAuth();
+    await serviceClient.from("cards").update({ archived: true }).eq("id", req.params.id);
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "card_archived" });
+    return { ok: true };
+  });
+  fastify.post("/:id/unarchive", async (req) => {
+    const user = req.requireAuth();
+    await serviceClient.from("cards").update({ archived: false }).eq("id", req.params.id);
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "card_unarchived" });
+    return { ok: true };
+  });
+
+  // -------- MOVE (board + column + position) --------
+  fastify.post("/:id/move", async (req) => {
+    const user = req.requireAuth();
+    const schema = z.object({
+      boardId:  z.string().uuid().optional(),
+      columnId: z.string().uuid(),
+      position: z.number().int().optional(),
+    });
+    const body = schema.parse(req.body);
+    let position = body.position;
+    if (position == null) {
+      const { data: tail } = await serviceClient.from("cards")
+        .select("position").eq("column_id", body.columnId)
+        .order("position", { ascending: false }).limit(1);
+      position = (tail?.[0]?.position ?? -1) + 1;
+    }
+    const patch = { column_id: body.columnId, position };
+    if (body.boardId) patch.board_id = body.boardId;
+    const { data, error } = await serviceClient.from("cards")
+      .update(patch).eq("id", req.params.id).select().single();
+    if (error) throw error;
+    await logCardActivity({ cardId: data.id, actorId: user.id, action: "card_moved", meta: { columnId: body.columnId, boardId: body.boardId } });
+    return data;
+  });
+
+  // -------- DUPLICATE --------
+  fastify.post("/:id/duplicate", async (req) => {
+    const user = req.requirePermission("create_cards");
+    const { data: src } = await serviceClient.from("cards").select("*").eq("id", req.params.id).single();
+    if (!src) throw notFound();
+    const { code, id, created_at, updated_at, ...rest } = src;
+    const { data: maxCode } = await serviceClient.from("cards")
+      .select("code").like("code", `${code.split("-")[0]}-%`).order("code", { ascending: false }).limit(1);
+    const num = maxCode?.[0]?.code ? parseInt(maxCode[0].code.split("-")[1], 10) + 1 : 1000;
+    const newCode = `${code.split("-")[0]}-${num}`;
+    const { data: copy, error } = await serviceClient.from("cards").insert({
+      ...rest, code: newCode, title: rest.title + " (copy)", created_by: user.id,
+    }).select().single();
+    if (error) throw error;
+    return copy;
+  });
+
+  // -------- ASSIGNEES --------
+  fastify.post("/:id/assignees/:userId", async (req) => {
+    const user = req.requireAuth();
+    await serviceClient.from("card_assignees")
+      .upsert({ card_id: req.params.id, user_id: req.params.userId }, { onConflict: "card_id,user_id" });
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "assignee_added", meta: { userId: req.params.userId } });
+    return { ok: true };
+  });
+
+  fastify.delete("/:id/assignees/:userId", async (req) => {
+    const user = req.requireAuth();
+    await serviceClient.from("card_assignees").delete()
+      .eq("card_id", req.params.id).eq("user_id", req.params.userId);
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "assignee_removed", meta: { userId: req.params.userId } });
+    return { ok: true };
+  });
+
+  // -------- WATCHERS --------
+  // Self watch/unwatch
+  fastify.post("/:id/watch", async (req) => {
+    const user = req.requireAuth();
+    await serviceClient.from("card_watchers")
+      .upsert({ card_id: req.params.id, user_id: user.id }, { onConflict: "card_id,user_id" });
+    return { ok: true, watching: true };
+  });
+  fastify.delete("/:id/watch", async (req) => {
+    const user = req.requireAuth();
+    await serviceClient.from("card_watchers").delete()
+      .eq("card_id", req.params.id).eq("user_id", user.id);
+    return { ok: true, watching: false };
+  });
+
+  // Add/remove ANY user as a watcher (staff with edit rights, or owner)
+  fastify.post("/:id/watchers/:userId", async (req) => {
+    const user = req.requirePermission("edit_cards");
+    await serviceClient.from("card_watchers")
+      .upsert({ card_id: req.params.id, user_id: req.params.userId }, { onConflict: "card_id,user_id" });
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "watcher_added", meta: { userId: req.params.userId } });
+    return { ok: true };
+  });
+  fastify.delete("/:id/watchers/:userId", async (req) => {
+    const user = req.requirePermission("edit_cards");
+    await serviceClient.from("card_watchers").delete()
+      .eq("card_id", req.params.id).eq("user_id", req.params.userId);
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "watcher_removed", meta: { userId: req.params.userId } });
+    return { ok: true };
+  });
+
+  // Add the CLIENT (their login user) as a watcher so they can trace progress.
+  // Resolves the client's auth user via client_sub_users and also notifies them.
+  fastify.post("/:id/client-watch", async (req) => {
+    const user = req.requirePermission("edit_cards");
+    const { on } = z.object({ on: z.boolean().default(true) }).parse(req.body || {});
+    const { data: card } = await serviceClient.from("cards")
+      .select("id, code, title, client_id").eq("id", req.params.id).single();
+    if (!card || !card.client_id) throw notFound("Card has no client");
+    // Find a client login user
+    const { data: sub } = await serviceClient.from("client_sub_users")
+      .select("auth_user_id").eq("client_id", card.client_id).not("auth_user_id", "is", null)
+      .limit(1).maybeSingle();
+    if (!sub?.auth_user_id) {
+      return { ok: false, reason: "no_client_login", message: "This client has no portal login to attach." };
+    }
+    if (on) {
+      await serviceClient.from("card_watchers")
+        .upsert({ card_id: card.id, user_id: sub.auth_user_id }, { onConflict: "card_id,user_id" });
+      await serviceClient.from("notifications").insert({
+        user_id: sub.auth_user_id, level: "info",
+        body: `You're now tracking ${card.code} — ${card.title}.`,
+      });
+    } else {
+      await serviceClient.from("card_watchers").delete()
+        .eq("card_id", card.id).eq("user_id", sub.auth_user_id);
+    }
+    await logCardActivity({ cardId: card.id, actorId: user.id, action: on ? "client_watch_added" : "client_watch_removed" });
+    return { ok: true, clientUserId: sub.auth_user_id };
+  });
+
+  // -------- LABELS (stored as text[] on the card) --------
+  fastify.post("/:id/labels", async (req) => {
+    const user = req.requireAuth();
+    const { label } = z.object({ label: z.string().min(1) }).parse(req.body);
+    const { data: c } = await serviceClient.from("cards").select("labels").eq("id", req.params.id).single();
+    if (!c) throw notFound();
+    const labels = Array.from(new Set([...(c.labels ?? []), label]));
+    await serviceClient.from("cards").update({ labels }).eq("id", req.params.id);
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "label_added", meta: { label } });
+    return { labels };
+  });
+  fastify.delete("/:id/labels/:label", async (req) => {
+    const user = req.requireAuth();
+    const { data: c } = await serviceClient.from("cards").select("labels").eq("id", req.params.id).single();
+    if (!c) throw notFound();
+    const labels = (c.labels ?? []).filter(l => l !== req.params.label);
+    await serviceClient.from("cards").update({ labels }).eq("id", req.params.id);
+    return { labels };
+  });
+
+  // -------- COMMENTS --------
+  fastify.post("/:id/comments", async (req) => {
+    const user = req.requireAuth();
+    const { body } = z.object({ body: z.string().min(1) }).parse(req.body);
+    const { data, error } = await serviceClient.from("card_comments").insert({
+      card_id: req.params.id,
+      author_id: user.id,
+      author_kind: user.roleId === "client" ? "client" : "staff",
+      body,
+    }).select().single();
+    if (error) throw error;
+    await logCardActivity({
+      cardId: req.params.id, actorId: user.id, action: "comment_added",
+      meta: { commentId: data.id, preview: body.length > 80 ? body.slice(0, 80) + "…" : body },
+    });
+    return data;
+  });
+
+  fastify.delete("/:id/comments/:commentId", async (req) => {
+    const user = req.requireAuth();
+    const { data: existing } = await serviceClient.from("card_comments").select("author_id").eq("id", req.params.commentId).single();
+    if (!existing) throw notFound();
+    if (existing.author_id !== user.id && user.roleId !== "owner") {
+      const e = new Error("Only the author or owner can delete this comment");
+      e.statusCode = 403; throw e;
+    }
+    await serviceClient.from("card_comments").delete().eq("id", req.params.commentId);
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "comment_deleted" });
+    return { ok: true };
+  });
+
+  // -------- CHECKLISTS --------
+  fastify.post("/:id/checklists", async (req) => {
+    const user = req.requireAuth();
+    const { name } = z.object({ name: z.string().min(1) }).parse(req.body);
+    const { data, error } = await serviceClient.from("card_checklists")
+      .insert({ card_id: req.params.id, name }).select().single();
+    if (error) throw error;
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "checklist_added", meta: { name } });
+    return data;
+  });
+
+  fastify.patch("/:id/checklists/:clId", async (req) => {
+    req.requireAuth();
+    const patch = z.object({ name: z.string().optional() }).strict().parse(req.body);
+    const { data, error } = await serviceClient.from("card_checklists")
+      .update(patch).eq("id", req.params.clId).select().single();
+    if (error) throw error;
+    return data;
+  });
+
+  fastify.delete("/:id/checklists/:clId", async (req) => {
+    req.requireAuth();
+    await serviceClient.from("card_checklists").delete().eq("id", req.params.clId);
+    return { ok: true };
+  });
+
+  fastify.post("/:id/checklists/:clId/items", async (req) => {
+    const user = req.requireAuth();
+    const { text } = z.object({ text: z.string().min(1) }).parse(req.body);
+    const { data, error } = await serviceClient.from("card_checklist_items")
+      .insert({ checklist_id: req.params.clId, text }).select().single();
+    if (error) throw error;
+    return data;
+  });
+
+  fastify.patch("/:id/checklists/:clId/items/:itemId", async (req) => {
+    const user = req.requireAuth();
+    const patch = z.object({
+      text: z.string().optional(),
+      done: z.boolean().optional(),
+    }).strict().parse(req.body);
+    if (patch.done !== undefined) {
+      patch.done_by = patch.done ? user.id : null;
+      patch.done_at = patch.done ? new Date().toISOString() : null;
+    }
+    const { data, error } = await serviceClient.from("card_checklist_items")
+      .update(patch).eq("id", req.params.itemId).select().single();
+    if (error) throw error;
+    return data;
+  });
+
+  fastify.delete("/:id/checklists/:clId/items/:itemId", async (req) => {
+    req.requireAuth();
+    await serviceClient.from("card_checklist_items").delete().eq("id", req.params.itemId);
+    return { ok: true };
+  });
+
+  // -------- TIME LOGS --------
+  fastify.post("/:id/time-logs", async (req) => {
+    const user = req.requireAuth();
+    const body = z.object({
+      hours: z.number().positive(),
+      billable: z.boolean().default(true),
+      note: z.string().optional(),
+      logged_at: z.string().optional(),
+    }).parse(req.body);
+    const { data, error } = await serviceClient.from("card_time_logs").insert({
+      card_id: req.params.id,
+      user_id: user.id,
+      hours: body.hours,
+      billable: body.billable,
+      note: body.note,
+      logged_at: body.logged_at,
+    }).select().single();
+    if (error) throw error;
+    await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "time_logged", meta: { hours: body.hours } });
+    return data;
+  });
+
+  // -------- ACTIVITY --------
+  fastify.get("/:id/activity", async (req) => {
+    req.requireAuth();
+    const { data, error } = await serviceClient.from("card_activity")
+      .select("*").eq("card_id", req.params.id).order("created_at", { ascending: false }).limit(200);
+    if (error) throw error;
+    return { activity: data };
+  });
+}
+
+// flatten nested arrays of {user_id} into [uuid, uuid, ...] for the client
+function flatten(card) {
+  return {
+    ...card,
+    assignees: (card.assignees ?? []).map(a => a.user_id),
+    watchers:  (card.watchers ?? []).map(w => w.user_id),
+  };
+}

@@ -1,0 +1,1950 @@
+/* ===========================================
+   Client Portal Module
+   (Renders when role = client; client = Indi Jewels / c1)
+   =========================================== */
+
+// ============================================================
+// Persistence — sub-users & client tasks are prototype-only data
+// (not stored on the backend), so we keep them in localStorage.
+// Without this, both would vanish on every page refresh, AND
+// every time bootstrap.js re-fetches clients from the live API
+// (which always resets subUsers to []).
+// ============================================================
+const CLIENT_SUBUSERS_KEY = "aurum_client_subusers_v1";
+const CLIENT_TASKS_KEY = "aurum_client_tasks_v1";
+
+function _loadJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) {
+    console.warn("[persist] failed to read " + key, e);
+    return fallback;
+  }
+}
+
+// When localStorage is completely full, even tiny writes fail. Free up
+// space by removing card-media entries for cards that no longer exist
+// (leftover from deleted/old test cards), then let the caller retry.
+function _pruneStaleCardMedia() {
+  let removed = 0;
+  try {
+    const validIds = new Set();
+    (DATA.cards || []).forEach(c => {
+      if (c.id) validIds.add(c.id);
+      if (c.dbId) validIds.add(c.dbId);
+    });
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(CLIENT_CARD_MEDIA_PREFIX)) continue;
+      const cardId = key.slice(CLIENT_CARD_MEDIA_PREFIX.length);
+      if (!validIds.has(cardId)) {
+        localStorage.removeItem(key);
+        removed++;
+      }
+    }
+  } catch (e) {
+    console.warn("[persist] failed to prune stale card media", e);
+  }
+  if (removed) console.info(`[persist] freed space by removing ${removed} stale card-media entr${removed === 1 ? "y" : "ies"}`);
+  return removed;
+}
+
+// Last-resort: remove every cached card-media entry (not just orphaned
+// ones), so small critical writes (designer links, approval status) can
+// always succeed even if storage is full of legitimately-still-used media.
+function _clearAllCardMedia() {
+  let removed = 0;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(CLIENT_CARD_MEDIA_PREFIX)) {
+        localStorage.removeItem(key);
+        removed++;
+      }
+    }
+  } catch (e) {
+    console.warn("[persist] failed to clear card media", e);
+  }
+  if (removed) console.info(`[persist] storage still full — cleared all ${removed} cached card-media entries to make room`);
+  return removed;
+}
+
+function _saveJSON(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); return; }
+  catch (e) {
+    if (e && e.name === "QuotaExceededError") {
+      if (_pruneStaleCardMedia() > 0) {
+        try { localStorage.setItem(key, JSON.stringify(value)); return; }
+        catch (e2) { /* still full — fall through to the harder clear below */ }
+      }
+      if (_clearAllCardMedia() > 0) {
+        try { localStorage.setItem(key, JSON.stringify(value)); return; }
+        catch (e3) { console.warn("[persist] failed to write " + key + " even after clearing all card media", e3); return; }
+      }
+    }
+    console.warn("[persist] failed to write " + key, e);
+  }
+}
+
+// One localStorage key PER CARD (instead of one shared key holding every
+// card's media together) — so one card's photo/voice data can never cause
+// another card's save to fail, and a single "too big" card is easy to trim
+// on its own instead of risking the whole combined blob.
+const LEGACY_CLIENT_CARD_MEDIA_KEY = "aurum_client_card_media_v1"; // legacy — migrated away from below
+const CLIENT_CARD_MEDIA_PREFIX = "aurum_client_card_media_v2:";
+
+function _cardMediaKey(cardId) {
+  return CLIENT_CARD_MEDIA_PREFIX + cardId;
+}
+
+function _readCardMediaEntry(cardId) {
+  try {
+    const raw = localStorage.getItem(_cardMediaKey(cardId));
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    console.warn("[persist] failed to read card media for " + cardId, e);
+    return null;
+  }
+}
+
+// ROOT-CAUSE FIX: this used to persist raw base64 dataUrls (cover photo,
+// voice note, attachments, comment attachments) straight into localStorage.
+// A single photo/recording can be several MB as base64, localStorage's
+// total quota is only ~5-10MB, and every card wrote its media TWICE (once
+// under card.id, once under card.dbId) — so a handful of cards could fill
+// the quota outright. Once full, writes for OTHER cards' media silently
+// failed/got trimmed (see _saveCardMediaEntry's fallback chain below),
+// which is what made cover photos/voice notes "disappear after refresh."
+//
+// The fix: localStorage may only ever cache a real, already-uploaded
+// backend URL (a short string) — never a data: URI. Base64 is still fine
+// to hold in the in-memory DATA.cards object for an instant local preview
+// during the current session; it just never gets written to disk here.
+// Once the real upload confirms and the card is patched with its
+// cover_file_id/voice_note_file_id (see voice-order.js), the backend
+// becomes the source of truth via bootstrap.js's mapCards(), and this
+// cache is only a fast-path fallback for the moment right after upload.
+function _persistableMediaValue(value) {
+  if (!value || typeof value !== "string") return null;
+  return value.startsWith("data:") ? null : value;
+}
+function _persistableAttachments(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map(a => (a && a.dataUrl && !a.url) ? { ...a, dataUrl: undefined } : a)
+    .filter(Boolean);
+}
+function _persistableComments(list) {
+  if (!Array.isArray(list)) return [];
+  // Only attachment URLs are worth caching here — comment text/author/time
+  // are already the backend's own data (card_comments), sourced fresh via
+  // mapCards() on every load. Caching the full comment objects duplicated
+  // them forever with no way to shrink as a card accumulated more comments
+  // over its lifetime — a slow leak that eventually refills localStorage
+  // even after the base64 fix. rehydrateClientCardMedia() below only reads
+  // `.attachments` back out, matched by array position, so trimming every
+  // other field is safe as long as the array length/order is preserved.
+  return list.map(cm => ({ attachments: _persistableAttachments(cm && cm.attachments) }));
+}
+
+function persistClientCardMedia(card) {
+  if (!card) return;
+  const entry = {
+    coverImage: _persistableMediaValue(card.coverImage),
+    voiceNote: _persistableMediaValue(card.voiceNote),
+    attachments: _persistableAttachments(card.attachments),
+    comments: _persistableComments(card.comments),
+  };
+  // One write per card, not two — prefer the stable backend id so the
+  // same real card (e.g. client card + its Designer Board mirror, which
+  // share a dbId) converges on a single cache entry instead of drifting.
+  const id = card.dbId || card.id;
+  if (id) _saveCardMediaEntry(id, entry);
+}
+
+// Try to save; if it still doesn't fit (huge recording + image together),
+// prune old/orphaned entries first, then progressively drop the voice note,
+// then the image, rather than losing everything.
+function _saveCardMediaEntry(cardId, entry) {
+  const key = _cardMediaKey(cardId);
+  try {
+    localStorage.setItem(key, JSON.stringify(entry));
+    return;
+  } catch (e) {
+    if (e && e.name === "QuotaExceededError" && _pruneStaleCardMedia() > 0) {
+      try { localStorage.setItem(key, JSON.stringify(entry)); return; }
+      catch (e2) { /* fall through to progressive trimming below */ }
+    }
+    console.warn("[persist] card media too large, dropping voice note for " + cardId, e);
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify({ ...entry, voiceNote: null }));
+    return;
+  } catch (e) {
+    console.warn("[persist] card media still too large, dropping cover image too for " + cardId, e);
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify({ ...entry, voiceNote: null, coverImage: null, attachments: [], comments: entry.comments ? entry.comments.map(cm => ({ ...cm, attachments: [] })) : [] }));
+  } catch (e) {
+    console.warn("[persist] could not persist any card media for " + cardId, e);
+  }
+}
+
+function rehydrateClientCardMedia() {
+  // NOTE: pruning stale entries used to happen right here, but this function
+  // runs BEFORE rehydrateDesignerBoardLinks() has reconstructed the
+  // Designer Board's synthetic "-DES" card copy. At that point the designer
+  // card doesn't exist in DATA.cards yet, so pruning treated its saved
+  // media as orphaned and deleted it — wiping the cover photo/voice note
+  // right before rehydrateDesignerBoardLinks() needed to read it back.
+  // Pruning now happens once, later, from bootstrap.js — after BOTH this
+  // function and rehydrateDesignerBoardLinks() have run — see there.
+
+  // Migrate any old shared-blob entries (from before the per-card key
+  // change above) so cards created before this fix aren't silently dropped.
+  const legacy = _loadJSON(LEGACY_CLIENT_CARD_MEDIA_KEY, null);
+  if (legacy && typeof legacy === "object") {
+    Object.entries(legacy).forEach(([id, entry]) => _saveCardMediaEntry(id, entry));
+    try { localStorage.removeItem(LEGACY_CLIENT_CARD_MEDIA_KEY); } catch (e) {}
+  }
+
+  (DATA.cards || []).forEach(c => {
+    const saved = _readCardMediaEntry(c.id) || (c.dbId && _readCardMediaEntry(c.dbId));
+    if (!saved) return;
+    // Remember what the backend ALREADY supplied before merging, so we know
+    // afterward which parts of `saved` were actually needed vs. dead weight.
+    const backendHadCover = !!c.coverImage;
+    const backendHadVoice = !!c.voiceNote;
+    const backendHadAttachments = Array.isArray(c.attachments) && c.attachments.length > 0;
+
+    // Only fill in what the backend didn't already provide (via mapCards()).
+    // Local storage is a fallback for older/demo data, not a source of
+    // truth to override with — overwriting unconditionally here used to
+    // stomp correctly-fetched cover photos/voice notes/attachments with
+    // whatever a stale local cache happened to hold, making it look like
+    // persistence was still broken even after the backend fix.
+    if (!c.coverImage && typeof saved.coverImage !== "undefined") c.coverImage = saved.coverImage || null;
+    if (!c.voiceNote && typeof saved.voiceNote !== "undefined") c.voiceNote = saved.voiceNote || null;
+    if ((!Array.isArray(c.attachments) || c.attachments.length === 0) && typeof saved.attachments !== "undefined") {
+      c.attachments = Array.isArray(saved.attachments) ? saved.attachments : [];
+    }
+    // Comment attachments aren't stored by the backend yet — merge them
+    // back onto the backend's own comment list by position, only when the
+    // counts still match (avoids misattaching if another session/browser
+    // added comments in between).
+    if (Array.isArray(saved.comments) && Array.isArray(c.comments) && saved.comments.length === c.comments.length) {
+      c.comments = c.comments.map((cm, i) => saved.comments[i]?.attachments?.length
+        ? { ...cm, attachments: saved.comments[i].attachments }
+        : cm);
+    }
+
+    // SELF-PRUNING CACHE: anything the backend already resolved is now dead
+    // weight — keeping it in localStorage forever is exactly how the quota
+    // slowly refills over a card's lifetime, even with the smaller
+    // (URL-only) payloads from the base64 fix. Rewrite the entry to hold
+    // ONLY what the backend still can't supply on its own (comment
+    // attachment URLs — the one thing with no backend column yet), and
+    // drop the entry entirely once there's nothing left to keep. This also
+    // cleans up the old duplicate id-keyed entry from before this fix.
+    const stillNeeded = {
+      coverImage: backendHadCover ? null : (saved.coverImage || null),
+      voiceNote: backendHadVoice ? null : (saved.voiceNote || null),
+      attachments: backendHadAttachments ? [] : (Array.isArray(saved.attachments) ? saved.attachments : []),
+      comments: Array.isArray(saved.comments) ? saved.comments : [],
+    };
+    const nothingLeft = !stillNeeded.coverImage && !stillNeeded.voiceNote
+      && stillNeeded.attachments.length === 0
+      && stillNeeded.comments.every(cm => !(cm && cm.attachments && cm.attachments.length));
+
+    const id = c.dbId || c.id;
+    const otherId = id === c.dbId ? c.id : c.dbId;
+    if (nothingLeft) {
+      try { localStorage.removeItem(_cardMediaKey(id)); } catch (e) {}
+    } else {
+      _saveCardMediaEntry(id, stillNeeded);
+    }
+    if (otherId) { try { localStorage.removeItem(_cardMediaKey(otherId)); } catch (e) {} }
+  });
+}
+
+// ============================================================
+// Production Floor hand-off — once a design reaches "Order Confirmed", it's
+// handed off to Production Floor's own "Order Confirmed" column as a fresh,
+// client-side-only card (handOffToProductionFloor in boards-data.js). Same
+// problem as the Designer Board link above: the backend doesn't know this
+// card exists, so without saving it here it would vanish on every refresh.
+// ============================================================
+const CLIENT_PRODUCTION_LINK_PREFIX = "aurum_client_production_link_v1:";
+
+function _productionLinkKey(sourceCardId) {
+  return CLIENT_PRODUCTION_LINK_PREFIX + sourceCardId;
+}
+
+function persistProductionHandoff(sourceCard, productionCard) {
+  if (!sourceCard || !productionCard) return;
+  const record = {
+    sourceCardId: sourceCard.id || null,
+    sourceDbId: sourceCard.dbId || null,
+    productionCardId: productionCard.id || null,
+    productionDbId: productionCard.dbId || null,
+    productionBoardId: productionCard.boardId || null,
+    productionStatus: productionCard.status || null,
+    title: sourceCard.title || productionCard.title || null,
+    description: sourceCard.description || productionCard.description || null,
+    clientId: sourceCard.clientId || productionCard.clientId || null,
+    clientName: sourceCard.clientName || productionCard.clientName || null,
+    priority: sourceCard.priority || productionCard.priority || null,
+    metal: sourceCard.metal || productionCard.metal || null,
+    icon: sourceCard.icon || productionCard.icon || null,
+    budget: sourceCard.budget ?? productionCard.budget ?? null,
+    dueDate: sourceCard.dueDate ?? productionCard.dueDate ?? null,
+    orderDetails: sourceCard.orderDetails || productionCard.orderDetails || null,
+  };
+  if (record.sourceCardId) _saveJSON(_productionLinkKey(record.sourceCardId), record);
+  if (record.sourceDbId) _saveJSON(_productionLinkKey(record.sourceDbId), record);
+}
+
+// ROOT-CAUSE FIX: persistProductionHandoff() above is only ever called ONCE,
+// at the moment of the initial Client → Production hand-off, and it snapshots
+// productionStatus as whatever column the card started in ("Order Confirmed").
+// Nothing ever called it again after that — so every subsequent move the HOD/
+// production team made on this card (CAD, Wax Model, Casting, ...) updated
+// c.status in memory only. The next page refresh wipes DATA.cards and rebuilds
+// this synthetic card from the ORIGINAL stale snapshot via
+// rehydrateProductionHandoffs(), silently resetting it back to "Order
+// Confirmed" — undoing all production progress. This is called from every
+// move path (cardDrop/doMoveCard in kanban.js, and the reverse Client→
+// Production sync below) to keep the persisted snapshot's phase current.
+// It's a no-op if no hand-off record exists yet for this card (e.g. any
+// other, unrelated card being moved), so it's safe to call unconditionally.
+function persistProductionCardStatus(productionCard) {
+  if (!productionCard) return;
+  const candidateIds = [productionCard.sourceCardId, productionCard.linkedCardId, productionCard.dbId].filter(Boolean);
+  candidateIds.forEach(id => {
+    const key = _productionLinkKey(id);
+    const existing = _loadJSON(key, null);
+    if (!existing) return;
+    existing.productionStatus = productionCard.status;
+    existing.productionBoardId = productionCard.boardId;
+    if (productionCard.dbId) existing.productionDbId = productionCard.dbId;
+    _saveJSON(key, existing);
+  });
+}
+
+// Rebuild every Production Floor hand-off card from the saved links. Must
+// run both at startup and after every live-data refresh (see bootstrap.js),
+// same reasoning as rehydrateDesignerBoardLinks — this synthetic card only
+// ever exists in DATA.cards, so a fresh server fetch wipes it otherwise.
+function rehydrateProductionHandoffs(productionBoard) {
+  if (!DATA.cards) DATA.cards = [];
+  const board = productionBoard || (typeof getProductionFloorBoard === "function" ? getProductionFloorBoard() : (typeof getBoard === "function" ? getBoard("b2") : null));
+
+  const records = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(CLIENT_PRODUCTION_LINK_PREFIX)) {
+        const raw = localStorage.getItem(key);
+        if (raw) { try { records.push(JSON.parse(raw)); } catch (e) {} }
+      }
+    }
+  } catch (e) {
+    console.warn("[persist] failed to read production links", e);
+  }
+
+  const seen = new Set();
+  records.forEach(record => {
+    const sourceCardId = record.sourceCardId || null;
+    const sourceDbId = record.sourceDbId || null;
+    const productionCardId = record.productionCardId || `${sourceCardId || "CARD"}-PROD`;
+    const key = `${sourceCardId || ""}:${sourceDbId || ""}:${productionCardId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const sourceCard = (DATA.cards || []).find(c => c.id === sourceCardId || (sourceDbId && c.dbId === sourceDbId));
+    const productionBoardId = record.productionBoardId || board?.id || null;
+    // Same "do not match on dbId" caution as the Designer link rehydrate —
+    // the production card shares the source card's dbId, so matching on
+    // dbId here would find and overwrite the client's own real card.
+    let existingProduction = (DATA.cards || []).find(c =>
+      c !== sourceCard &&
+      (c.id === productionCardId || c.sourceCardId === sourceCardId || (sourceCard && c.sourceCardId === sourceCard.id))
+    );
+
+    if (sourceCard) {
+      sourceCard.linkedCardId = productionCardId;
+    }
+
+    const productionData = {
+      id: productionCardId,
+      dbId: record.productionDbId || null,
+      boardId: productionBoardId,
+      status: record.productionStatus || (board?.columns?.[0]?.id || null),
+      sourceCardId: sourceCard?.id || sourceCardId || null,
+      linkedCardId: sourceCard?.id || sourceCardId || null,
+      clientBoardId: sourceCard?.boardId || null,
+      title: record.title || sourceCard?.title || null,
+      description: record.description || sourceCard?.description || null,
+      clientId: record.clientId || sourceCard?.clientId || null,
+      clientName: record.clientName || sourceCard?.clientName || null,
+      priority: record.priority || sourceCard?.priority || null,
+      metal: record.metal || sourceCard?.metal || null,
+      icon: record.icon || sourceCard?.icon || null,
+      budget: record.budget ?? sourceCard?.budget ?? null,
+      dueDate: record.dueDate ?? sourceCard?.dueDate ?? null,
+      approvalStatus: "approved",
+      accepted: true,
+      archived: false,
+      assignees: [],
+      hiddenFromDesigner: true,
+      coverImage: sourceCard?.coverImage ?? null,
+      voiceNote: sourceCard?.voiceNote ?? null,
+      attachments: sourceCard?.attachments || [],
+      comments: sourceCard?.comments || [],
+      activity: existingProduction?.activity || [],
+      orderDetails: record.orderDetails || sourceCard?.orderDetails || null,
+    };
+
+    if (!productionBoardId) return;
+
+    if (!existingProduction) {
+      productionData.activity = [{ time: "just now", text: `Order ${sourceCardId || ""} confirmed — handed off to Production Floor` }];
+      DATA.cards.push(productionData);
+    } else {
+      Object.assign(existingProduction, productionData, { id: existingProduction.id });
+    }
+  });
+}
+
+// Save this client's current sub-user list (call after any add/edit/remove)
+function persistClientSubUsers(clientId) {
+  const cl = clientById(clientId);
+  if (!cl) return;
+  const map = _loadJSON(CLIENT_SUBUSERS_KEY, {});
+  map[clientId] = cl.subUsers || [];
+  _saveJSON(CLIENT_SUBUSERS_KEY, map);
+}
+
+// Re-apply persisted sub-users onto DATA.clients. Safe to call any time —
+// on first load, and again after bootstrap.js re-fetches clients from the
+// live API (which would otherwise wipe them back to []).
+function rehydrateClientSubUsers() {
+  const map = _loadJSON(CLIENT_SUBUSERS_KEY, {});
+  (DATA.clients || []).forEach(cl => {
+    cl.subUsers = map[cl.id] || cl.subUsers || [];
+  });
+}
+
+// Save all client tasks (call after any assign/complete/delete)
+function persistClientTasks() {
+  _saveJSON(CLIENT_TASKS_KEY, DATA.clientTasks || []);
+}
+
+// Re-apply persisted tasks onto DATA.clientTasks
+function rehydrateClientTasks() {
+  DATA.clientTasks = _loadJSON(CLIENT_TASKS_KEY, []);
+}
+
+// Save which client a board belongs to (call right after any client board is created)
+const CLIENT_BOARDS_KEY = "aurum_client_boards_v1";
+function persistClientBoardLink(boardId, clientId) {
+  if (!boardId || !clientId) return;
+  const map = _loadJSON(CLIENT_BOARDS_KEY, {});
+  map[boardId] = clientId;
+  _saveJSON(CLIENT_BOARDS_KEY, map);
+}
+
+// Re-apply persisted board→client links onto DATA.boards. The backend may not
+// return/store client_id on boards yet — without this, a client's own board
+// loses its link (and therefore disappears from "My Boards") every time
+// bootstrap.js re-fetches boards from the live API.
+function rehydrateClientBoardLinks() {
+  const map = _loadJSON(CLIENT_BOARDS_KEY, {});
+  (DATA.boards || []).forEach(b => {
+    if (!b.clientId && map[b.id]) b.clientId = map[b.id];
+  });
+}
+
+// Save/re-apply the Owner/Sales approve-or-reject decision for a client-submitted
+// design request. Without this, DES-* cards created from a voice order / client
+// order are plain in-memory objects — a page refresh reloads data.js (demo mode)
+// or re-fetches from the API (live mode, which doesn't persist approvalStatus /
+// rejectionReason yet), so an already-approved or already-rejected request would
+// otherwise show back up as "pending" again on the Owner/Sales dashboard.
+const CLIENT_ORDERS_KEY = "aurum_client_orders_v1";
+
+// Call this right after approving or rejecting a client design request.
+function persistClientOrderDecision(cardId) {
+  const card = (DATA.cards || []).find(c => c.id === cardId);
+  if (!card) return;
+  const map = _loadJSON(CLIENT_ORDERS_KEY, {});
+  map[cardId] = {
+    status: card.status,
+    boardId: card.boardId,
+    approvalStatus: card.approvalStatus || null,
+    rejectionReason: card.rejectionReason || null,
+  };
+  _saveJSON(CLIENT_ORDERS_KEY, map);
+}
+
+// Persist using both frontend id and dbId (if available) so rehydration
+// can match cards created/returned with either identifier.
+function _persistClientOrderDecisionForCard(card) {
+  if (!card) return;
+  const map = _loadJSON(CLIENT_ORDERS_KEY, {});
+  const entry = {
+    status: card.status,
+    boardId: card.boardId,
+    approvalStatus: card.approvalStatus || null,
+    rejectionReason: card.rejectionReason || null,
+  };
+  if (card.id) map[card.id] = entry;
+  if (card.dbId) map[card.dbId] = entry;
+  _saveJSON(CLIENT_ORDERS_KEY, map);
+}
+
+// ============================================================
+// Designer Board card link — the Designer Board's copy of an approved
+// client card is created entirely client-side (ensureDesignerBoardCard in
+// boards-data.js); the backend doesn't know it exists. Without saving a
+// record of this link, that card (and its photo/voice note) would vanish
+// every time the page reloads fresh data from the server. Only lightweight
+// identifying/status info is stored here — NOT the photo/voice/attachments
+// themselves, which are already saved separately by persistClientCardMedia()
+// (one small key per card) to avoid one big blob that can outgrow storage.
+// ============================================================
+const CLIENT_DESIGNER_LINK_PREFIX = "aurum_client_designer_link_v1:"; // per-source-card key
+
+function _designerLinkKey(sourceCardId) {
+  return CLIENT_DESIGNER_LINK_PREFIX + sourceCardId;
+}
+
+function persistDesignerBoardLink(sourceCard, designerCard) {
+  if (!sourceCard || !designerCard) return;
+  const record = {
+    sourceCardId: sourceCard.id || null,
+    sourceDbId: sourceCard.dbId || null,
+    designerCardId: designerCard.id || null,
+    designerDbId: designerCard.dbId || null,
+    designerBoardId: designerCard.boardId || null,
+    designerStatus: designerCard.status || null,
+    sourceBoardId: sourceCard.boardId || null,
+    sourceStatus: sourceCard.status || null,
+    approvalStatus: "approved",
+    accepted: true,
+    title: sourceCard.title || designerCard.title || null,
+    description: sourceCard.description || designerCard.description || null,
+    clientId: sourceCard.clientId || designerCard.clientId || null,
+    clientName: sourceCard.clientName || designerCard.clientName || null,
+    priority: sourceCard.priority || designerCard.priority || null,
+    budget: sourceCard.budget ?? designerCard.budget ?? null,
+    dueDate: sourceCard.dueDate ?? designerCard.dueDate ?? null,
+    orderDetails: sourceCard.orderDetails || designerCard.orderDetails || null,
+    archived: false,
+  };
+  if (record.sourceCardId) _saveJSON(_designerLinkKey(record.sourceCardId), record);
+  if (record.sourceDbId) _saveJSON(_designerLinkKey(record.sourceDbId), record);
+}
+
+// Rebuild the Designer Board's copy of every approved card from the saved
+// links. Must be called both at startup AND after every live-data refresh
+// (see bootstrap.js) — the synthetic "-DES" card only ever exists in
+// DATA.cards, so a fresh fetch from the server wipes it unless this rebuilds
+// it again immediately after.
+function rehydrateDesignerBoardLinks(designerBoard) {
+  if (!DATA.cards) DATA.cards = [];
+
+  // Resolve the board once, up front — never call getDesignerBoard() from
+  // inside this function again. getDesignerBoard() calls this function, so
+  // re-calling it here caused infinite mutual recursion (stack overflow).
+  const board = designerBoard || (typeof _ensureDesignerBoardExists === "function" ? _ensureDesignerBoardExists() : null);
+
+  const records = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(CLIENT_DESIGNER_LINK_PREFIX)) {
+        const raw = localStorage.getItem(key);
+        if (raw) { try { records.push(JSON.parse(raw)); } catch (e) {} }
+      }
+    }
+  } catch (e) {
+    console.warn("[persist] failed to read designer links", e);
+  }
+
+  const seen = new Set();
+  records.forEach(record => {
+    const sourceCardId = record.sourceCardId || null;
+    const sourceDbId = record.sourceDbId || null;
+    const designerCardId = record.designerCardId || `${sourceCardId || "CARD"}-DES`;
+    const key = `${sourceCardId || ""}:${sourceDbId || ""}:${designerCardId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const sourceCard = (DATA.cards || []).find(c => c.id === sourceCardId || (sourceDbId && c.dbId === sourceDbId));
+    const designerBoardId = record.designerBoardId || board?.id || null;
+    // IMPORTANT: do not match on dbId here. The mirror/designer card is
+    // created by spreading the source card, so it shares the exact same
+    // dbId as the client's real card — matching on dbId caused this lookup
+    // to find (and then Object.assign-overwrite) the client's own real card
+    // instead of the separate mirror card, making it vanish from the
+    // client's board on every refresh. c.id / c.sourceCardId are unique to
+    // the mirror card and never collide with the source card.
+    let existingDesigner = (DATA.cards || []).find(c =>
+      c !== sourceCard &&
+      (c.id === designerCardId || c.sourceCardId === sourceCardId || (sourceCard && c.sourceCardId === sourceCard.id))
+    );
+
+    // Media (photo/voice/attachments) is restored independently by
+    // rehydrateClientCardMedia() via the per-card media cache, keyed by the
+    // designer card's own id — not stored in this link record.
+    const designerMedia = (typeof _readCardMediaEntry === "function") ? (_readCardMediaEntry(designerCardId) || {}) : {};
+
+    if (sourceCard) {
+      sourceCard.linkedCardId = designerCardId;
+      sourceCard.approvalStatus = record.approvalStatus || sourceCard.approvalStatus || "approved";
+      sourceCard.accepted = record.accepted ?? sourceCard.accepted ?? true;
+      sourceCard.clientBoardId = sourceCard.clientBoardId || record.sourceBoardId || sourceCard.boardId;
+    }
+
+    const designerData = {
+      id: designerCardId,
+      dbId: record.designerDbId || null,
+      boardId: designerBoardId,
+      status: record.designerStatus || (board?.columns?.[0]?.id || null),
+      sourceCardId: sourceCard?.id || sourceCardId || null,
+      linkedCardId: sourceCard?.id || sourceCardId || null,
+      clientBoardId: sourceCard?.boardId || record.sourceBoardId || null,
+      title: record.title || sourceCard?.title || null,
+      description: record.description || sourceCard?.description || null,
+      clientId: record.clientId || sourceCard?.clientId || null,
+      clientName: record.clientName || sourceCard?.clientName || null,
+      priority: record.priority || sourceCard?.priority || null,
+      budget: record.budget ?? sourceCard?.budget ?? null,
+      dueDate: record.dueDate ?? sourceCard?.dueDate ?? null,
+      approvalStatus: "approved",
+      accepted: true,
+      archived: false,
+      // sourceCard is authoritative here — by this point in the hydrate
+      // sequence it already holds the correctly-resolved backend media
+      // (mapCards()) with any local gaps filled by rehydrateClientCardMedia().
+      // designerMedia is only a last-resort fallback for a demo-only
+      // designer card with no source (should not normally happen), NOT a
+      // way to override otherwise-correct data — checking it first here
+      // used to let a stale/empty local cache entry silently overwrite the
+      // correct cover photo/voice note/attachments on every refresh.
+      coverImage: sourceCard?.coverImage ?? designerMedia.coverImage ?? null,
+      voiceNote: sourceCard?.voiceNote ?? designerMedia.voiceNote ?? null,
+      attachments: (sourceCard?.attachments && sourceCard.attachments.length)
+        ? sourceCard.attachments
+        : (designerMedia.attachments || []),
+      // ROOT-CAUSE FIX: comments were never copied onto the Designer Board
+      // mirror card at all — every rehydrate rebuilt this card from scratch
+      // without a comments field, so anyone viewing the design via the
+      // Designer Board saw an empty thread even though the backend already
+      // has the full shared history under the same dbId. Same
+      // authoritative-source reasoning as coverImage/voiceNote above.
+      comments: sourceCard?.comments || [],
+      activity: sourceCard?.activity || [],
+      orderDetails: record.orderDetails || sourceCard?.orderDetails || null,
+    };
+
+    if (!designerBoardId) return; // Designer Board not available yet — nothing to attach it to
+
+    if (!existingDesigner) {
+      DATA.cards.push(designerData);
+    } else {
+      Object.assign(existingDesigner, designerData, { id: existingDesigner.id });
+    }
+  });
+}
+
+// Re-apply any persisted approve/reject decisions onto DATA.cards. Safe to call
+// any time — on first load, and again after bootstrap.js re-fetches cards from
+// the live API (see bootstrap.js).
+function rehydrateClientOrderDecisions() {
+  const map = _loadJSON(CLIENT_ORDERS_KEY, {});
+  (DATA.cards || []).forEach(c => {
+    const saved = map[c.id] || (c.dbId && map[c.dbId]);
+    if (!saved) return;
+    // Re-apply saved placement/status only when present in saved data
+    if (saved.status) c.status = saved.status;
+    if (saved.boardId) c.boardId = saved.boardId;
+    if (typeof saved.approvalStatus !== 'undefined' && saved.approvalStatus !== null) c.approvalStatus = saved.approvalStatus;
+    if (saved.rejectionReason) c.rejectionReason = saved.rejectionReason;
+  });
+}
+
+// Run once as soon as this script loads (data.js has already built DATA.clients by now)
+rehydrateClientSubUsers();
+rehydrateClientTasks();
+rehydrateClientBoardLinks();
+rehydrateClientOrderDecisions();
+rehydrateClientCardMedia();
+rehydrateDesignerBoardLinks();
+rehydrateProductionHandoffs();
+// Prune only now that both the client card and the reconstructed designer
+// card exist in DATA.cards — pruning any earlier would delete the designer
+// card's saved media before it's ever used (see rehydrateClientCardMedia).
+if (typeof _pruneStaleCardMedia === "function") _pruneStaleCardMedia();
+
+// The full order lifecycle every client board should have, in order.
+const CLIENT_ORDER_PHASES = [
+  { name: "🆕 New Design Request",     color: "#6b7280" },
+  { name: "🔄 Design Revision",        color: "#f59e0b" },
+  { name: "🎨 Design in Progress",     color: "#8b5cf6" },
+  { name: "✔️ Design Completed",       color: "#22c55e" },
+  { name: "📤 Sent to Customer",       color: "#0ea5e9" },
+  { name: "💳 Awaiting Confirmation",  color: "#eab308" },
+  { name: "🎉 Order Confirmed",        color: "#16a34a" },
+  { name: "🏭 Production",             color: "#a87a1e" },
+  { name: "🔍 Quality Check",          color: "#0f766e" },
+  { name: "📦 Ready to Ship",          color: "#2563eb" },
+  { name: "🚚 Shipped",                color: "#1a5fb4" },
+  { name: "✅ Delivered",              color: "#117a4d" },
+  { name: "⏸️ On Hold",                color: "#b46b00" },
+  { name: "❌ Cancelled",              color: "#b3261e" },
+];
+
+const ClientPortal = {
+
+  // ── Resolve the active client dynamically ──
+  getClient() {
+    if (typeof Session !== "undefined") {
+      const cl = Session.client && Session.client();
+      if (cl) return cl;
+    }
+    return (DATA.clients || []).find(c => c.code === "CL-001")
+        || clientById("c1")
+        || (DATA.clients || [])[0]
+        || null;
+  },
+
+  // ── The client-facing board id ──
+  boardId() {
+    const cl = ClientPortal.getClient();
+    return (typeof Session !== "undefined" && Session.designBoardId && Session.designBoardId())
+        || (DATA.boards || []).find(b => cl && b.clientId === cl.id)?.id
+        || (DATA.boards || []).find(b => b.name === "Custom Design Pipeline")?.id
+        || "b1";
+  },
+
+  // ── Safe credit percentage (avoids division by zero) ──
+  _creditPct(cl) {
+    if (!cl || !cl.creditLimit || cl.creditLimit <= 0) return 0;
+    return Math.round((cl.outstanding / cl.creditLimit) * 100);
+  },
+
+  // ── Safe available credit (floor at 0) ──
+  _availableCredit(cl) {
+    if (!cl) return 0;
+    return Math.max(0, cl.creditLimit - cl.outstanding);
+  },
+
+  // ============================================================
+  // Dashboard
+  // ============================================================
+  // The client's cards on their own board. This is the ONE source of truth
+  // for "this client's cards" — used by renderDashboard (tile counts,
+  // Active Orders) AND showPhaseOrders (the click-through list). Previously
+  // showPhaseOrders had its own separate filter that omitted boardId, so a
+  // phase's displayed count and its clicked-through list could disagree.
+  _myCards(cl) {
+    const boardId = ClientPortal.boardId();
+    return DATA.cards.filter(c => c.clientId === cl.id && c.boardId === boardId && !c.archived);
+  },
+
+  // Resolves a card's current phase NAME (e.g. "Sent to Customer") from its
+  // status (a column ID), by looking up the actual column on its board and
+  // stripping the leading emoji. Shared by the phase tile counts and by
+  // showPhaseOrders below, so both always agree on the same definition.
+  _phaseNameOf(c) {
+    const board = (DATA.boards || []).find(b => b.id === c.boardId);
+    const col = board?.columns?.find(col => col.id === c.status);
+    if (!col) return null;
+    return col.name.replace(/^\p{Emoji_Presentation}\s*|^\p{Extended_Pictographic}\s*/u, "").trim();
+  },
+
+  // Opens a filtered list of this client's orders currently in the given
+  // phase (e.g. clicking the "Sent to Customer" tile). Reuses the existing
+  // popup modal shell already present in the page shell, matching the
+  // dashboard's existing visual style rather than introducing new UI.
+  showPhaseOrders(phaseLabel) {
+    const cl = ClientPortal.getClient();
+    if (!cl) return;
+    const myCards = ClientPortal._myCards(cl);
+    const matches = myCards.filter(c => ClientPortal._phaseNameOf(c) === phaseLabel);
+
+    const body = document.getElementById("modalBody");
+    if (!body) return;
+    body.innerHTML = `
+      <div class="card-title" style="margin-bottom:12px;">${esc(phaseLabel)} (${matches.length})</div>
+      ${matches.length === 0
+        ? '<div class="empty"><div class="empty-icon">📦</div>No orders in this phase right now</div>'
+        : matches.map(c => {
+          const thumbStyle = c.coverImage
+            ? `background-image:url('${c.coverImage}');background-size:cover;background-position:center;`
+            : `background:linear-gradient(135deg,#f5e8a8,#d4af37);`;
+          return `
+        <div style="display:flex;gap:14px;padding:14px 0;border-bottom:1px solid var(--color-border);align-items:center;cursor:pointer;" onclick="closeModal();Kanban.openCard('${esc(c.id)}','client')">
+          <div style="width:52px;height:52px;border-radius:8px;${thumbStyle}display:grid;place-items:center;font-size:26px;flex-shrink:0;">${c.coverImage ? "" : c.icon}</div>
+          <div style="flex:1;min-width:0;">
+            <div style="font-weight:600;">${esc(c.title)}</div>
+            <div style="font-size:12px;color:var(--color-text-muted);">${esc(c.id)}${c.dueDate ? " · Due " + fmtDate(c.dueDate) : ""}</div>
+          </div>
+        </div>
+      `;
+        }).join("")}
+    `;
+    document.getElementById("popupBackdrop").hidden = false;
+  },
+
+  renderDashboard() {
+    const cl = ClientPortal.getClient();
+    if (!cl) return ClientPortal._noClient();
+
+    // Clients only see their own cards from the client-facing board —
+    // same _myCards() helper used by showPhaseOrders, so tile counts and
+    // the orders shown when a tile is clicked can never disagree.
+    const myCards = ClientPortal._myCards(cl);
+    const active = myCards.filter(c => !ClientPortal._isShipping(c));
+    const shipped = myCards.filter(c => ClientPortal._isShipping(c));
+    const myInvoices = DATA.invoices.filter(i => i.clientId === cl.id);
+    const unpaidAmt = myInvoices.reduce((s, i) => s + (i.amount - i.paid), 0);
+    const overdueInvs = myInvoices.filter(i => i.status === "overdue" || (i.paid < i.amount && new Date(i.dueDate) < new Date()));
+
+    const firstName = esc((cl.contact || cl.name || "there").split(/\s+/)[0]);
+    const creditPct = ClientPortal._creditPct(cl);
+    const isSub = (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser());
+    const perms = (typeof Session !== "undefined" && Session.clientPerms) ? Session.clientPerms() : { view:true, editor:true, delete:true, payment:true, invoice:true, archive:true };
+    const welcomeName = isSub ? esc(Session.subUser.name.split(/\s+/)[0]) : firstName;
+
+    // A team member without View access gets a locked-down dashboard —
+    // no order details, no financials, just their own access + a note.
+    if (isSub && !perms.view) {
+      document.getElementById("content").innerHTML = `
+        <div class="client-hero">
+          <h2>Welcome back, ${welcomeName} 👋</h2>
+          <p>Your account owner hasn't given you View access yet.</p>
+        </div>
+        <div class="card" style="margin-top:18px;border-left:3px solid var(--color-accent);">
+          <div class="card-title">🔑 Your Access</div>
+          <div style="font-size:12px;color:var(--color-text-muted);margin-bottom:8px;">Set by your account owner. Only you can see this — not other team members' access.</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            ${["view","editor","delete","payment","invoice","archive"].map(k => `
+              <span class="label-pill" style="background:${perms[k] ? 'var(--color-success-soft)' : 'var(--color-surface-2)'};color:${perms[k] ? 'var(--color-success)' : 'var(--color-text-muted)'};">
+                ${perms[k] ? "✓" : "✕"} ${k.charAt(0).toUpperCase()+k.slice(1)}
+              </span>`).join("")}
+          </div>
+        </div>
+        <div class="card" style="margin-top:18px;">
+          <div class="card-title">✅ Tasks Assigned to You</div>
+          ${ClientPortal._renderTaskList(cl, { forOwner: false })}
+        </div>
+        <div class="empty" style="margin-top:18px;">
+          <div class="empty-icon">🔒</div>
+          <div style="font-weight:600;margin-bottom:6px;">View access required</div>
+          <div style="font-size:13px;color:var(--color-text-soft);max-width:420px;margin:0 auto;">
+            Ask your account owner to grant you View access so you can see orders, catalog, and status here.
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const showFinancials = !isSub || perms.invoice;
+
+    const html = `
+      <style>
+        .client-dash-phase-tiles {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+          gap: 12px;
+          margin-top: 18px;
+        }
+        .client-dash-cols {
+          display: grid;
+          grid-template-columns: 1.15fr 1fr;
+          gap: 18px;
+          align-items: start;
+          margin-top: 18px;
+        }
+        .client-dash-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+        .client-dash-scroll-list { max-height: 46vh; overflow-y: auto; }
+        @media (max-width: 960px) {
+          .client-dash-cols { grid-template-columns: 1fr; }
+          /* Was max-height: none, which canceled scrolling on every
+             phone/tablet — the list just grew the whole page instead,
+             which is exactly the opposite of what this class name and
+             overflow-y: auto are for. Keep it capped, just shorter to
+             suit a narrower screen. */
+          .client-dash-scroll-list { max-height: 38vh; }
+        }
+      </style>
+
+      <div class="client-hero">
+        <h2>Welcome back, ${welcomeName} 👋</h2>
+        <p>${isSub ? `Here's what's happening with ${esc(cl.name)}'s jewelry orders.` : "Here's what's happening with your jewelry orders."}</p>
+        <div class="client-hero-stats">
+          <div class="client-hero-stat">
+            <div class="label">Active Orders</div>
+            <div class="value">${active.length}</div>
+          </div>
+          <div class="client-hero-stat">
+            <div class="label">Shipped</div>
+            <div class="value">${shipped.length}</div>
+          </div>
+          <div class="client-hero-stat">
+            <div class="label">Outstanding</div>
+            <div class="value">${showFinancials ? inr(cl.outstanding) : "🔒"}</div>
+          </div>
+        </div>
+      </div>
+
+      ${isSub ? `
+      <div class="card" style="margin-top:18px;">
+        <div class="card-title">✅ Tasks Assigned to You</div>
+        ${ClientPortal._renderTaskList(cl, { forOwner: false })}
+      </div>` : ""}
+
+      <div class="row-2">
+          ${(() => {
+            const cls = creditPct >= 95 ? "danger" : creditPct >= 80 ? "warn" : "";
+            return `
+            `;
+          })()}
+        </div>
+      </div>
+
+      ${(() => {
+        // card.status stores the COLUMN ID, not the plain phase name — so we
+        // resolve each card's actual column name (stripping the emoji) before
+        // comparing against a phase label. Comparing c.status directly against
+        // "Sent to Customer" (as before) never matched anything, so these
+        // tiles always read 0 regardless of how many cards were really there.
+        const countInPhase = (label) => myCards.filter(c => ClientPortal._phaseNameOf(c) === label).length;
+        return `
+      <div class="client-dash-phase-tiles">
+        <div class="card" style="cursor:pointer;transition:all 0.2s;border-left:4px solid #0ea5e9;hover:{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,0.1);}" onclick="ClientPortal.showPhaseOrders('Sent to Customer')">
+          <div style="padding:4px 0;margin-bottom:8px;">
+            <div style="font-size:24px;margin-bottom:6px;">📤</div>
+            <div class="card-title" style="margin:0;font-size:14px;">Sent to Customer</div>
+          </div>
+          <div style="font-size:18px;font-weight:600;color:#0ea5e9;">${countInPhase("Sent to Customer")}</div>
+        </div>
+        <div class="card" style="cursor:pointer;transition:all 0.2s;border-left:4px solid #eab308;hover:{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,0.1);}" onclick="ClientPortal.showPhaseOrders('Awaiting Confirmation')">
+          <div style="padding:4px 0;margin-bottom:8px;">
+            <div style="font-size:24px;margin-bottom:6px;">💳</div>
+            <div class="card-title" style="margin:0;font-size:14px;">Awaiting Confirmation</div>
+          </div>
+          <div style="font-size:18px;font-weight:600;color:#eab308;">${countInPhase("Awaiting Confirmation")}</div>
+        </div>
+        <div class="card" style="cursor:pointer;transition:all 0.2s;border-left:4px solid #16a34a;hover:{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,0.1);}" onclick="ClientPortal.showPhaseOrders('Order Confirmed')">
+          <div style="padding:4px 0;margin-bottom:8px;">
+            <div style="font-size:24px;margin-bottom:6px;">🎉</div>
+            <div class="card-title" style="margin:0;font-size:14px;">Order Confirmed</div>
+          </div>
+          <div style="font-size:18px;font-weight:600;color:#16a34a;">${countInPhase("Order Confirmed")}</div>
+        </div>
+      </div>`;
+      })()}
+
+      <div class="client-dash-cols">
+        <div class="client-dash-col">
+          <div class="card">
+            <div class="card-title">Your Active Orders</div>
+            <div class="client-dash-scroll-list">
+              ${active.length === 0
+                ? '<div class="empty"><div class="empty-icon">📦</div>No active orders right now</div>'
+                : active.map(c => {
+                  const cancellable = perms.delete && (ClientPortal._stageMeta(c.status, c.boardId).name === "New Design" || ClientPortal._stageMeta(c.status, c.boardId).name === "Sales Approval");
+                  return `
+                <div style="display:flex;gap:14px;padding:14px 0;border-bottom:1px solid var(--color-border);align-items:center;">
+                  <div style="width:60px;height:60px;border-radius:8px;cursor:pointer;flex-shrink:0;${c.coverImage ? `background:url('${c.coverImage}') center/cover no-repeat;` : `background:linear-gradient(135deg,#f5e8a8,#d4af37);display:grid;place-items:center;font-size:30px;`}" onclick="Kanban.openCard('${esc(c.id)}','client')">${c.coverImage ? "" : c.icon}</div>
+                  <div style="flex:1;cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','client')">
+                    <div style="font-weight:600;">${esc(c.title)}</div>
+                    <div style="font-size:12px;color:var(--color-text-muted);">${esc(c.id)} · Due ${fmtDate(c.dueDate)}</div>
+                    <div style="margin-top:6px;display:flex;align-items:center;gap:8px;">
+                      ${ClientPortal.progressBar(c.status, c.boardId)}
+                    </div>
+                  </div>
+                  <div style="text-align:right;font-size:12px;color:var(--color-text-muted);">${esc(ClientPortal._stageMeta(c.status, c.boardId).name)}</div>
+                  ${cancellable ? `<button class="btn btn-sm btn-danger" onclick="ClientPortal.cancelRequest('${esc(c.id)}')">Cancel</button>` : ""}
+                </div>
+              `;
+                }).join("")}
+            </div>
+          </div>
+        </div>
+
+        <div class="client-dash-col">
+          ${overdueInvs.length > 0 && showFinancials ? `
+            <div class="card" style="border-left:3px solid var(--color-danger);">
+              <div class="card-title" style="color:var(--color-danger);">⚠ Overdue Invoices</div>
+              <div class="client-dash-scroll-list">
+                ${overdueInvs.map(i => {
+                  const bal = i.amount - i.paid;
+                  return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--color-border);">
+                    <div>
+                      <strong>${esc(i.id)}</strong>
+                      <span style="font-size:12px;color:var(--color-text-muted);"> · Due ${fmtDate(i.dueDate)}</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:10px;">
+                      <strong style="color:var(--color-danger);">${inr(bal)}</strong>
+                      ${perms.payment
+                        ? `<button class="btn btn-sm btn-primary" onclick="ClientPortal.initPayment('${esc(cl.id)}', ${bal}, '${esc(i.id)}')">Pay Now</button>`
+                        : `<button class="btn btn-sm" disabled title="Ask your account owner for Payment access" style="opacity:0.5;cursor:not-allowed;">Pay Now 🔒</button>`}
+                    </div>
+                  </div>`;
+                }).join("")}
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="card">
+            <div class="card-title">Notifications</div>
+            <div class="notif-list client-dash-scroll-list">
+              ${ClientPortal._buildNotifications(cl, myCards, myInvoices)}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.getElementById("content").innerHTML = html;
+  },
+
+  // ── Build dynamic notifications from data ──
+  _buildNotifications(cl, cards, invoices) {
+    const notifs = [];
+
+    // Rejected orders — shown with the reason so the client knows why
+    cards.filter(c => c.approvalStatus === "rejected").slice(0, 3).forEach(c => {
+      notifs.push({
+        icon: "❌", unread: true,
+        text: `Your design request <strong>${esc(c.id)} (${esc(c.title)})</strong> was not approved${c.rejectionReason ? ": " + esc(c.rejectionReason) : ""}`,
+        time: "Just now",
+      });
+    });
+
+    // Newly submitted requests awaiting Owner/Sales review
+    cards.filter(c => {
+      const { name } = ClientPortal._stageMeta(c.status);
+      return name === "New Design" || name === "Sales Approval";
+    }).slice(0, 3).forEach(c => {
+      notifs.push({
+        icon: "🕓", unread: true,
+        text: `Your design request <strong>${esc(c.id)} (${esc(c.title)})</strong> has been submitted and is awaiting review`,
+        time: "Just now",
+      });
+    });
+
+    // Cards in progress
+    cards.filter(c => c.status === "progress" || c.status === "change").slice(0, 2).forEach(c => {
+      const { idx, stages } = ClientPortal._stageMeta(c.status);
+      const pct = Math.round(((idx + 1) / stages.length) * 100);
+      notifs.push({
+        icon: "🎨", unread: true,
+        text: `Your design <strong>${esc(c.id)} (${esc(c.title)})</strong> is in progress · ${pct}% complete`,
+        time: "Updated recently",
+      });
+    });
+
+    // Cards nearing shipping
+    cards.filter(c => ClientPortal._stageMeta(c.status).idx >= ClientPortal._stages().length - 2 && !ClientPortal._isShipping(c)).forEach(c => {
+      notifs.push({
+        icon: "📦", unread: true,
+        text: `Order <strong>${esc(c.id)} (${esc(c.title)})</strong> is being prepared for shipping`,
+        time: "Updated recently",
+      });
+    });
+
+    // Shipped cards
+    cards.filter(c => ClientPortal._isShipping(c)).slice(0, 1).forEach(c => {
+      notifs.push({
+        icon: "🚚", unread: false,
+        text: `Order <strong>${esc(c.id)} (${esc(c.title)})</strong> has been shipped!`,
+        time: "Recently",
+      });
+    });
+
+    // Invoices due soon
+    invoices.filter(i => {
+      if (i.paid >= i.amount) return false;
+      const due = new Date(i.dueDate);
+      const daysLeft = Math.ceil((due - new Date()) / (1000 * 60 * 60 * 24));
+      return daysLeft >= 0 && daysLeft <= 16;
+    }).slice(0, 2).forEach(i => {
+      notifs.push({
+        icon: "💳", unread: false,
+        text: `Invoice <strong>${esc(i.id)}</strong> is due in ${Math.ceil((new Date(i.dueDate) - new Date()) / (1000*60*60*24))} days · ${inr(i.amount - i.paid)} balance`,
+        time: fmtDate(i.dueDate),
+      });
+    });
+
+    // Overdue invoices
+    invoices.filter(i => i.paid < i.amount && new Date(i.dueDate) < new Date()).forEach(i => {
+      notifs.push({
+        icon: "⚠️", unread: true,
+        text: `Invoice <strong>${esc(i.id)}</strong> is overdue · ${inr(i.amount - i.paid)} outstanding`,
+        time: `Due ${fmtDate(i.dueDate)}`,
+      });
+    });
+
+    // Fallback if no notifications
+    if (notifs.length === 0) {
+      notifs.push({
+        icon: "✅", unread: false,
+        text: "Everything is up to date — no pending actions needed",
+        time: "Now",
+      });
+    }
+
+    return notifs.slice(0, 5).map(n => `
+      <div class="notif ${n.unread ? 'unread' : ''}">
+        <span style="font-size:18px;">${n.icon}</span>
+        <div>
+          <div>${n.text}</div>
+          <div class="notif-time">${esc(n.time)}</div>
+        </div>
+      </div>
+    `).join("");
+  },
+
+  // ── Columns of a design board. Pass the CARD'S OWN boardId (c.boardId) —
+  // not every client card lives on the same board (IND-/BRI-/PRO- prefixes
+  // are different boards, each with its own generated column ids), so
+  // looking columns up on a single fixed board made lookups fail for cards
+  // on any other board. boardId defaults to ClientPortal.boardId() only for
+  // call sites that genuinely have no specific card in hand. ──
+  _stages(boardId) {
+    const board = (DATA.boards || []).find(b => b.id === (boardId || ClientPortal.boardId()));
+    if (board && board.columns && board.columns.length) return board.columns;
+    return STATUS_COLUMNS;
+  },
+
+  _stageMeta(status, boardId) {
+    const stages = ClientPortal._stages(boardId);
+    const idx = stages.findIndex(s => s.id === status);
+    const col = idx >= 0 ? stages[idx] : null;
+    return { stages, idx: idx >= 0 ? idx : 0, color: col?.color || "#6b7280", name: col?.name || status };
+  },
+
+  _isShipping(card) {
+    const stages = ClientPortal._stages(card.boardId);
+    const last = stages[stages.length - 1];
+    return last && card.status === last.id;
+  },
+
+  progressBar(status, boardId) {
+    const { stages, idx, color, name } = ClientPortal._stageMeta(status, boardId);
+    const pct = ((idx + 1) / stages.length) * 100;
+    return `<div class="progress" style="flex:1;"><div class="progress-bar" style="width:${pct}%;background:${color};"></div></div>
+            <span style="font-size:11px;color:var(--color-text-muted);min-width:80px;text-align:right;">Stage ${idx+1}/${stages.length}</span>`;
+  },
+
+  // ── Initiate payment ──
+  initPayment(clientId, amount, invoiceId) {
+    if (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("payment")) {
+      showToast("🔒 You don't have Payment access. Contact your account owner.");
+      return;
+    }
+    if (!invoiceId) {
+        showToast("Invoice not found.");
+        return;
+    }
+
+    Forms.payInvoice(invoiceId);
+
+},
+
+  // ── Cancel a pending design request (requires "delete" permission) ──
+  cancelRequest(cardId) {
+    if (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("delete")) {
+      showToast("🔒 You don't have Delete access. Contact your account owner.");
+      return;
+    }
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    if (!confirm(`Cancel design request "${c.title}"? This can't be undone.`)) return;
+    c.archived = true;
+    c.activity = c.activity || [];
+    const who = (typeof Session !== "undefined" && Session.display) ? Session.display().name : "Client";
+    c.activity.unshift({ time: "just now", text: `Request cancelled by ${who}` });
+    if (typeof notifyRoles === "function") {
+      notifyRoles(["owner", "sales"], {
+        type: "design_cancelled", level: "warning", cardId: c.id, clientId: c.clientId,
+        text: `${who} cancelled design request "${c.title}" (${c.id})`,
+      });
+    }
+    showToast(`✓ ${cardId} cancelled`);
+    AppState.refresh();
+  },
+
+  // ── Archive a completed/shipped order (requires "archive" permission) ──
+  archiveOrder(cardId) {
+    if (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("archive")) {
+      showToast("🔒 You don't have Archive access. Contact your account owner.");
+      return;
+    }
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    c.archived = true;
+    showToast(`✓ ${cardId} archived`);
+    AppState.refresh();
+  },
+
+  // ── Edit a rejected order, then resubmit it for review ──
+  resubmitOrder(cardId) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) { showToast("Could not find that order"); return; }
+    if (typeof Forms === "undefined" || !Forms.editAndResubmitOrder) {
+      showToast("Edit form is unavailable — please reload the page");
+      return;
+    }
+    Forms.editAndResubmitOrder(cardId);
+  },
+
+  // ============================================================
+  // Watch Orders
+  // ============================================================
+  renderWatchOrders() {
+    const cl = ClientPortal.getClient();
+    if (!cl) return ClientPortal._noClient();
+    const myCards = DATA.cards.filter(c => c.clientId === cl.id && !c.archived);
+
+    const html = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Watch Orders</h1>
+          <div class="page-sub">Track every order, custom and catalog — live status</div>
+        </div>
+      </div>
+
+      ${myCards.length === 0
+        ? '<div class="empty"><div class="empty-icon">📦</div>No orders yet. <button class="btn btn-primary" onclick="navigate(\'voice-order\')">Place your first order</button></div>'
+        : myCards.map(c => {
+          const perms = (typeof Session !== "undefined" && Session.clientPerms) ? Session.clientPerms() : { archive: true };
+          const canArchive = perms.archive && ClientPortal._isShipping(c);
+          return `
+        <div class="card" style="margin-bottom:14px;">
+          <div style="display:flex;gap:18px;align-items:center;">
+            <div style="width:80px;height:80px;border-radius:10px;background:linear-gradient(135deg,#f5e8a8,#d4af37);display:grid;place-items:center;font-size:40px;cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','client')">${c.icon}</div>
+            <div style="flex:1;cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','client')">
+              <div style="font-weight:600;font-size:15px;">${esc(c.title)}</div>
+              <div style="font-size:12px;color:var(--color-text-muted);margin-top:2px;">${esc(c.id)} · ${inr(c.budget)} · Due ${fmtDate(c.dueDate)}</div>
+              ${c.approvalStatus === "rejected" ? `<div style="font-size:12px;color:var(--color-danger);margin-top:6px;background:var(--color-danger-soft, #fdecea);padding:6px 10px;border-radius:6px;">❌ Not approved${c.rejectionReason ? ": " + esc(c.rejectionReason) : ""}</div>` : ""}
+              <div style="display:flex;gap:6px;margin-top:6px;">${(c.labels || []).map(l => `<span class="label-pill">${esc(l)}</span>`).join("")}</div>
+            </div>
+            <div style="min-width:240px;">
+              ${ClientPortal.progressTimeline(c.status, c.boardId)}
+            </div>
+            ${canArchive ? `<button class="btn btn-sm" onclick="event.stopPropagation();ClientPortal.archiveOrder('${esc(c.id)}')">📥 Archive</button>` : ""}
+            ${c.approvalStatus === "rejected" ? `<button class="btn btn-sm btn-primary" onclick="event.stopPropagation();ClientPortal.resubmitOrder('${esc(c.id)}')">🔄 Resubmit</button>` : ""}
+          </div>
+        </div>
+      `;
+        }).join("")}
+    `;
+    document.getElementById("content").innerHTML = html;
+  },
+
+  progressTimeline(currentStatus, boardId) {
+    const { stages, idx: safeIdx, color, name } = ClientPortal._stageMeta(currentStatus, boardId);
+    return `
+      <div style="display:flex;align-items:center;gap:0;">
+        ${stages.map((s, i) => {
+          const done = i <= safeIdx;
+          const isCurrent = i === safeIdx;
+          return `
+            <div style="display:flex;align-items:center;${i < stages.length - 1 ? 'flex:1;' : ''}">
+              <div style="width:16px;height:16px;border-radius:50%;background:${done ? s.color : '#e5e8ef'};border:2px solid ${done ? s.color : '#d3d8e2'};${isCurrent ? 'box-shadow:0 0 0 3px ' + s.color + '30;' : ''}flex-shrink:0;" title="${esc(s.name)}"></div>
+              ${i < stages.length - 1 ? `<div style="flex:1;height:2px;background:${i < safeIdx ? (stages[i+1]?.color || '#e5e8ef') : '#e5e8ef'};"></div>` : ''}
+            </div>
+          `;
+        }).join("")}
+      </div>
+      <div style="font-size:11px;color:${color};text-align:center;font-weight:600;margin-top:6px;">${esc(name)}</div>
+    `;
+  },
+
+  // ============================================================
+  // My Boards (Order Boards)
+  // ============================================================
+  renderMyBoards() {
+    const cl = ClientPortal.getClient();
+    if (!cl) return ClientPortal._noClient();
+
+    const myBoards = (DATA.boards || []).filter(b => b.clientId === cl.id && !b.archived);
+
+    const html = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Order Boards</h1>
+          <div class="page-sub">${myBoards.length} board${myBoards.length === 1 ? "" : "s"} · track your custom orders here</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-primary" onclick="ClientPortal.openClientBoard()">+ Create Board</button>
+        </div>
+      </div>
+
+      ${myBoards.length === 0
+        ? `<div class="empty" style="margin-top:20px;">
+             <div class="empty-icon">📦</div>
+             <div style="font-weight:600;margin-bottom:6px;">No boards yet</div>
+             <div style="font-size:13px;color:var(--color-text-soft);max-width:420px;margin:0 auto 14px;">
+               Create your first order board to start tracking custom designs and orders with us.
+             </div>
+             <button class="btn btn-primary" onclick="ClientPortal.openClientBoard()">+ Create your first board</button>
+           </div>`
+        : `<div class="boards-grid">${myBoards.map(b => ClientPortal._boardCard(b)).join("")}</div>`
+      }
+    `;
+    document.getElementById("content").innerHTML = html;
+  },
+
+  _boardCard(b) {
+    const total = (typeof cardsOnBoard === "function")
+      ? cardsOnBoard(b.id).length
+      : (DATA.cards || []).filter(c => c.boardId === b.id && !c.archived).length;
+    const bg = (typeof BOARD_BACKGROUNDS !== "undefined" && (BOARD_BACKGROUNDS[b.background] || BOARD_BACKGROUNDS.slate)) || "#475569";
+    return `
+      <div class="board-card" style="background:${bg};" onclick="ClientPortal.openBoardById('${esc(b.id)}')">
+        <div class="board-card-inner">
+          <div style="font-size:28px;">${b.icon}</div>
+          <div class="board-card-name">${esc(b.name)}</div>
+          <div class="board-card-meta">${total} card${total === 1 ? "" : "s"} · ${(b.columns || []).length} list${(b.columns || []).length === 1 ? "" : "s"}</div>
+        </div>
+      </div>
+    `;
+  },
+
+  // Shared helper: correctly land on a specific board's Kanban view.
+  // (navigate("kanban") is the real route id — "boards" does not exist and
+  // silently falls back to the dashboard.)
+  openBoardById(boardId) {
+    navigate("kanban");
+    setTimeout(() => {
+      if (typeof Kanban !== "undefined" && Kanban.openBoard) {
+        Kanban.openBoard(boardId);
+      }
+    }, 0);
+  },
+
+  // ── No client fallback ──
+  _noClient() {
+    document.getElementById("content").innerHTML = `
+      <div class="empty" style="margin-top:40px;">
+        <div class="empty-icon">🔒</div>
+        <div style="font-weight:600;margin-bottom:6px;">No client account linked</div>
+        <div style="font-size:13px;color:var(--color-text-soft);max-width:420px;margin:0 auto;">
+          This portal is for client accounts. Your login isn't linked to a client yet.
+        </div>
+      </div>`;
+  },
+  
+  async createClientBoard(opts = {}) {
+    const cl = ClientPortal.getClient();
+    if (!cl) return ClientPortal._noClient();
+
+    const name = opts.name || `${cl.name} Board`;
+    const description = opts.description || `Order board for ${cl.name}`;
+
+    if (window.__AURUM_LIVE__ && window.API) {
+      try {
+        const row = await API.boards.create({
+          name, description,
+          icon: "📦", background: "navy", color: "#2563eb",
+          visibility: "public", clientId: cl.id,
+          columns: CLIENT_ORDER_PHASES,
+        });
+        const full = await API.boards.get(row.id);
+        const board = {
+          id: full.id, name: full.name, description: full.description, icon: full.icon,
+          background: full.background, color: full.color, starred: false, archived: false,
+          visibility: full.visibility, createdAt: (full.created_at || "").slice(0, 10),
+          members: (full.members || []).map(m => m.user_id),
+          clientId: full.client_id || cl.id,
+          columns: (full.columns || []).sort((a, b) => a.sort_order - b.sort_order)
+            .map(c => ({ id: c.id, name: c.name, color: c.color, wipLimit: c.wip_limit })),
+        };
+        DATA.boards.push(board);
+        persistClientBoardLink(board.id, cl.id);
+        if (typeof Forms !== "undefined" && Forms._notifyBoardCreated) {
+          Forms._notifyBoardCreated(board.id, board.name, cl.id);
+        }
+        showToast(`✓ Board created for ${cl.name}`);
+        ClientPortal.openBoardById(board.id);
+      } catch (e) {
+        showToast("✗ Could not create board: " + e.message);
+      }
+      return;
+    }
+
+    // Demo / no-backend fallback — local only, won't survive a refresh.
+    // IDs include a random component (not just Date.now()) so two boards
+    // created in quick succession (e.g. an accidental double-click on
+    // "+ Create Board") can never collide and end up sharing the same id —
+    // which would otherwise make the newer board silently resolve back to
+    // the older one (and show its cards) since getBoard() returns the first
+    // match for a given id.
+    const uid = () => Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+    const newBoard = {
+      id: "board_" + uid(),
+      name, clientId: cl.id, description,
+      icon: "📦", background: "navy", color: "#2563eb",
+      starred: false, archived: false, visibility: "public",
+      createdAt: new Date().toISOString().slice(0, 10),
+      members: [],
+      columns: CLIENT_ORDER_PHASES.map((p, i) => ({ id: `phase_${i}_` + uid(), name: p.name, color: p.color })),
+    };
+    DATA.boards.push(newBoard);
+    persistClientBoardLink(newBoard.id, cl.id);
+    if (typeof Forms !== "undefined" && Forms._notifyBoardCreated) {
+      Forms._notifyBoardCreated(newBoard.id, newBoard.name, cl.id);
+    }
+    showToast(`Board created for ${cl.name}`);
+    ClientPortal.openBoardById(newBoard.id);
+  },
+
+  openClientBoard() {
+    // Wired to the "+ Create Board" buttons — shows a details dialog so the
+    // client can name/describe the board, then creates it on submit. This
+    // lets the client create additional boards over time via the same flow.
+    const cl = ClientPortal.getClient();
+    if (!cl) return ClientPortal._noClient();
+
+    Forms.open(
+      "Create Order Board",
+      `New order board for ${esc(cl.name)}`,
+      `
+        <div class="form-grid">
+          <div class="form-field full">
+            <label>Board name</label>
+            <input id="f_boardName" value="${esc(cl.name)} Board" required />
+          </div>
+          <div class="form-field full">
+            <label>Description (optional)</label>
+            <textarea id="f_boardDesc" rows="3" placeholder="What is this board for?"></textarea>
+          </div>
+          <div class="form-field full">
+            <strong>Order stages included:</strong> ${CLIENT_ORDER_PHASES.map(c => `<span class="label-pill">${c.name}</span>`).join(" ")}
+          </div>
+        </div>
+      `,
+      "Create Board",
+      `ClientPortal.submitCreateClientBoard()`
+    );
+  },
+
+  submitCreateClientBoard() {
+    if (ClientPortal._creatingBoard) return; // guard against a fast double-click firing this twice
+    const name = (Forms.val("f_boardName") || "").trim();
+    const description = Forms.val("f_boardDesc") || "";
+    if (!name) { showToast("Board name is required"); return; }
+    ClientPortal._creatingBoard = true;
+    Promise.resolve(ClientPortal.createClientBoard({ name, description }))
+      .finally(() => { ClientPortal._creatingBoard = false; });
+  },
+  
+
+  // ============================================================
+  // Finance & Invoices
+  // ============================================================
+  renderFinance() {
+    const cl = ClientPortal.getClient();
+    if (!cl) return ClientPortal._noClient();
+    const myInvoices = DATA.invoices.filter(i => i.clientId === cl.id);
+    const myPayments = DATA.payments.filter(p => p.clientId === cl.id);
+    const creditPct = ClientPortal._creditPct(cl);
+
+    const html = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Finance &amp; Invoices</h1>
+          <div class="page-sub">Your invoices, payments, and credit summary</div>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat">
+          <span class="stat-icon">💳</span>
+          <div class="stat-label">Credit Limit</div>
+          <div class="stat-value">${inr(cl.creditLimit)}</div>
+        </div>
+        <div class="stat">
+          <span class="stat-icon">📥</span>
+          <div class="stat-label">Outstanding</div>
+          <div class="stat-value">${inr(cl.outstanding)}</div>
+        </div>
+        <div class="stat">
+          <span class="stat-icon">✅</span>
+          <div class="stat-label">Available Credit</div>
+          <div class="stat-value" style="color:${creditPct >= 80 ? 'var(--color-danger)' : 'var(--color-success)'};">${inr(ClientPortal._availableCredit(cl))}</div>
+        </div>
+        <div class="stat">
+          <span class="stat-icon">📅</span>
+          <div class="stat-label">Payment Terms</div>
+          <div class="stat-value" style="font-size:18px;">${esc(cl.terms || "—")}</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Invoices</div>
+        ${myInvoices.length === 0
+          ? '<div class="empty"><div class="empty-icon">📄</div>No invoices yet</div>'
+          : `
+        <div class="scroll-list">
+        <table class="table">
+          <thead><tr><th>Invoice</th><th>Date</th><th>Due Date</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            ${myInvoices.map(i => {
+              const bal = i.amount - i.paid;
+              const isOverdue = bal > 0 && new Date(i.dueDate) < new Date();
+              return `<tr>
+                <td><strong>${esc(i.id)}</strong></td>
+                <td>${fmtDate(i.date)}</td>
+                <td>${fmtDate(i.dueDate)}${isOverdue ? ' <span style="color:var(--color-danger);font-size:10px;">OVERDUE</span>' : ''}</td>
+                <td>${inr(i.amount)}</td>
+                <td>${inr(i.paid)}</td>
+                <td><strong>${inr(bal)}</strong></td>
+                <td><span class="status-pill status-${i.status}">${i.status.toUpperCase()}</span></td>
+                <td>
+                  <button class="btn btn-sm" onclick="ClientPortal.downloadInvoice('${esc(i.id)}')">📄 PDF</button>
+                  ${bal > 0
+                    ? `<button class="btn btn-sm btn-primary" onclick="ClientPortal.initPayment('${esc(cl.id)}', ${bal}, '${esc(i.id)}')">Pay Now</button>`
+                    : ""}
+                </td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+        </div>`}
+      </div>
+
+      <div class="card" style="margin-top:18px;">
+        <div class="card-title">Payment History</div>
+        ${myPayments.length === 0
+          ? '<div class="empty"><div class="empty-icon">💳</div>No payments recorded yet</div>'
+          : `
+        <div class="scroll-list">
+        <table class="table">
+          <thead><tr><th>Receipt</th><th>Date</th><th>Invoice</th><th>Mode</th><th>Amount</th><th></th></tr></thead>
+          <tbody>
+            ${myPayments.map(p => `<tr>
+              <td><strong>${esc(p.id)}</strong></td>
+              <td>${fmtDate(p.date)}</td>
+              <td>${esc(p.invoice)}</td>
+              <td>${esc(p.mode)}</td>
+              <td>${inr(p.amount)}</td>
+              <td><button class="btn btn-sm" onclick="ClientPortal.downloadReceipt('${esc(p.id)}')">📄 Receipt</button></td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+        </div>`}
+      </div>
+    `;
+    document.getElementById("content").innerHTML = html;
+  },
+
+  // ── Download invoice as PDF (via Exporter.print — opens a print-ready window) ──
+  downloadInvoice(invoiceId) {
+    const inv = (DATA.invoices || []).find(i => i.id === invoiceId);
+    if (!inv) { showToast("✗ Invoice not found"); return; }
+    const cl = ClientPortal.getClient();
+    const bal = inv.amount - inv.paid;
+    const bodyHtml = `
+      <h1>Invoice ${esc(inv.id)}</h1>
+      <div class="muted">Bill to: ${esc(cl?.name || "—")}</div>
+      <table>
+        <thead><tr><th>Date</th><th>Due Date</th><th class="right">Amount</th><th class="right">Paid</th><th class="right">Balance</th><th>Status</th><th>Design</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>${esc(fmtDate(inv.date))}</td>
+            <td>${esc(fmtDate(inv.dueDate))}</td>
+            <td class="right">${esc(inr(inv.amount))}</td>
+            <td class="right">${esc(inr(inv.paid))}</td>
+            <td class="right total">${esc(inr(bal))}</td>
+            <td><span class="pill">${esc((inv.status || "").toUpperCase())}</span></td>
+            <td>${Exporter.designCell(inv.invoicePhotoUrls)}</td>
+          </tr>
+        </tbody>
+      </table>
+      ${Exporter.paymentProofHtml(inv.id)}
+    `;
+    Exporter.print(`Invoice ${inv.id}`, bodyHtml);
+  },
+
+  // ── Download a payment receipt as PDF (via Exporter.print) ──
+  downloadReceipt(receiptId) {
+    const p = (DATA.payments || []).find(x => x.id === receiptId);
+    if (!p) { showToast("✗ Receipt not found"); return; }
+    const cl = ClientPortal.getClient();
+    const bodyHtml = `
+      <h1>Receipt ${esc(p.id)}</h1>
+      <div class="muted">Received from: ${esc(cl?.name || "—")}</div>
+      <table>
+        <thead><tr><th>Date</th><th>Invoice</th><th>Mode</th><th class="right">Amount</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>${esc(fmtDate(p.date))}</td>
+            <td>${esc(p.invoice)}</td>
+            <td>${esc(p.mode)}</td>
+            <td class="right total">${esc(inr(p.amount))}</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+    Exporter.print(`Receipt ${p.id}`, bodyHtml);
+  },
+
+  // ============================================================
+  // Team & Permissions
+  // ============================================================
+  renderTeam() {
+    const cl = ClientPortal.getClient();
+    if (!cl) return ClientPortal._noClient();
+    cl.subUsers = cl.subUsers || [];
+
+    // Defense-in-depth: this page is also blocked at the router level (app.js),
+    // but never render owner-only management UI for a team member session.
+    if (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser()) {
+      return renderLocked("Owner-only", "Only your account owner can view or manage team member access. Contact them if you need a permission changed.");
+    }
+
+    const PERMS = [
+      { key: "view",    label: "View",    icon: "👁", desc: "See orders, catalog, and status" },
+      { key: "editor",  label: "Editor",  icon: "✏️", desc: "Submit and edit design requests" },
+      { key: "delete",  label: "Delete",  icon: "🗑", desc: "Cancel a pending design request" },
+      { key: "payment", label: "Payment", icon: "💳", desc: "Make payments on invoices" },
+      { key: "invoice", label: "Invoice", icon: "🧾", desc: "See invoices & payment history" },
+      { key: "archive", label: "Archive", icon: "📥", desc: "Archive completed/shipped orders" },
+    ];
+
+    const html = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Team &amp; Permissions</h1>
+          <div class="page-sub">Add your employees, give each one their own login, and choose exactly what they can access — internal factory costs are never visible to anyone on your team.</div>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-primary" onclick="Forms.newSubUser()">+ Add Team Member</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="page-header" style="margin-bottom:10px;">
+          <div class="card-title" style="margin:0;">📋 Assigned Tasks</div>
+          <div class="page-actions">
+            ${cl.subUsers.length === 0
+              ? `<button class="btn" disabled title="Add a team member first" style="opacity:0.5;cursor:not-allowed;">+ Assign Task</button>`
+              : `<button class="btn btn-primary" onclick="Forms.newClientTask()">+ Assign Task</button>`}
+          </div>
+        </div>
+        ${ClientPortal._renderTaskList(cl, { forOwner: true })}
+      </div>
+
+      <div class="card" style="margin-top:18px;">
+        <div class="card-title">Your Team Members</div>
+        ${cl.subUsers.length === 0
+          ? '<div class="empty"><div class="empty-icon">👥</div>No team members yet. Add an employee to give them their own login.</div>'
+          : cl.subUsers.map((s, idx) => `
+          <div style="padding:14px 0;border-bottom:1px solid var(--color-border);">
+            <div style="display:flex;gap:12px;align-items:center;">
+              <div style="width:40px;height:40px;border-radius:50%;background:var(--color-primary);color:white;display:grid;place-items:center;font-weight:600;font-size:13px;flex-shrink:0;">${esc(s.name.split(' ').map(w=>w[0]).slice(0,2).join(''))}</div>
+              <div style="flex:1;">
+                <strong>${esc(s.name)}</strong>
+                ${s.active === false ? '<span class="label-pill" style="margin-left:6px;background:var(--color-danger-soft);color:var(--color-danger);">DISABLED</span>' : ''}
+                <div style="font-size:12px;color:var(--color-text-muted);">${esc(s.email)} · login ID</div>
+              </div>
+              <button class="btn btn-sm btn-danger" onclick="ClientPortal.removeSubUser('${esc(cl.id)}', ${idx})">Remove</button>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;margin-left:52px;">
+              ${PERMS.map(p => `
+                <label style="font-size:12.5px;display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--color-surface-2);border-radius:6px;cursor:pointer;">
+                  <input type="checkbox" ${s.permissions?.[p.key] ? "checked" : ""}
+                         onchange="ClientPortal.toggleSubUserPermission('${esc(cl.id)}', ${idx}, '${p.key}', this.checked)" />
+                  ${p.icon} ${p.label}
+                </label>
+              `).join("")}
+            </div>
+          </div>
+        `).join("")}
+      </div>
+
+      <div class="card" style="margin-top:18px;">
+        <div class="card-title">Permissions Explained</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;">
+          ${PERMS.map(p => `
+            <div style="padding:14px;background:var(--color-surface-2);border-radius:10px;">
+              <strong>${p.icon} ${p.label}</strong>
+              <div style="font-size:12px;color:var(--color-text-soft);margin-top:6px;">${p.desc}</div>
+            </div>
+          `).join("")}
+        </div>
+        <div class="notif" style="margin-top:14px;border-left-color:var(--color-success);">
+          <span style="font-size:18px;">🔒</span>
+          <div>
+            <strong>Privacy guarantee</strong>
+            <div style="font-size:12px;">Only you (the account owner) can see this page and everyone's permissions here. Each team member, once signed in, only ever sees their own access — never anyone else's — and never Aurum's internal factory cost, designer salary, or margin information.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:18px;">
+        <div class="card-title">Notification Preferences</div>
+        ${[
+          { key: "design_ready", label: "New design ready for review" },
+          { key: "changes_ack", label: "Design changes acknowledged" },
+          { key: "order_confirmed", label: "Order confirmed" },
+          { key: "shipping_update", label: "Shipping update" },
+          { key: "payment_due", label: "Payment due reminder" },
+          { key: "invoice_gen", label: "Invoice generated" },
+        ].map(evt => {
+          const prefs = cl.notifPrefs || {};
+          const current = prefs[evt.key] || { sms: true, email: true, whatsapp: false };
+          return `
+          <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--color-border);font-size:13px;align-items:center;">
+            <span>${evt.label}</span>
+            <div style="display:flex;gap:10px;">
+              <label style="font-size:12px;"><input type="checkbox" ${current.sms ? 'checked' : ''} onchange="ClientPortal.toggleNotif('${esc(cl.id)}','${evt.key}','sms',this.checked)"> SMS</label>
+              <label style="font-size:12px;"><input type="checkbox" ${current.email ? 'checked' : ''} onchange="ClientPortal.toggleNotif('${esc(cl.id)}','${evt.key}','email',this.checked)"> Email</label>
+              <label style="font-size:12px;"><input type="checkbox" ${current.whatsapp ? 'checked' : ''} onchange="ClientPortal.toggleNotif('${esc(cl.id)}','${evt.key}','whatsapp',this.checked)"> WhatsApp</label>
+            </div>
+          </div>`;
+        }).join("")}
+      </div>
+    `;
+    document.getElementById("content").innerHTML = html;
+  },
+
+  // ── Team member actions ──
+  toggleSubUserPermission(clientId, idx, key, checked) {
+    const cl = clientById(clientId);
+    if (!cl || !cl.subUsers || !cl.subUsers[idx]) return;
+    cl.subUsers[idx].permissions = cl.subUsers[idx].permissions || {};
+    cl.subUsers[idx].permissions[key] = checked;
+    persistClientSubUsers(clientId);
+    showToast(`✓ ${cl.subUsers[idx].name}'s "${key}" access ${checked ? "granted" : "revoked"}`);
+    // TODO: Persist to API in LIVE mode
+  },
+
+  removeSubUser(clientId, idx) {
+    const cl = clientById(clientId);
+    if (!cl || !cl.subUsers || !cl.subUsers[idx]) return;
+    const name = cl.subUsers[idx].name;
+    const removedId = cl.subUsers[idx].id;
+    if (!confirm(`Remove ${name} from your team?`)) return;
+    cl.subUsers.splice(idx, 1);
+    persistClientSubUsers(clientId);
+    // Also drop any tasks assigned to them
+    DATA.clientTasks = (DATA.clientTasks || []).filter(t => t.assignedTo !== removedId);
+    persistClientTasks();
+    showToast(`✓ ${name} removed from team`);
+    AppState.refresh();
+  },
+
+  // ── Tasks: shared renderer for both owner (all tasks) and member (their own) ──
+  _renderTaskList(cl, { forOwner }) {
+    const subUserId = (typeof Session !== "undefined" && Session.subUser) ? Session.subUser.id : null;
+    let tasks = (DATA.clientTasks || []).filter(t => t.clientId === cl.id);
+    if (!forOwner) tasks = tasks.filter(t => t.assignedTo === subUserId); // member sees ONLY their own
+    if (tasks.length === 0) {
+      return `<div class="empty"><div class="empty-icon">✅</div>${forOwner ? "No tasks assigned yet." : "No tasks assigned to you right now."}</div>`;
+    }
+    tasks = tasks.slice().sort((a, b) => (a.status === b.status ? 0 : a.status === "pending" ? -1 : 1));
+    const PERM_ICON = { view: "👁", editor: "✏️", delete: "🗑", payment: "💳", invoice: "🧾", archive: "📥" };
+    return tasks.map(t => {
+      const assignee = (cl.subUsers || []).find(s => s.id === t.assignedTo);
+      const isMine = subUserId && t.assignedTo === subUserId;
+      const canComplete = forOwner ? false : isMine; // members complete their own; owner uses Reopen/Delete
+      return `
+        <div style="display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--color-border);">
+          <div style="width:30px;height:30px;border-radius:50%;background:${t.status === "done" ? "var(--color-success-soft)" : "var(--color-warning-soft)"};display:grid;place-items:center;font-size:14px;flex-shrink:0;margin-top:2px;">${t.status === "done" ? "✅" : "🕓"}</div>
+          <div style="flex:1;">
+            <div style="font-weight:600;font-size:13.5px;${t.status === "done" ? "text-decoration:line-through;color:var(--color-text-muted);" : ""}">${esc(t.title)}</div>
+            ${t.description ? `<div style="font-size:12px;color:var(--color-text-soft);margin-top:2px;">${esc(t.description)}</div>` : ""}
+            <div style="font-size:11px;color:var(--color-text-muted);margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              ${forOwner ? `<span>👤 ${esc(assignee?.name || "Unknown")}</span>` : ""}
+              <span class="label-pill">${PERM_ICON[t.requiredPermission] || "🔑"} ${esc(t.requiredPermission || "—")}</span>
+              ${t.dueDate ? `<span>· Due ${fmtDate(t.dueDate)}</span>` : ""}
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            ${canComplete && t.status !== "done" ? `<button class="btn btn-sm btn-primary" onclick="ClientPortal.completeTask('${esc(t.id)}')">Mark Complete</button>` : ""}
+            ${forOwner && t.status === "done" ? `<button class="btn btn-sm" onclick="ClientPortal.reopenTask('${esc(t.id)}')">Reopen</button>` : ""}
+            ${forOwner ? `<button class="btn btn-sm btn-danger" onclick="ClientPortal.deleteTask('${esc(t.id)}')">Delete</button>` : ""}
+          </div>
+        </div>`;
+    }).join("");
+  },
+
+  // ── Assign a task to a team member (owner only; called by Forms.submitClientTask) ──
+  assignTask({ clientId, title, description, assignedTo, requiredPermission, dueDate }) {
+    const cl = clientById(clientId);
+    if (!cl) return { ok: false, error: "Client not found" };
+    if (!title || !assignedTo) return { ok: false, error: "Title and assignee are required" };
+    const member = (cl.subUsers || []).find(s => s.id === assignedTo);
+    if (!member) return { ok: false, error: "That team member no longer exists" };
+    if (requiredPermission && !member.permissions?.[requiredPermission]) {
+      return { ok: false, error: `${member.name} doesn't have "${requiredPermission}" access — grant it first or choose someone else.` };
+    }
+    DATA.clientTasks = DATA.clientTasks || [];
+    const task = {
+      id: "task_" + Date.now(),
+      clientId, title, description: description || "",
+      assignedTo, requiredPermission: requiredPermission || "view",
+      status: "pending", dueDate: dueDate || null,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    DATA.clientTasks.push(task);
+    persistClientTasks();
+    if (typeof notifyRoles === "function" && Session?.hasClientPerm) {
+      // (internal-staff notification helper reused here isn't applicable to client sub-users;
+      // the member simply sees it on their own dashboard next time they view it.)
+    }
+    return { ok: true, task };
+  },
+
+  completeTask(taskId) {
+    const t = (DATA.clientTasks || []).find(x => x.id === taskId);
+    if (!t) return;
+    const subUserId = (typeof Session !== "undefined" && Session.subUser) ? Session.subUser.id : null;
+    if (subUserId && t.assignedTo !== subUserId) {
+      showToast("🔒 This task isn't assigned to you.");
+      return;
+    }
+    t.status = "done";
+    t.completedAt = new Date().toISOString().slice(0, 10);
+    persistClientTasks();
+    showToast(`✓ "${t.title}" marked complete`);
+    AppState.refresh();
+  },
+
+  reopenTask(taskId) {
+    const t = (DATA.clientTasks || []).find(x => x.id === taskId);
+    if (!t) return;
+    t.status = "pending";
+    delete t.completedAt;
+    persistClientTasks();
+    AppState.refresh();
+  },
+
+  deleteTask(taskId) {
+    if (!confirm("Delete this task?")) return;
+    DATA.clientTasks = (DATA.clientTasks || []).filter(t => t.id !== taskId);
+    persistClientTasks();
+    showToast("✓ Task deleted");
+    AppState.refresh();
+  },
+
+  // ============================================================
+  // "My Tasks" — personal To Do / Doing / Done board for whoever
+  // is logged into the client portal (primary account owner or a
+  // team member). Shows tasks they added themselves PLUS tasks
+  // assigned to them by the account owner — everything new lands
+  // in "To Do".
+  // ============================================================
+  _myTaskIdentity() {
+    return (typeof Session !== "undefined" && Session.subUser) ? Session.subUser.id : "primary";
+  },
+
+  renderMyTasks() {
+    const cl = ClientPortal.getClient();
+    if (!cl) return ClientPortal._noClient();
+    const myId = ClientPortal._myTaskIdentity();
+    const mine = (DATA.clientTasks || []).filter(t => t.clientId === cl.id && t.assignedTo === myId);
+    const todo  = mine.filter(t => t.status !== "doing" && t.status !== "done");
+    const doing = mine.filter(t => t.status === "doing");
+    const done  = mine.filter(t => t.status === "done");
+
+    const renderCard = (t, key) => `
+      <div class="card" style="padding:12px;margin-bottom:10px;">
+        <div style="font-weight:600;font-size:13px;${key === 'done' ? 'text-decoration:line-through;color:var(--color-text-muted);' : ''}">${esc(t.title)}</div>
+        ${t.description ? `<div style="font-size:12px;color:var(--color-text-soft);margin-top:4px;">${esc(t.description)}</div>` : ""}
+        ${t.dueDate ? `<div style="font-size:11px;color:var(--color-text-muted);margin-top:4px;">Due ${fmtDate(t.dueDate)}</div>` : ""}
+        <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
+          ${key === "todo"  ? `<button class="btn btn-sm btn-primary" onclick="ClientPortal.setMyTaskStatus('${esc(t.id)}','doing')">▶ Start</button>` : ""}
+          ${key === "doing" ? `<button class="btn btn-sm btn-primary" onclick="ClientPortal.setMyTaskStatus('${esc(t.id)}','done')">✓ Mark Done</button>` : ""}
+          ${key === "doing" ? `<button class="btn btn-sm" onclick="ClientPortal.setMyTaskStatus('${esc(t.id)}','todo')">← Back to To Do</button>` : ""}
+          ${key === "done"  ? `<button class="btn btn-sm" onclick="ClientPortal.setMyTaskStatus('${esc(t.id)}','doing')">↺ Reopen</button>` : ""}
+          ${t.selfAdded ? `<button class="btn btn-sm btn-danger" onclick="ClientPortal.deleteTask('${esc(t.id)}')">🗑</button>` : ""}
+        </div>
+      </div>`;
+
+    const column = (title, icon, list, key) => `
+      <div style="flex:1;min-width:240px;">
+        <div style="font-weight:700;font-size:13px;margin-bottom:10px;">${icon} ${title} <span class="label-pill" style="margin-left:6px;">${list.length}</span></div>
+        ${list.length === 0
+          ? `<div class="empty" style="padding:20px 10px;font-size:12px;">Nothing here</div>`
+          : list.map(t => renderCard(t, key)).join("")}
+      </div>`;
+
+    const html = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">My Tasks</h1>
+          <div class="page-sub">Your personal to-dos, plus anything assigned to you</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px;">
+        <div style="display:flex;gap:8px;">
+          <input id="f_myTaskTitle" placeholder="Add a task…" style="flex:1;" onkeydown="if(event.key==='Enter'){ClientPortal.addMyTask('${cl.id}')}" />
+          <button class="btn btn-primary" onclick="ClientPortal.addMyTask('${cl.id}')">+ Add</button>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:16px;flex-wrap:wrap;">
+        ${column("To Do", "🕓", todo, "todo")}
+        ${column("Doing", "🔧", doing, "doing")}
+        ${column("Done", "✅", done, "done")}
+      </div>
+    `;
+    document.getElementById("content").innerHTML = html;
+  },
+
+  addMyTask(clientId) {
+    const title = (Forms.val("f_myTaskTitle") || "").trim();
+    if (!title) { showToast("Task title is required"); return; }
+    const myId = ClientPortal._myTaskIdentity();
+    DATA.clientTasks = DATA.clientTasks || [];
+    DATA.clientTasks.push({
+      id: "task_" + Date.now(),
+      clientId,
+      title,
+      description: "",
+      assignedTo: myId,
+      requiredPermission: "view",
+      status: "todo",
+      dueDate: null,
+      createdAt: new Date().toISOString().slice(0, 10),
+      selfAdded: true,
+    });
+    persistClientTasks();
+    showToast("✓ Task added to To Do");
+    AppState.refresh();
+  },
+
+  setMyTaskStatus(taskId, status) {
+    const t = (DATA.clientTasks || []).find(x => x.id === taskId);
+    if (!t) return;
+    const myId = ClientPortal._myTaskIdentity();
+    if (t.assignedTo !== myId) { showToast("🔒 This isn't your task."); return; }
+    t.status = status;
+    if (status === "done") t.completedAt = new Date().toISOString().slice(0, 10);
+    else delete t.completedAt;
+    persistClientTasks();
+    AppState.refresh();
+  },
+
+  // ── Notification preference toggle ──
+  toggleNotif(clientId, evtKey, channel, checked) {
+    const cl = clientById(clientId);
+    if (!cl) return;
+    if (!cl.notifPrefs) cl.notifPrefs = {};
+    if (!cl.notifPrefs[evtKey]) cl.notifPrefs[evtKey] = { sms: true, email: true, whatsapp: false };
+    cl.notifPrefs[evtKey][channel] = checked;
+    // TODO: Persist to API in LIVE mode
+  },
+};

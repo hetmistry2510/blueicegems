@@ -1,0 +1,294 @@
+/* =============================================================
+   Aurum ERP — Frontend API client
+   Centralized fetch wrapper for the production backend.
+
+   Configure base URL:
+     - Default: window.location.origin (same host as frontend)
+     - Override: set window.__AURUM_API_BASE__ before this script loads
+                 e.g. <script>window.__AURUM_API_BASE__="https://api.aurum.example.com"</script>
+
+   Auth: after Supabase login, call API.setToken(jwt). Every request
+   automatically sends "Authorization: Bearer <jwt>".
+   ============================================================= */
+
+const API_BASE =
+  (typeof window !== "undefined" && window.__AURUM_API_BASE__) ||
+  (typeof window !== "undefined" ? window.location.origin : "");
+
+const TOKEN_KEY = "aurum_jwt";
+const getToken = () => sessionStorage.getItem(TOKEN_KEY);
+const setToken = (t) => t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY);
+
+async function request(path, { method = "GET", body, headers = {}, formData, query } = {}) {
+  const finalHeaders = { ...headers };
+  if (body && !formData) finalHeaders["Content-Type"] = "application/json";
+  const token = getToken();
+  if (token) finalHeaders["Authorization"] = `Bearer ${token}`;
+
+  let url = `${API_BASE}${path}`;
+  if (query) {
+    const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v != null)).toString();
+    if (qs) url += (url.includes("?") ? "&" : "?") + qs;
+  }
+
+  const res = await fetch(url, {
+    method, headers: finalHeaders,
+    body: formData ? formData : (body ? JSON.stringify(body) : undefined),
+    credentials: "include",
+  });
+
+  const isJson = (res.headers.get("content-type") || "").includes("application/json");
+  const payload = isJson ? await res.json().catch(() => ({})) : await res.text();
+
+  if (!res.ok) {
+    const err = new Error(payload?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.code = payload?.error;
+    err.payload = payload;
+    throw err;
+  }
+  return payload;
+}
+
+const get   = (p, query)    => request(p, { method: "GET", query });
+const post  = (p, body)     => request(p, { method: "POST", body });
+const put   = (p, body)     => request(p, { method: "PUT", body });
+const patch = (p, body)     => request(p, { method: "PATCH", body });
+const del   = (p)           => request(p, { method: "DELETE" });
+
+// =============================================================
+// Public surface — one namespace per resource
+// =============================================================
+const API = {
+  setToken, getToken,
+  health: () => get("/health"),
+  me: () => get("/api/me"),
+  publicConfig: () => get("/api/public-config"),
+
+  // ----- Clients -----
+  clients: {
+    list:   ()         => get("/api/clients"),
+    get:    (id)       => get(`/api/clients/${id}`),
+    create: (data)     => post("/api/clients", data),
+    update: (id, p)    => patch(`/api/clients/${id}`, p),
+
+    subUsers: {
+      add:    (clientId, data)         => post(`/api/clients/${clientId}/sub-users`, data),
+      update: (clientId, subUserId, p) => patch(`/api/clients/${clientId}/sub-users/${subUserId}`, p),
+      remove: (clientId, subUserId)    => del(`/api/clients/${clientId}/sub-users/${subUserId}`),
+    },
+  },
+
+  // ----- Boards + Columns + Members -----
+  boards: {
+    list:        ()                    => get("/api/boards"),
+    get:         (id)                  => get(`/api/boards/${id}`),
+    create:      (data)                => post("/api/boards", data),
+    update:      (id, p)               => patch(`/api/boards/${id}`, p),
+    delete:      (id)                  => del(`/api/boards/${id}`),
+    duplicate:   (id)                  => post(`/api/boards/${id}/duplicate`),
+    star:        (id)                  => post(`/api/boards/${id}/star`),
+    unstar:      (id)                  => post(`/api/boards/${id}/unstar`),
+    addMember:   (id, userId)          => post(`/api/boards/${id}/members`, { userId }),
+    removeMember:(id, userId)          => del(`/api/boards/${id}/members/${userId}`),
+
+    columns: {
+      add:       (boardId, data)               => post(`/api/boards/${boardId}/columns`, data),
+      update:    (boardId, colId, patch)       => fetch(`${API_BASE}/api/boards/${boardId}/columns/${colId}`, {
+                                                    method: "PATCH",
+                                                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+                                                    body: JSON.stringify(patch),
+                                                  }).then(r => r.json()),
+      delete:    (boardId, colId)              => del(`/api/boards/${boardId}/columns/${colId}`),
+      duplicate: (boardId, colId)              => post(`/api/boards/${boardId}/columns/${colId}/duplicate`),
+      reorder:   (boardId, order)              => post(`/api/boards/${boardId}/columns/reorder`, { order }),
+    },
+  },
+
+  // ----- Cards (with all sub-resources) -----
+  cards: {
+    list:        (filters)                 => get("/api/cards", filters),
+    get:         (id)                      => get(`/api/cards/${id}`),
+    create:      (data)                    => post("/api/cards", data),
+    update:      (id, p)                   => patch(`/api/cards/${id}`, p),
+    delete:      (id)                      => del(`/api/cards/${id}`),
+    archive:     (id)                      => post(`/api/cards/${id}/archive`),
+    unarchive:   (id)                      => post(`/api/cards/${id}/unarchive`),
+    move:        (id, body)                => post(`/api/cards/${id}/move`, body),
+    duplicate:   (id)                      => post(`/api/cards/${id}/duplicate`),
+    addAssignee: (id, userId)              => post(`/api/cards/${id}/assignees/${userId}`),
+    removeAssignee: (id, userId)           => del(`/api/cards/${id}/assignees/${userId}`),
+    watch:       (id)                      => post(`/api/cards/${id}/watch`),
+    unwatch:     (id)                      => del(`/api/cards/${id}/watch`),
+    addWatcher:    (id, userId)            => post(`/api/cards/${id}/watchers/${userId}`),
+    removeWatcher: (id, userId)            => del(`/api/cards/${id}/watchers/${userId}`),
+    clientWatch:   (id, on)                => post(`/api/cards/${id}/client-watch`, { on }),
+    addLabel:    (id, label)               => post(`/api/cards/${id}/labels`, { label }),
+    removeLabel: (id, label)               => del(`/api/cards/${id}/labels/${encodeURIComponent(label)}`),
+    addComment:  (id, body)                => post(`/api/cards/${id}/comments`, { body }),
+    deleteComment:(id, commentId)          => del(`/api/cards/${id}/comments/${commentId}`),
+    activity:    (id)                      => get(`/api/cards/${id}/activity`),
+
+    checklists: {
+      add:        (cardId, name)                  => post(`/api/cards/${cardId}/checklists`, { name }),
+      update:     (cardId, clId, patch)           => request(`/api/cards/${cardId}/checklists/${clId}`, { method: "PATCH", body: patch }),
+      delete:     (cardId, clId)                  => del(`/api/cards/${cardId}/checklists/${clId}`),
+      addItem:    (cardId, clId, text)            => post(`/api/cards/${cardId}/checklists/${clId}/items`, { text }),
+      updateItem: (cardId, clId, itemId, patch)   => request(`/api/cards/${cardId}/checklists/${clId}/items/${itemId}`, { method: "PATCH", body: patch }),
+      deleteItem: (cardId, clId, itemId)          => del(`/api/cards/${cardId}/checklists/${clId}/items/${itemId}`),
+    },
+
+    timeLogs: {
+      add: (cardId, entry) => post(`/api/cards/${cardId}/time-logs`, entry),
+    },
+  },
+
+  // ----- Catalog (categories + products + tiers) -----
+  catalog: {
+    categories: {
+      list:    ()                      => get("/api/catalog/categories"),
+      create:  (data)                  => post("/api/catalog/categories", data),
+      update:  (id, p)                 => patch(`/api/catalog/categories/${id}`, p),
+      delete:  (id)                    => del(`/api/catalog/categories/${id}`),
+      reorder: (order)                 => post("/api/catalog/categories/reorder", { order }),
+    },
+    products: {
+      list:           (filters)        => get("/api/catalog/products", filters),
+      get:            (id)             => get(`/api/catalog/products/${id}`),
+      create:         (data)           => post("/api/catalog/products", data),
+      update:         (id, p)          => patch(`/api/catalog/products/${id}`, p),
+      delete:         (id)             => del(`/api/catalog/products/${id}`),
+      duplicate:      (id)             => post(`/api/catalog/products/${id}/duplicate`),
+      togglePublish:  (id)             => post(`/api/catalog/products/${id}/toggle-publish`),
+      toggleFeatured: (id)             => post(`/api/catalog/products/${id}/toggle-featured`),
+    },
+    pricingTiers: {
+      list:   ()                       => get("/api/catalog/pricing-tiers"),
+      update: (id, p)                  => patch(`/api/catalog/pricing-tiers/${id}`, p),
+    },
+  },
+
+  // ----- Invoices + Payments -----
+  invoices: {
+    list:           ()                  => get("/api/invoices"),
+    get:            (id)                => get(`/api/invoices/${id}`),
+    create:         (data)              => post("/api/invoices", data),
+    send:           (id)                => post(`/api/invoices/${id}/send`),
+    recordPayment:  (id, body)          => post(`/api/invoices/${id}/record-payment`, body),
+  },
+  payments: {
+    list: ()         => get("/api/payments"),
+    get:  (id)       => get(`/api/payments/${id}`),
+  },
+
+  // ----- Team (members, roles, departments, permissions) -----
+  team: {
+    permissions: ()  => get("/api/team/permissions"),
+    members: {
+      list:    ()                  => get("/api/team/members"),
+      invite:  (data)              => post("/api/team/members/invite", data),
+      update:  (id, p)             => patch(`/api/team/members/${id}`, p),
+      remove:  (id)                => del(`/api/team/members/${id}`),
+    },
+    roles: {
+      list:                ()                       => get("/api/team/roles"),
+      create:              (data)                   => post("/api/team/roles", data),
+      update:              (id, p)                  => patch(`/api/team/roles/${id}`, p),
+      delete:              (id)                     => del(`/api/team/roles/${id}`),
+      setPermissions:      (id, keys)               => put(`/api/team/roles/${id}/permissions`, { keys }),
+      togglePermission:    (id, key)                => post(`/api/team/roles/${id}/permissions/${key}`),
+    },
+    departments: {
+      list:   ()                                       => get("/api/team/departments"),
+      create: (data)                                   => post("/api/team/departments", data),
+      update: (id, p)                                  => patch(`/api/team/departments/${id}`, p),
+      delete: (id)                                     => del(`/api/team/departments/${id}`),
+      split:  (id, body)                               => post(`/api/team/departments/${id}/split`, body),
+    },
+  },
+
+  // ----- Personal to-dos -----
+  todos: {
+    list:           ()                  => get("/api/todos"),
+    create:         (data)              => post("/api/todos", data),
+    update:         (id, p)             => patch(`/api/todos/${id}`, p),
+    delete:         (id)                => del(`/api/todos/${id}`),
+    clearCompleted: ()                  => post("/api/todos/clear-completed"),
+  },
+
+  // ----- Notifications -----
+  notifications: {
+    list:          ()                   => get("/api/notifications"),
+    markRead:      (id)                 => post(`/api/notifications/${id}/read`),
+    markAllRead:   ()                   => post("/api/notifications/mark-all-read"),
+  },
+
+  // ----- Automations -----
+  automations: {
+    list:   ()           => get("/api/automations"),
+    create: (data)       => post("/api/automations", data),
+    update: (id, p)      => patch(`/api/automations/${id}`, p),
+    delete: (id)         => del(`/api/automations/${id}`),
+  },
+
+  // ----- Reports -----
+  reports: {
+    salesByClient:     () => get("/api/reports/sales-by-client"),
+    agingReceivables:  () => get("/api/reports/aging-receivables"),
+    gst:               () => get("/api/reports/gst"),
+    pnl:               () => get("/api/reports/pnl"),
+    creditUtilization: () => get("/api/reports/credit-utilization"),
+  },
+
+  // ----- Activity log -----
+  activity: {
+    list: (filters)      => get("/api/activity", filters),
+  },
+
+  // ----- Files (DO Spaces) -----
+  files: {
+    upload: async ({ file, ownerType, ownerId, visibility = "private" }) => {
+      const ALLOWED = ["card", "catalog", "client", "invoice", "user", "comment"];
+      if (!file) throw new Error("No file provided for upload");
+      if (!ownerType || !ALLOWED.includes(ownerType)) throw new Error(`ownerType must be one of: ${ALLOWED.join(", ")}`);
+      if (!ownerId) throw new Error("ownerId is required for file uploads");
+
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("ownerType", ownerType);
+      fd.append("ownerId", String(ownerId));
+      fd.append("visibility", visibility);
+
+      try {
+        return await request("/api/files/upload", { method: "POST", formData: fd });
+      } catch (err) {
+        // Include server payload if available for easier debugging
+        console.error("[API.files.upload] upload failed", err, err.payload || null);
+        throw err;
+      }
+    },
+    uploadLarge: async ({ file, ownerType, ownerId, visibility = "private" }) => {
+      const presign = await post("/api/files/presign", {
+        ownerType, ownerId, visibility,
+        filename: file.name,
+        contentType: file.type || "application/octet-stream",
+      });
+      const put = await fetch(presign.uploadUrl, {
+        method: "PUT", body: file,
+        headers: { "Content-Type": file.type || "application/octet-stream", "x-amz-acl": "private" },
+      });
+      if (!put.ok) throw new Error(`Upload failed (HTTP ${put.status})`);
+      return post("/api/files/confirm", {
+        key: presign.key,
+        ownerType, ownerId, visibility,
+        filename: file.name,
+        contentType: file.type || "application/octet-stream",
+        sizeBytes: file.size,
+      });
+    },
+    getUrl: (id) => get(`/api/files/${id}/url`),
+    delete: (id) => del(`/api/files/${id}`),
+  },
+};
+
+if (typeof window !== "undefined") window.API = API;

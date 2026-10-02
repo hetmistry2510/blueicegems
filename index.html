@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Aurum ERP — Jewelry Design & Manufacturing Management System" />
+  <meta name="theme-color" content="#1a1a2e" />
+  <title>Aurum ERP — Jewelry Design & Manufacturing</title>
+
+  <!-- Favicon: simple SVG diamond icon -->
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💎</text></svg>" />
+
+  <!-- Preconnect for API (production) -->
+  <link rel="preconnect" href="/" />
+
+  <!-- Stylesheet (cache-busted by JS below) -->
+  <link rel="stylesheet" href="css/styles.css" id="mainStylesheet" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- ========== Top Bar ========== -->
+    <header class="topbar" role="banner">
+      <button class="menu-toggle" id="menuToggle" aria-label="Toggle sidebar menu" aria-expanded="false" aria-controls="sidebar">☰</button>
+
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">A</div>
+        <div class="brand-text">
+          <div class="brand-name">Aurum ERP</div>
+          <div class="brand-sub">Jewelry Design &amp; Manufacturing</div>
+        </div>
+      </div>
+
+      <div class="topbar-search" role="search">
+        <input type="text" id="globalSearch" placeholder="Search cards, clients, invoices..." aria-label="Search cards, clients, invoices" />
+      </div>
+
+      <div class="topbar-right">
+        <div class="role-switcher">
+          <label for="roleSelect" class="role-label">View as</label>
+          <select id="roleSelect" aria-label="Switch role perspective">
+            <option value="owner">Owner</option>
+            <option value="sales">Sales</option>
+            <option value="Production">Production</option>
+            <option value="designer">Designer</option>
+            <option value="client">Client</option>
+          </select>
+        </div>
+
+        <!-- FIX #1: Single button with badge inside — no nested <button> -->
+        <button class="icon-btn notification-btn" title="Notifications" aria-label="Notifications — 4 unread" onclick="showNotifications()">
+          🔔
+          <span class="badge" id="notifCount">4</span>
+        </button>
+
+        <button class="icon-btn" title="Change background" aria-label="Change background" onclick="Background.openPicker()">
+          🖼️
+        </button>
+
+        <div class="user-chip" id="userChip" role="button" tabindex="0" aria-label="User menu">
+          <div class="avatar" aria-hidden="true">OW</div>
+          <div>
+            <div class="user-name">Aarav Mehta</div>
+            <div class="user-role">Owner</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="layout">
+
+      <!-- Backdrop for mobile sidebar -->
+      <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+
+      <!-- ========== Sidebar ========== -->
+      <aside class="sidebar" id="sidebar" role="navigation" aria-label="Main navigation">
+        <nav id="nav"></nav>
+      </aside>
+
+      <!-- ========== Main Content ========== -->
+      <main class="content" id="content" role="main" aria-label="Main content">
+        <!-- Modules rendered here -->
+      </main>
+    </div>
+
+    <!-- ========== Card Detail / Form Modal ========== -->
+    <div class="modal-backdrop" id="modalBackdrop" hidden>
+      <div class="modal" id="modal" role="dialog" aria-modal="true" aria-label="Detail panel">
+        <div class="modal-content">
+          <button class="modal-close" aria-label="Close" onclick="document.getElementById('modalBackdrop').hidden = true">×</button>
+          <header id="modalHeader" class="modal-header" aria-hidden="true"></header>
+          <div id="modalBody" class="modal-body"></div>
+
+          <section class="attachments-section" aria-label="Attachments">
+            <h3 class="attachments-title">Attachments</h3>
+            <div id="modalAttachments" class="attachments">No attachments yet.</div>
+          </section>
+
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== Generic Popup Modal ========== -->
+    <div class="modal-backdrop" id="popupBackdrop" hidden>
+      <div class="modal" id="popupModal" role="dialog" aria-modal="true" aria-label="Popup">
+        <div class="modal-content">
+          <button class="modal-close" aria-label="Close popup" onclick="closeModal()">×</button>
+          <div id="modalBody"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast notifications -->
+    <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+  </div>
+
+  <!-- No-JS fallback -->
+  <noscript>
+    <div style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:system-ui,sans-serif;color:#333;text-align:center;padding:2rem;">
+      <div>
+        <h1 style="font-size:1.5rem;margin-bottom:0.5rem;">Aurum ERP requires JavaScript</h1>
+        <p>Please enable JavaScript in your browser settings to use this application.</p>
+      </div>
+    </div>
+  </noscript>
+
+  <!-- ========== Configuration ========== -->
+  <script>
+    window.__AURUM_LIVE__ = true;
+    // Local dev: backend runs on :8080. Production: same domain at /api.
+    // Docker / production: nginx serves the UI and proxies /api -> backend (same origin).
+    // Plain static dev servers (python -m http.server 8123, Live Server 5500, Vite 5173)
+    // talk to the backend directly on :8080.
+    var __devPorts = ["8123", "5500", "5173"];
+    window.__AURUM_API_BASE__ =
+      ((location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
+        __devPorts.indexOf(location.port) !== -1)
+        ? "http://localhost:8080"
+        : location.origin;
+  </script>
+
+  <!-- ========== Cache-busted Script & CSS Loader ========== -->
+  <script>
+    (function() {
+      var V = Date.now();
+
+      // Bust CSS cache
+      var stylesheet = document.getElementById('mainStylesheet');
+      if (stylesheet) {
+        stylesheet.href = stylesheet.href.split('?')[0] + '?v=' + V;
+      }
+
+      // All JS files in dependency order (form.js included with cache-busting)
+      var files = [
+        'js/api.js',
+        'js/background.js',
+        'js/export.js',
+        'js/data.js',
+        'js/boards-data.js',
+        'js/team-data.js',
+        'js/catalog-data.js',
+        'js/session.js',
+        'js/auth.js',
+        'js/modules/dashboard.js',
+        'js/modules/kanban.js',
+        'js/modules/catalog.js',
+        'js/modules/clients.js',
+        'js/modules/team.js',
+        'js/modules/finance.js',
+        'js/modules/reports.js',
+        'js/modules/client-portal.js',
+        'js/modules/attachments-renderer.js',
+        'js/modules/voice-order.js',
+        'js/modules/forms.js',
+        'js/form.js',
+        'js/app.js',
+        'js/bootstrap.js'
+      ];
+
+      // Load scripts sequentially to preserve dependency order
+      function loadNext(i) {
+        if (i >= files.length) return;
+        var s = document.createElement('script');
+        s.src = files[i] + '?v=' + V;
+        s.async = false;
+        s.onload = function() { loadNext(i + 1); };
+        s.onerror = function() {
+          console.error('[Aurum] Failed to load: ' + files[i]);
+          loadNext(i + 1); // Continue loading remaining scripts
+        };
+        document.body.appendChild(s);
+      }
+
+      loadNext(0);
+    })();
+  </script>
+
+  <!-- ========== Keyboard & Accessibility Helpers ========== -->
+  <script>
+    // Close modal on Escape key
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') {
+        var backdrops = document.querySelectorAll('.modal-backdrop:not([hidden])');
+        backdrops.forEach(function(bd) {
+          bd.hidden = true;
+        });
+      }
+    });
+
+    // NOTE: mobile sidebar open/close (menuToggle click, backdrop click,
+    // aria-expanded, Escape-to-close, body-scroll-lock, auto-close on nav
+    // tap) is handled entirely by app.js's openSidebar()/closeSidebar() —
+    // see _initApp() there. This file used to also attach its own click
+    // listener here, which toggled a `visible` class that styles.css never
+    // actually defines (only `.sidebar-backdrop.active` has a rule) and
+    // raced against app.js's listener on every click, each one immediately
+    // undoing the other's toggle — the net effect was that the hamburger
+    // button did nothing. Do not re-add a second handler here; extend
+    // app.js's version instead.
+
+    // Trap focus inside modal when open (basic a11y)
+    document.querySelectorAll('.modal-backdrop').forEach(function(backdrop) {
+      backdrop.addEventListener('keydown', function(e) {
+        if (e.key !== 'Tab') return;
+        var focusable = backdrop.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
+        if (focusable.length === 0) return;
+        var first = focusable[0];
+        var last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      });
+    });
+  </script>
+</body>
+</html>
