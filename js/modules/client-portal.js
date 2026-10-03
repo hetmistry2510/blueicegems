@@ -367,10 +367,21 @@ function rehydrateProductionHandoffs(productionBoard) {
     // Same "do not match on dbId" caution as the Designer link rehydrate —
     // the production card shares the source card's dbId, so matching on
     // dbId here would find and overwrite the client's own real card.
-    let existingProduction = (DATA.cards || []).find(c =>
-      c !== sourceCard &&
-      (c.id === productionCardId || c.sourceCardId === sourceCardId || (sourceCard && c.sourceCardId === sourceCard.id))
-    );
+    //
+    // ROOT-CAUSE FIX (Designer Board card vanishing after refresh): the
+    // Designer Board's "-DES" card ALSO carries sourceCardId === this
+    // source card's id. The old lookup matched on sourceCardId alone, so on
+    // every refresh it found the -DES card first, then Object.assign()ed the
+    // production data over it — moving it onto Production Floor, flagging it
+    // hiddenFromDesigner, and never creating the real "-PROD" card. Match the
+    // exact production card id first, and only fall back to a card that is
+    // actually ON the production board.
+    let existingProduction = (DATA.cards || []).find(c => c !== sourceCard && c.id === productionCardId)
+      || (DATA.cards || []).find(c =>
+        c !== sourceCard &&
+        c.boardId === productionBoardId &&
+        (c.sourceCardId === sourceCardId || (sourceCard && c.sourceCardId === sourceCard.id))
+      );
 
     if (sourceCard) {
       sourceCard.linkedCardId = productionCardId;
@@ -591,10 +602,15 @@ function rehydrateDesignerBoardLinks(designerBoard) {
     // instead of the separate mirror card, making it vanish from the
     // client's board on every refresh. c.id / c.sourceCardId are unique to
     // the mirror card and never collide with the source card.
-    let existingDesigner = (DATA.cards || []).find(c =>
-      c !== sourceCard &&
-      (c.id === designerCardId || c.sourceCardId === sourceCardId || (sourceCard && c.sourceCardId === sourceCard.id))
-    );
+    // Same guard in the other direction: the Production Floor "-PROD" card
+    // also has sourceCardId set (and hiddenFromDesigner), so never let this
+    // fallback match it — exact id first, then only non-production cards.
+    let existingDesigner = (DATA.cards || []).find(c => c !== sourceCard && c.id === designerCardId)
+      || (DATA.cards || []).find(c =>
+        c !== sourceCard &&
+        !c.hiddenFromDesigner &&
+        (c.sourceCardId === sourceCardId || (sourceCard && c.sourceCardId === sourceCard.id))
+      );
 
     // Media (photo/voice/attachments) is restored independently by
     // rehydrateClientCardMedia() via the per-card media cache, keyed by the

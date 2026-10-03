@@ -42,6 +42,24 @@ language sql stable security definer as $$
   limit 1;
 $$;
 
+-- Helper: is the current user assigned to this card?
+-- SECURITY DEFINER so the cards policy can check card_assignees without
+-- triggering card_assignees' own policy (which reads cards → infinite recursion).
+create or replace function public.is_card_assignee(p_card_id uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.card_assignees
+    where card_id = p_card_id and user_id = auth.uid()
+  );
+$$;
+
+-- Not-logged-in visitors get no direct table access. Without this, every
+-- "not is_client_user()" policy below also matches a request that carries only
+-- the public anon key. The app always talks to the database either as the
+-- service role or with a signed-in user's JWT, so nothing legitimate uses anon.
+revoke all on all tables in schema public from anon;
+alter default privileges in schema public revoke all on tables from anon;
+
 -- =====================================================================
 -- Enable RLS on every public table
 -- =====================================================================
@@ -217,7 +235,7 @@ create policy cards_internal_read on public.cards for select using (
     public.is_owner() or
     public.has_permission('view_all_boards') or
     -- Designers see only their assigned cards
-    exists (select 1 from public.card_assignees ca where ca.card_id = id and ca.user_id = auth.uid())
+    public.is_card_assignee(id)
   )
 );
 
