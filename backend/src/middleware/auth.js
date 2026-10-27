@@ -25,13 +25,36 @@ const DEV_OWNER = {
   token: null,
 };
 
+// In-memory token cache to avoid making 2 remote Supabase calls on every single API request.
+const TOKEN_CACHE = new Map();
+
+function getCachedUser(token) {
+  const hit = TOKEN_CACHE.get(token);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    TOKEN_CACHE.delete(token);
+    return null;
+  }
+  return hit.user;
+}
+
+function setCachedUser(token, user, ttlMs = 60000) {
+  if (TOKEN_CACHE.size > 1000) {
+    const now = Date.now();
+    for (const [k, v] of TOKEN_CACHE.entries()) {
+      if (now > v.expiresAt) TOKEN_CACHE.delete(k);
+    }
+  }
+  TOKEN_CACHE.set(token, { user, expiresAt: Date.now() + ttlMs });
+}
+
 async function plugin(fastify) {
   fastify.decorateRequest("user", null);
 
   fastify.addHook("preHandler", async (request) => {
     const header = request.headers.authorization;
 
-    // No JWT — fall back to dev-only synthetic owner if allowed
+    // No JWT - fall back to dev-only synthetic owner if allowed
     if (!header || !header.startsWith("Bearer ")) {
       if (!config.isProd && config.devAllowUnauth) {
         request.user = DEV_OWNER;
@@ -40,12 +63,20 @@ async function plugin(fastify) {
     }
 
     const token = header.slice(7);
+    const cached = getCachedUser(token);
+    if (cached) {
+      request.user = cached;
+      return;
+    }
+
     try {
       const { data, error } = await serviceClient.auth.getUser(token);
       if (error || !data?.user) return;
       const ctx = await getUserContext(data.user.id);
       if (!ctx) return;
-      request.user = { ...ctx, token, supabaseUser: data.user };
+      const user = { ...ctx, token, supabaseUser: data.user };
+      request.user = user;
+      setCachedUser(token, user, 60000);
     } catch (err) {
       request.log.warn({ err }, "auth: jwt verification failed");
     }

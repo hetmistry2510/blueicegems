@@ -1,5 +1,5 @@
 // =============================================================
-// Creates/updates test login users — one per role + a client login.
+// Creates/updates test login users - one per role + a client login.
 // Run: node seed-users.js
 // All use password: Aurum@2026
 // =============================================================
@@ -13,7 +13,7 @@ const USERS = [
   { email: "hod@aurum.test",      name: "Neha Kapoor",  roleId: "hod",        departmentId: "d3", hourlyCost: 0    },
   { email: "designer@aurum.test", name: "Riya Patel",   roleId: "designer",   departmentId: "d3", hourlyCost: 850, specialty: ["rings","bridal"] },
   { email: "accounts@aurum.test", name: "Meera Iyer",   roleId: "accountant", departmentId: "d5", hourlyCost: 0    },
-  // Client login — links to client CL-001 (Indi Jewels)
+  // Client login - links to client CL-001 (Indi Jewels)
   { email: "client@aurum.test",   name: "Rakesh Indi",  roleId: "client",     clientCode: "CL-001" },
 ];
 

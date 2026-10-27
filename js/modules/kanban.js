@@ -10,17 +10,141 @@
 function isLiveMode() { return !!(window.__AURUM_LIVE__ && window.API); }
 function isUuid(s) { return typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s); }
 
+// Lowest position in a column, minus one, so a new card sorts above the rest.
+function topPositionForColumn(boardId, colId) {
+  let min = 0;
+  let any = false;
+  for (const c of DATA.cards || []) {
+    if (c.boardId !== boardId || c.status !== colId || c.archived) continue;
+    any = true;
+    const p = c.position ?? 0;
+    if (p < min) min = p;
+  }
+  return any ? min - 1 : 0;
+}
+
 // Escape user-entered text before injecting into HTML (prevents broken markup / XSS).
 function escapeHtml(s) {
   return String(s == null ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+var esc = (typeof esc === "function") ? esc : escapeHtml;
+
+// A bare `cards` row has no photos, comments, or checklists. Those live in
+// files / card_comments / card_checklists. Only a payload that actually
+// joined them should replace what the board already has in memory.
+function apiRowHasCardDetail(row) {
+  if (!row) return false;
+  return Array.isArray(row.comments)
+    || Array.isArray(row.checklists)
+    || Array.isArray(row.files)
+    || Array.isArray(row.card_files);
+}
+
+function fileKind(contentType) {
+  const t = contentType || "";
+  if (t.startsWith("image/")) return "image";
+  if (t === "application/pdf") return "pdf";
+  if (t.startsWith("audio/")) return "voice";
+  return "file";
+}
+
+function fileSizeLabel(bytes) {
+  const n = Number(bytes) || 0;
+  if (n > 1048576) return (n / 1048576).toFixed(1) + " MB";
+  return Math.round(n / 1024) + " KB";
+}
+
+function commentWhen(iso) {
+  if (!iso) return "";
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return String(iso).slice(0, 16);
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return m + "m ago";
+  const h = Math.round(m / 60);
+  if (h < 24) return h + "h ago";
+  const d = Math.round(h / 24);
+  if (d < 14) return d + "d ago";
+  return String(iso).slice(0, 10);
+}
+
+function commentAuthorLabel(cm) {
+  if (cm.author) return cm.author;
+  if (cm.author_kind === "client") return "Client";
+  const profile = (DATA.users || []).find(u => u.id === cm.author_id);
+  if (profile?.name) {
+    const role = (typeof roleLabelFor === "function") ? roleLabelFor(profile.roleId || profile.role) : "";
+    return role ? `${profile.name} (${role})` : profile.name;
+  }
+  return "Aurum staff";
+}
+
+function mapApiComments(rows) {
+  return (rows || []).map(cm => {
+    if (cm && typeof cm.text === "string" && cm.body == null) {
+      return { author: cm.author || "Aurum staff", time: cm.time || "", text: cm.text, attachments: cm.attachments || [] };
+    }
+    return {
+      author: commentAuthorLabel(cm),
+      time: cm.time || commentWhen(cm.created_at),
+      text: cm.body || "",
+      attachments: cm.attachments || [],
+    };
+  });
+}
+
+function mapApiChecklists(rows) {
+  return (rows || []).map(ck => ({
+    id: ck.id,
+    name: ck.name,
+    items: (ck.items || []).map(i => ({ id: i.id, text: i.text, done: !!i.done })),
+  }));
+}
+
+// Photos are files on the card. The cover and voice note stay on their own
+// fields so they are not listed twice, matching bootstrap mapCards().
+function mapApiFiles(row) {
+  const files = Array.isArray(row.files) ? row.files : (Array.isArray(row.card_files) ? row.card_files : null);
+  if (!files) return null;
+  const coverId = row.cover_file_id || null;
+  const voiceId = row.voice_note_file_id || null;
+  const cover = coverId ? files.find(f => f.id === coverId) : null;
+  const voice = voiceId ? files.find(f => f.id === voiceId) : null;
+  const attachments = files
+    .filter(f => f && f.id !== coverId && f.id !== voiceId)
+    .map(f => ({
+      name: f.filename || f.name || "File",
+      type: f.type || fileKind(f.content_type),
+      size: f.size || fileSizeLabel(f.size_bytes),
+      url: f.url || f.dataUrl || null,
+      fileId: f.fileId || f.id || null,
+    }));
+  return {
+    attachments,
+    coverImage: cover?.url || row.coverImage || row.cover_image || null,
+    coverFileId: coverId,
+    voiceNote: voice?.url || row.voiceNote || row.voice_note || null,
+    voiceFileId: voiceId,
+  };
+}
 
 // Map an API card row (snake_case) → the local DATA.cards shape (camelCase the UI expects).
+// Collection fields are filled from the payload when it includes them.
+// A create/accept row that did not join those tables leaves them empty here;
+// upsertMappedCard() will not write those empties over a card already on the board.
 function mapApiCardToLocal(row) {
   const cl = (DATA.clients || []).find(c => c.id === row.client_id);
-  return {
+  const detail = apiRowHasCardDetail(row);
+  const files = detail ? mapApiFiles(row) : null;
+  const assignees = Array.isArray(row.assignees)
+    ? row.assignees.map(a => (a && a.user_id) || a).filter(Boolean)
+    : [];
+  const watchers = Array.isArray(row.watchers)
+    ? row.watchers.map(w => (w && w.user_id) || w).filter(Boolean)
+    : [];
+  const local = {
     id: row.code || row.id,
     dbId: row.id,
     title: row.title,
@@ -32,26 +156,98 @@ function mapApiCardToLocal(row) {
     metal: row.metal || "yellow",
     icon: row.icon || "💎",
     labels: row.labels || [],
-    assignees: [],
-    watchers: [],
+    assignees,
+    watchers,
     opportunity: row.opportunity_pct || 0,
     budget: Number(row.budget) || 0,
     finalPrice: row.final_price != null ? Number(row.final_price) : undefined,
     dueDate: row.due_date || null,
     createdAt: (row.created_at || "").slice(0, 10) || "2026-06-10",
     description: row.description || "",
-    diamondType: row.diamond_type || "—",
-    gemstone: row.gemstone || "—",
-    size: row.size || "—",
+    diamondType: row.diamond_type || "-",
+    gemstone: row.gemstone || "-",
+    size: row.size || "-",
     estimateHrs: Number(row.estimate_hours) || 0,
-    actualHrs: 0,
+    actualHrs: Number(row.actual_hours) || 0,
     archived: !!row.archived,
-    attachments: [],
-    checklists: [],
-    comments: [],
+    position: row.position ?? 0,
+    attachments: files ? files.attachments : (detail && Array.isArray(row.attachments) ? row.attachments : []),
+    checklists: detail ? mapApiChecklists(row.checklists) : [],
+    comments: detail ? mapApiComments(row.comments) : [],
     activity: [{ time: "just now", text: "Card created" }],
     timelogs: [],
   };
+  if (detail) local._listsFromApi = true;
+  if (files?.coverImage) {
+    local.coverImage = files.coverImage;
+    local.coverFileId = files.coverFileId || null;
+  } else if (row.cover_file_id) {
+    local.coverFileId = row.cover_file_id;
+  }
+  if (files?.voiceNote) {
+    local.voiceNote = files.voiceNote;
+    local.voiceFileId = files.voiceFileId || null;
+  } else if (row.voice_note_file_id) {
+    local.voiceFileId = row.voice_note_file_id;
+  }
+  return local;
+}
+
+// Keep photos, comments, and checklists already on the board when the mapped
+// row did not bring any. An empty list from a bare card row is not "this
+// order has none" — it means the payload never loaded them.
+function chooseCardList(prior, incoming, fromApi) {
+  const prev = Array.isArray(prior) ? prior : [];
+  const next = Array.isArray(incoming) ? incoming : [];
+  if (prev.length) return prev;
+  if (fromApi) return next;
+  return prev;
+}
+
+function applyMappedCard(existing, local) {
+  const fromApi = !!local._listsFromApi;
+  const next = { ...existing, ...local };
+  next.attachments = chooseCardList(existing.attachments, local.attachments, fromApi);
+  next.comments = chooseCardList(existing.comments, local.comments, fromApi);
+  next.checklists = chooseCardList(existing.checklists, local.checklists, fromApi);
+  if (Array.isArray(existing.assignees) && existing.assignees.length && !local.assignees?.length) next.assignees = existing.assignees;
+  if (Array.isArray(existing.watchers) && existing.watchers.length && !local.watchers?.length) next.watchers = existing.watchers;
+  if (Array.isArray(existing.timelogs) && existing.timelogs.length && !local.timelogs?.length) next.timelogs = existing.timelogs;
+  const placeholder = Array.isArray(local.activity) && local.activity.length === 1 && local.activity[0]?.text === "Card created";
+  if (placeholder && Array.isArray(existing.activity) && existing.activity.length) next.activity = existing.activity;
+  if (!local.coverImage && existing.coverImage) next.coverImage = existing.coverImage;
+  if (!local.coverFileId && existing.coverFileId) next.coverFileId = existing.coverFileId;
+  if (!local.voiceNote && existing.voiceNote) next.voiceNote = existing.voiceNote;
+  if (!local.voiceFileId && existing.voiceFileId) next.voiceFileId = existing.voiceFileId;
+  if (!Number(local.actualHrs) && Number(existing.actualHrs)) next.actualHrs = existing.actualHrs;
+  delete next._listsFromApi;
+  return next;
+}
+
+// Insert a mapped card, or fold it into the order already on the board.
+// Mirrors that share a dbId (Designer Board / Production copies) are not
+// the order Make/Edit should open.
+function upsertMappedCard(local) {
+  const cards = DATA.cards || (DATA.cards = []);
+  let idx = local.id ? cards.findIndex(c => c.id === local.id) : -1;
+  if (idx < 0 && local.dbId) idx = cards.findIndex(c => c.dbId === local.dbId && !c.sourceCardId);
+  if (idx < 0) {
+    const created = {
+      attachments: [],
+      comments: [],
+      checklists: [],
+      assignees: [],
+      watchers: [],
+      timelogs: [],
+      ...local,
+    };
+    delete created._listsFromApi;
+    cards.push(created);
+    return created;
+  }
+  const merged = applyMappedCard(cards[idx], local);
+  cards[idx] = merged;
+  return merged;
 }
 
 const Kanban = {
@@ -79,30 +275,51 @@ moveCardDown(cardId) {
   composerColId: null,    // which column has the inline quick-add composer open
 
   render(role) {
-    // Designers must land on their fixed Designer Board immediately on the
-    // first click of "Boards" — never on a stale/foreign board (e.g. a
-    // Client Board left over from a previous "Preview as" role) and never
-    // via an intermediate board-selection screen. If the board currently
-    // selected isn't the Designer Board and isn't a board this designer
-    // created themselves, resolve straight to the Designer Board.
-    if (role === "designer") {
-      const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
+    const r = (role || "").toLowerCase();
+    const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
+    const prodBoard = (typeof getProductionFloorBoard === "function") ? getProductionFloorBoard() : (DATA.boards || []).find(b => b.name === "Production Floor");
+
+    if (r === "designer") {
+      // Designers always land on Designer Board
       const current = Kanban.currentBoardId ? DATA.boards.find(b => b.id === Kanban.currentBoardId) : null;
       const validForDesigner = current && (current.id === designerBoard?.id || current.createdByRole === "designer");
       if (designerBoard && (Kanban.view !== "board" || !validForDesigner)) {
         Kanban.view = "board";
         Kanban.currentBoardId = designerBoard.id;
       }
+    } else if (r === "production") {
+      // Production role must land on the Production Floor board, NEVER Designer Board!
+      if (prodBoard && (Kanban.view !== "board" || Kanban.currentBoardId !== prodBoard.id)) {
+        Kanban.view = "board";
+        Kanban.currentBoardId = prodBoard.id;
+      }
+    } else {
+      // For any other role (Sales, Owner, HOD, etc.):
+      // If currentBoardId was left pointing to Designer Board from a previous role, clear it!
+      if (designerBoard && Kanban.currentBoardId === designerBoard.id && r !== "hod" && r !== "owner") {
+        Kanban.view = "projects";
+        Kanban.currentBoardId = null;
+      }
     }
+
     if (Kanban.view === "board" && Kanban.currentBoardId) {
-      return BoardView.render(role, Kanban.currentBoardId);
+      const b = getBoard(Kanban.currentBoardId);
+      if (b) {
+        // Defensive check: if role cannot view this board, reset to projects
+        if (r !== "owner" && b.visibleToRoles && !b.visibleToRoles.includes(r)) {
+          Kanban.view = "projects";
+          Kanban.currentBoardId = null;
+          return ProjectsView.render(role);
+        }
+        return BoardView.render(role, Kanban.currentBoardId);
+      }
     }
     return ProjectsView.render(role);
   },
 
   openBoard(boardId) {
     // Designers are locked to the fixed Designer Board for boards they didn't
-    // create — but a board a designer created themselves should still open.
+    // create - but a board a designer created themselves should still open.
     if (typeof AppState !== "undefined" && AppState.role === "designer") {
       const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
       const board = DATA.boards.find(b => b.id === boardId);
@@ -153,7 +370,7 @@ const ProjectsView = {
   search: "",
 
   boardDepartmentId(b) {
-    // Boards don't store a department directly — derive it from the
+    // Boards don't store a department directly - derive it from the
     // department most of the board's members belong to.
     if (!b.members || !b.members.length) return null;
     const counts = {};
@@ -169,17 +386,18 @@ const ProjectsView = {
   },
 
   render(role) {
-    // Client-created order boards are hidden from most internal roles — staff
+    // Client-created order boards are hidden from most internal roles - staff
     // other than owner/sales manage client orders through the Clients section.
     // Owner and Sales need visibility into new order boards clients create.
+    const r = (role || "").toLowerCase();
     let boards = DATA.boards.filter(b =>
       !b.archived &&
-      (!b.clientId || role === "sales" || role === "owner") &&
-      (!b.visibleToRoles || b.visibleToRoles.includes(role))
+      (!b.clientId || r === "sales" || r === "owner") &&
+      (!b.visibleToRoles || r === "owner" || b.visibleToRoles.includes(r))
     );
 
     // Designers always see the fixed "Designer Board" plus any boards they've
-    // created themselves — new boards created from the designer's "My Boards"
+    // created themselves - new boards created from the designer's "My Boards"
     // page must stay visible there instead of disappearing.
     if (role === "designer") {
       const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
@@ -196,7 +414,9 @@ const ProjectsView = {
       boards = boards.filter(b => (b.name || "").toLowerCase().includes(q) || (b.description || "").toLowerCase().includes(q));
     }
 
-    const deptOpts = DATA.departments.map(d => `<option value="${d.id}" ${ProjectsView.deptFilter === d.id ? "selected" : ""}>${d.icon} ${d.name}</option>`).join("");
+    const deptOpts = (DATA.departments || []).map(d => `<option value="${d.id}" ${ProjectsView.deptFilter === d.id ? "selected" : ""}>${d.icon} ${d.name}</option>`).join("");
+    const primaryBoard = (DATA.boards || []).find(b => b.name === "Production Floor") || [...(DATA.boards || [])].sort((a,b) => cardsOnBoard(b.id).length - cardsOnBoard(a.id).length)[0] || DATA.boards?.[0];
+    const primaryCount = primaryBoard ? cardsOnBoard(primaryBoard.id).length : 0;
 
     const html = `
       <div class="page-header">
@@ -276,11 +496,11 @@ const ProjectsView = {
 
   boardCard(b) {
     const total = cardsOnBoard(b.id).length;
-    const memberAvatars = b.members.slice(0, 4).map(uid => {
+    const memberAvatars = (b.members || []).slice(0, 4).map(uid => {
       const u = userById(uid);
       return u ? `<div class="kcard-avatar" style="background:${u.color};width:20px;height:20px;font-size:9px;" title="${u.name}">${u.initials}</div>` : "";
     }).join("");
-    const extra = b.members.length > 4 ? `<div class="kcard-avatar" style="background:#aaa;width:20px;height:20px;font-size:9px;">+${b.members.length - 4}</div>` : "";
+    const extra = (b.members || []).length > 4 ? `<div class="kcard-avatar" style="background:#aaa;width:20px;height:20px;font-size:9px;">+${(b.members || []).length - 4}</div>` : "";
 
     return `
       <div class="board-card" style="background:${BOARD_BACKGROUNDS[b.background] || BOARD_BACKGROUNDS.slate};" onclick="Kanban.openBoard('${b.id}')">
@@ -288,7 +508,7 @@ const ProjectsView = {
         <div class="board-card-inner">
           <div style="font-size:28px;">${b.icon}</div>
           <div class="board-card-name">${b.name}</div>
-          <div class="board-card-meta">${total} cards · ${b.columns.length} lists</div>
+          <div class="board-card-meta">${total} cards · ${(b.columns || []).length} lists</div>
           ${b.clientId ? `<div style="font-size:10px;margin-top:4px;padding:2px 8px;border-radius:10px;background:rgba(255,255,255,0.25);display:inline-block;">👤 Client order</div>` : ""}
         </div>
         <div class="board-card-footer">
@@ -316,7 +536,7 @@ const ProjectsView = {
    ============================================================ */
   const BoardView = {
   // Mobile board zoom: the default mobile column width (42vw, ~2 columns
-  // + a partial third visible — see styles.css) IS the "zoomed out" state,
+  // + a partial third visible - see styles.css) IS the "zoomed out" state,
   // no toggle needed for it. This only tracks the opposite: "zoomed in",
   // which widens columns back to the original close-up single-column
   // view, for anyone who wants to actually read a column's cards without
@@ -336,63 +556,47 @@ const ProjectsView = {
   },
 
   moveCardUp(cardId) {
-  const card = DATA.cards.find(c => c.id === cardId);
-  if (!card) return;
-
-  const cardsInColumn = DATA.cards.filter(c => c.status === card.status);
-
-  const index = cardsInColumn.findIndex(c => c.id === cardId);
-  if (index <= 0) return;
-
-  const current = cardsInColumn[index];
-  const previous = cardsInColumn[index - 1];
-
-  const currentGlobal = DATA.cards.findIndex(c => c.id === current.id);
-  const previousGlobal = DATA.cards.findIndex(c => c.id === previous.id);
-
-  [DATA.cards[currentGlobal], DATA.cards[previousGlobal]] =
-  [DATA.cards[previousGlobal], DATA.cards[currentGlobal]];
-
-  AppState.refresh();
-},
-moveCardDown(cardId) {
-  const card = DATA.cards.find(c => c.id === cardId);
-  if (!card) return;
-
-  const cardsInColumn = DATA.cards.filter(c => c.status === card.status);
-
-  const index = cardsInColumn.findIndex(c => c.id === cardId);
-  if (index >= cardsInColumn.length - 1) return;
-
-  const current = cardsInColumn[index];
-  const next = cardsInColumn[index + 1];
-
-  const currentGlobal = DATA.cards.findIndex(c => c.id === current.id);
-  const nextGlobal = DATA.cards.findIndex(c => c.id === next.id);
-
-  [DATA.cards[currentGlobal], DATA.cards[nextGlobal]] =
-  [DATA.cards[nextGlobal], DATA.cards[currentGlobal]];
-
-  AppState.refresh();
-},
+    const card = DATA.cards.find(c => c.id === cardId);
+    if (!card) return;
+    const board = getBoard(card.boardId);
+    const ordered = BoardView.columnOrder(board, DATA.cards.filter(c => c.boardId === card.boardId && c.status === card.status && !c.archived));
+    const index = ordered.findIndex(c => c.id === cardId);
+    if (index <= 0) return;
+    BoardView._applyColumnOrder(card, card.status, index - 1);
+  },
+  moveCardDown(cardId) {
+    const card = DATA.cards.find(c => c.id === cardId);
+    if (!card) return;
+    const board = getBoard(card.boardId);
+    const ordered = BoardView.columnOrder(board, DATA.cards.filter(c => c.boardId === card.boardId && c.status === card.status && !c.archived));
+    const index = ordered.findIndex(c => c.id === cardId);
+    if (index < 0 || index >= ordered.length - 1) return;
+    BoardView._applyColumnOrder(card, card.status, index + 1);
+  },
   render(role) {
     const board = getBoard(Kanban.currentBoardId);
-    if (!board) { Kanban.backToProjects(); return; }
+    if (!board) {
+      Kanban.view = "projects";
+      Kanban.currentBoardId = null;
+      return ProjectsView.render(role);
+    }
 
-    // Defensive backstop for ProjectsView's list filter above — blocks
+    // Defensive backstop for ProjectsView's list filter above - blocks
     // direct navigation (a stale link, a role switch mid-session, etc.)
     // to a board this role was never meant to see, e.g. Production Floor
     // is Owner/Sales/HOD only; Designer and Accountant are redirected.
-    if (board.visibleToRoles && !board.visibleToRoles.includes(role)) {
+    const r = (role || "").toLowerCase();
+    if (r !== "owner" && board.visibleToRoles && !board.visibleToRoles.includes(r)) {
       showToast("🔒 You don't have access to this board");
-      Kanban.backToProjects();
-      return;
+      Kanban.view = "projects";
+      Kanban.currentBoardId = null;
+      return ProjectsView.render(role);
     }
 
     let cards = cardsOnBoard(board.id);
 
     // Once a design is handed off to Production Floor ("Order Confirmed"
-    // onward), the Designer's involvement with it is over — never show that
+    // onward), the Designer's involvement with it is over - never show that
     // card to a Designer, on this board or anywhere else it might be listed.
     if (role === "designer") {
       cards = cards.filter(c => !c.hiddenFromDesigner);
@@ -417,40 +621,45 @@ moveCardDown(cardId) {
     // Designers only see cards assigned to them on the design board
     const designBoardId = (typeof Session !== "undefined" && Session.designBoardId && Session.designBoardId());
     if (role === "designer" && board.id === designBoardId) {
-      const meId = (typeof Session !== "undefined" && Session.userId()) || "u5";
-      cards = cards.filter(c => (c.assignees || []).includes(meId));
+      const ids = (typeof Session !== "undefined" && Session.isPreviewing && Session.isPreviewing() && Session.scopeIds)
+        ? Session.scopeIds()
+        : [(typeof Session !== "undefined" && Session.userId()) || "u5"];
+      cards = cards.filter(c => (c.assignees || []).some(id => ids.includes(id)));
     }
 
     const allLabels = [...new Set(DATA.cards.filter(c => c.boardId === board.id).flatMap(c => c.labels || []))];
+    const canAutomations = (role || "").toLowerCase() === "owner";
 
     const html = `
       <div class="board-header" style="background:${BOARD_BACKGROUNDS[board.background] || BOARD_BACKGROUNDS.navy};">
-        <div class="board-header-left">
-          <button class="btn-ghost" style="color:white;font-size:13px;" onclick="Kanban.backToProjects()">← Boards</button>
+        <div class="board-header-main">
+          <button class="btn-ghost board-back" style="color:white;" onclick="Kanban.backToProjects()"><span aria-hidden="true">←</span><span class="board-back-label">Boards</span></button>
           <h1 class="board-header-title">${board.icon} ${board.name}</h1>
-          <button class="board-star ${board.starred ? 'starred' : ''}" style="position:static;font-size:18px;" onclick="ProjectsView.toggleStar('${board.id}')">★</button>
-          <span class="board-visibility">${board.visibility}</span>
+          <button class="board-star ${board.starred ? 'starred' : ''}" onclick="ProjectsView.toggleStar('${board.id}')" aria-label="Star board">★</button>
         </div>
-        <div class="board-header-right">
+        <div class="board-header-meta">
+          <span class="board-visibility">${board.visibility}</span>
           <div class="board-members">
-            ${board.members.slice(0, 6).map(uid => {
+            ${(board.members || []).slice(0, 6).map(uid => {
               const u = userById(uid);
               return u ? `<div class="kcard-avatar" style="background:${u.color};border-color:rgba(255,255,255,0.4);" title="${u.name}">${u.initials}</div>` : "";
             }).join("")}
-            ${board.members.length > 6 ? `<div class="kcard-avatar" style="background:#fff;color:#333;border-color:rgba(255,255,255,0.4);">+${board.members.length - 6}</div>` : ""}
+            ${(board.members || []).length > 6 ? `<div class="kcard-avatar" style="background:#fff;color:#333;border-color:rgba(255,255,255,0.4);">+${(board.members || []).length - 6}</div>` : ""}
           </div>
-          <button class="btn-ghost" style="color:white;" onclick="BoardView.showMembers()">👥 Members</button>
-          <button class="btn-ghost" style="color:white;" onclick="BoardView.showAutomations()">⚡ Automations</button>
-          <button class="btn-ghost" style="color:white;" onclick="Forms.editBoard('${board.id}')">⋯ Settings</button>
+        </div>
+        <div class="board-header-actions${canAutomations ? "" : " actions-2"}">
+          <button class="btn-ghost board-header-action" style="color:white;" onclick="BoardView.showMembers()"><span class="bha-icon" aria-hidden="true">👥</span><span class="bha-label">Members</span></button>
+          ${canAutomations ? `<button class="btn-ghost board-header-action" style="color:white;" onclick="BoardView.showAutomations()"><span class="bha-icon" aria-hidden="true">⚡</span><span class="bha-label">Automations</span></button>` : ""}
+          <button class="btn-ghost board-header-action" style="color:white;" onclick="Forms.editBoard('${board.id}')"><span class="bha-icon" aria-hidden="true">⋯</span><span class="bha-label">Settings</span></button>
         </div>
       </div>
 
       <div class="board-subnav">
         <div class="board-tabs">
-          <button class="board-tab ${Kanban.boardSubView === 'kanban' ? 'active' : ''}" onclick="BoardView.setSubView('kanban')">📋 Board</button>
-          <button class="board-tab ${Kanban.boardSubView === 'list' ? 'active' : ''}" onclick="BoardView.setSubView('list')">☰ List</button>
-          <button class="board-tab ${Kanban.boardSubView === 'calendar' ? 'active' : ''}" onclick="BoardView.setSubView('calendar')">📅 Calendar</button>
-          <button class="board-tab ${Kanban.boardSubView === 'members' ? 'active' : ''}" onclick="BoardView.setSubView('members')">👥 Members</button>
+          <button class="board-tab ${Kanban.boardSubView === 'kanban' ? 'active' : ''}" onclick="BoardView.setSubView('kanban')"><span class="bt-icon" aria-hidden="true">📋</span><span class="bt-label">Board</span></button>
+          <button class="board-tab ${Kanban.boardSubView === 'list' ? 'active' : ''}" onclick="BoardView.setSubView('list')"><span class="bt-icon" aria-hidden="true">☰</span><span class="bt-label">List</span></button>
+          <button class="board-tab ${Kanban.boardSubView === 'calendar' ? 'active' : ''}" onclick="BoardView.setSubView('calendar')"><span class="bt-icon" aria-hidden="true">📅</span><span class="bt-label">Calendar</span></button>
+          <button class="board-tab ${Kanban.boardSubView === 'members' ? 'active' : ''}" onclick="BoardView.setSubView('members')"><span class="bt-icon" aria-hidden="true">👥</span><span class="bt-label">Members</span></button>
         </div>
         <div class="board-toolbar">
           <input id="board_search" placeholder="Filter cards..." oninput="BoardView.applyFilter('search', this.value)" value="${f.search}" />
@@ -460,7 +669,7 @@ moveCardDown(cardId) {
           </select>
           <select onchange="BoardView.applyFilter('member', this.value)">
             <option value="">All members</option>
-            ${board.members.map(uid => { const u = userById(uid); return u ? `<option value="${uid}" ${f.member === uid ? "selected" : ""}>${u.name}</option>` : ""; }).join("")}
+            ${(board.members || []).map(uid => { const u = userById(uid); return u ? `<option value="${uid}" ${f.member === uid ? "selected" : ""}>${u.name}</option>` : ""; }).join("")}
           </select>
           <select onchange="BoardView.applyFilter('label', this.value)">
             <option value="">All labels</option>
@@ -477,28 +686,28 @@ moveCardDown(cardId) {
 
   // ---------- PHASE VISIBILITY RULES ----------
   // Matched by normalized column NAME (not ID) since every board generates
-  // its own copy of these columns with different UUIDs — confirmed against
+  // its own copy of these columns with different UUIDs - confirmed against
   // live data (e.g. "Sent to Customer" has a different column_id on every
   // client's board).
   //
   // This is a pure DISPLAY rule only: a card's real status/column_id,
   // board_id, activity history, comments, attachments, and dbId are never
-  // touched here — only which columns render for the current viewer.
+  // touched here - only which columns render for the current viewer.
   // Recomputed fresh from persistent column/card data on every render, so
   // it's automatically correct after refresh, logout/login, or role switch
   // without any localStorage/session caching.
   ROLE_HIDDEN_PHASE_NAMES: {
     // Designer doesn't see the client-only handoff phases, nor the
-    // production-floor stages that begin once Order Confirmed is reached —
+    // production-floor stages that begin once Order Confirmed is reached -
     // those are HOD/Production Floor territory, not Designer Board.
     designer: [
       "sent to customer", "awaiting confirmation",
       "cad", "wax model", "casting", "stone setting", "polishing",
       "quality check", "ready to ship", "shipped", "delivered",
     ],
-    // Client, Sales, Owner, HOD are intentionally NOT listed here — they
+    // Client, Sales, Owner, HOD are intentionally NOT listed here - they
     // see every phase, matching the corrected requirement (previously
-    // Client had Sent to Customer/Awaiting Confirmation hidden — that was
+    // Client had Sent to Customer/Awaiting Confirmation hidden - that was
     // wrong; Client is the one who moves cards INTO those phases).
   },
 
@@ -514,7 +723,7 @@ moveCardDown(cardId) {
 
   renderSubView(board, cards, role) {
     // Applied once here (not per-view) so Kanban/List/Calendar all stay
-    // consistent — a card in a role-hidden phase shouldn't reappear just
+    // consistent - a card in a role-hidden phase shouldn't reappear just
     // by switching view mode.
     const hiddenColIds = new Set(
       board.columns.filter(col => BoardView.isColumnHiddenForRole(col, role)).map(col => col.id)
@@ -544,21 +753,25 @@ moveCardDown(cardId) {
   // ---------- KANBAN VIEW ----------
   renderKanbanView(board, cards, role) {
     // Columns themselves are hidden (not just their cards) for a role that
-    // shouldn't see this phase at all — a card sitting in a hidden column
+    // shouldn't see this phase at all - a card sitting in a hidden column
     // simply won't render anywhere, satisfying "disappears until it
     // reaches a visible phase again" without needing per-card reassignment.
-    const visibleColumns = board.columns.filter(col => !BoardView.isColumnHiddenForRole(col, role));
+    const visibleColumns = (board.columns || []).filter(col => !BoardView.isColumnHiddenForRole(col, role));
     const zoomedIn = BoardView.isZoomedIn();
     return `
       <div class="kanban${zoomedIn ? ' kanban-zoomed-in' : ''}" id="kanban_${board.id}">
-        ${visibleColumns.map((col, idx) => BoardView.renderColumn(board, col, idx, cards.filter(c => c.status === col.id), role)).join("")}
+        ${visibleColumns.map((col, idx) => {
+          const colCards = cards.filter(c => c.status === col.id || (idx === 0 && !board.columns.some(co => co.id === c.status)));
+          colCards.sort((a, b) => BoardView._columnCompare(board, a, b));
+          return BoardView.renderColumn(board, col, idx, colCards, role);
+        }).join("")}
         <div class="kanban-col-new" onclick="Forms.newColumn('${board.id}')">
           <div style="font-size:22px;color:var(--color-text-muted);">+</div>
           <div style="font-size:12px;color:var(--color-text-muted);margin-top:4px;">Add list</div>
         </div>
       </div>
       <button class="kanban-zoom-btn" onclick="BoardView.toggleZoom()"
-        title="${zoomedIn ? 'Zoom out — show more phases at once' : 'Zoom in — see this phase up close'}"
+        title="${zoomedIn ? 'Zoom out - show more phases at once' : 'Zoom in - see this phase up close'}"
         aria-label="${zoomedIn ? 'Zoom out' : 'Zoom in'}">
         ${zoomedIn ? '🔍−' : '🔍+'}
       </button>
@@ -566,6 +779,7 @@ moveCardDown(cardId) {
   },
 
   renderColumn(board, col, idx, cards, role) {
+    const isOwner = (role === "owner" || (typeof AppState !== "undefined" && (AppState.role === "owner" || AppState.role === "admin")));
     const wipBreached = col.wipLimit && cards.length > col.wipLimit;
     const isClientSubUser = !!(board.clientId && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser());
     const canAddCard = !isClientSubUser || Session.hasClientPerm("editor");
@@ -581,29 +795,64 @@ moveCardDown(cardId) {
           <div class="kanban-col-count ${wipBreached ? 'wip-breached' : ''}" title="${col.wipLimit ? cards.length + '/' + col.wipLimit + ' (WIP limit)' : cards.length + ' cards'}">${cards.length}${col.wipLimit ? '/' + col.wipLimit : ''}</div>
           <button class="kanban-col-menu" onclick="BoardView.showColumnMenu(event,'${board.id}','${col.id}')">⋯</button>
         </div>
-        <div class="kanban-col-body"
-             style="max-height:calc(100vh - 260px);overflow-y:auto;"
-             ondragover="event.preventDefault();this.parentElement.classList.add('dragover');"
-             ondragleave="this.parentElement.classList.remove('dragover')"
-             ondrop="BoardView.cardDrop(event,'${col.id}')">
-          ${cards.map(c => BoardView.renderCard(c, role)).join("")}
-          ${cards.length === 0 ? `<div style="color:#bbb;font-size:11px;text-align:center;padding:10px;">Drop cards here</div>` : ""}
-        </div>
+        <div class="kanban-col-top"
+             ondragover="BoardView.cardDragOverTop(event)"
+             ondrop="BoardView.cardDrop(event,'${col.id}',0)">
         ${Kanban.composerColId === col.id ? `
-          <div class="kanban-col-composer">
-            <textarea id="composer_${col.id}"
-                      placeholder="Enter a title for this card..."
-                      onkeydown="BoardView.composerKey(event,'${col.id}')"></textarea>
-            <div class="composer-actions">
-              <button class="btn btn-sm btn-primary" onclick="BoardView.submitComposer('${col.id}')">Add card</button>
-              <button class="btn-ghost composer-close" onclick="BoardView.closeComposer()">✕</button>
-              <span style="flex:1;"></span>
-              <button class="btn-ghost composer-advanced" onclick="BoardView.closeComposer();Forms.newCard('${col.id}','${board.id}')" title="Open full form">⋯</button>
+          <div class="kanban-col-composer" style="background:#f8fafc;padding:12px;border-radius:10px;border:1px solid #cbd5e1;box-shadow:0 4px 12px rgba(15,23,42,0.08);margin-bottom:10px;">
+            <div style="font-size:11px;font-weight:700;color:#475569;margin-bottom:5px;text-transform:uppercase;letter-spacing:0.5px;">✨ New Card / Order</div>
+            <input id="composer_${col.id}"
+                   placeholder="Card Title * (e.g. Solitaire Diamond Ring)"
+                   style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-weight:600;margin-bottom:6px;box-sizing:border-box;"
+                   onkeydown="BoardView.composerKey(event,'${col.id}')" />
+            
+            <select id="composer_client_${col.id}" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;margin-bottom:6px;background:#fff;color:#0f172a;box-sizing:border-box;">
+              <option value="">🏢 Client: Internal / Workshop</option>
+              ${(DATA.clients || []).map(cl => `<option value="${cl.id}">👤 ${escapeHtml(cl.name)} (${escapeHtml(cl.code)})</option>`).join("")}
+            </select>
+
+            <textarea id="composer_desc_${col.id}"
+                      rows="2"
+                      placeholder="Description / requirements / notes for craftsmen..."
+                      style="width:100%;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;resize:vertical;margin-bottom:8px;box-sizing:border-box;"
+                      onkeydown="if(event.key==='Enter' && event.ctrlKey){event.preventDefault();BoardView.submitComposer('${col.id}');}"></textarea>
+
+            <div style="display:grid;grid-template-columns:${isOwner ? '1.2fr 1fr' : '1fr'};gap:6px;margin-bottom:8px;">
+              ${isOwner ? `
+              <div style="position:relative;">
+                <span style="position:absolute;left:8px;top:50%;transform:translateY(-50%);font-size:12px;color:#64748b;">💰</span>
+                <input id="composer_budget_${col.id}"
+                       type="number"
+                       placeholder="Price / Budget ($)"
+                       style="width:100%;padding:6px 8px 6px 26px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-weight:600;box-sizing:border-box;background:#fff;"
+                       onkeydown="if(event.key==='Enter'){event.preventDefault();BoardView.submitComposer('${col.id}');}" />
+              </div>
+              ` : ""}
+              <div style="position:relative;">
+                <input id="composer_due_${col.id}"
+                       type="date"
+                       title="Due Date (optional)"
+                       style="width:100%;padding:5px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;box-sizing:border-box;background:#fff;" />
+              </div>
+            </div>
+
+            <div class="composer-actions" style="display:flex;align-items:center;gap:6px;">
+              <button class="btn btn-sm btn-primary" onclick="BoardView.submitComposer('${col.id}')" style="font-weight:700;padding:5px 12px;">Add Card</button>
+              <button class="btn-ghost composer-close" onclick="BoardView.closeComposer()" style="cursor:pointer;padding:4px 8px;">✕ Cancel</button>
+              <button class="btn btn-sm" onclick="BoardView.closeComposer();Forms.newCard('${col.id}','${board.id}')" title="Open full form with metal, budget, deadlines, etc." style="margin-left:auto;font-size:11px;padding:4px 8px;background:#fff;border:1px solid #cbd5e1;">📋 Full Form…</button>
             </div>
           </div>
         ` : (canAddCard ? `
           <button class="kanban-col-add" onclick="${board.clientId ? `Forms.newClientOrderCard('${col.id}','${board.id}')` : `BoardView.openComposer('${col.id}')`}">+ Add a card</button>
         ` : "")}
+        </div>
+        <div class="kanban-col-body"
+             ondragover="BoardView.cardDragOver(event,'${col.id}')"
+             ondragleave="BoardView.cardDragLeave(event)"
+             ondrop="BoardView.cardDrop(event,'${col.id}')">
+          ${cards.map(c => BoardView.renderCard(c, role)).join("")}
+          ${cards.length === 0 ? `<div style="color:#bbb;font-size:11px;text-align:center;padding:10px;">Drop cards here</div>` : ""}
+        </div>
       </div>
     `;
   },
@@ -634,291 +883,300 @@ moveCardDown(cardId) {
   },
 
   async submitComposer(colId) {
-    const ta = document.getElementById('composer_' + colId);
-    if (!ta || !ta.value.trim()) return;
+    const titleEl = document.getElementById('composer_' + colId);
+    if (!titleEl || !titleEl.value.trim()) {
+      showToast("Card title is required");
+      titleEl?.focus();
+      return;
+    }
     const board = getBoard(Kanban.currentBoardId);
-    const title = ta.value.trim();
-    ta.value = "";
+    const title = titleEl.value.trim();
+    const clientEl = document.getElementById('composer_client_' + colId);
+    const descEl = document.getElementById('composer_desc_' + colId);
+    const budgetEl = document.getElementById('composer_budget_' + colId);
+    const dueEl = document.getElementById('composer_due_' + colId);
+    const clientId = clientEl ? clientEl.value.trim() || null : null;
+    const description = descEl ? descEl.value.trim() : "";
+    const budget = budgetEl && budgetEl.value ? parseFloat(budgetEl.value) || 0 : 0;
+    const dueDate = dueEl && dueEl.value ? dueEl.value : null;
+    const clientObj = clientId ? (typeof clientById === "function" ? clientById(clientId) : null) : null;
+    const clientName = clientObj?.name || "Internal";
 
-    // LIVE MODE — persist to Supabase, then add the real row locally
+    // LIVE MODE - persist to Supabase, then add the real row locally
     if (window.__AURUM_LIVE__ && window.API) {
       try {
         const row = await API.cards.create({
           boardId: board.id,
           columnId: colId,
           title,
+          description,
+          clientId,
           priority: "medium",
           metal: "yellow",
+          budget,
+          dueDate,
           icon: board.icon || "💎",
         });
-        DATA.cards.push(mapApiCardToLocal(row));
+        const local = mapApiCardToLocal(row);
+        local.description = description;
+        local.clientId = clientId;
+        local.clientName = clientName;
+        local.budget = budget;
+        local.dueDate = dueDate;
+        if (local.position == null) local.position = topPositionForColumn(board.id, colId);
+        DATA.cards.push(local);
         showToast(`✓ ${row.code || "Card"} saved`);
+        Kanban.composerColId = null;
         AppState.refresh();
-        setTimeout(() => document.getElementById('composer_' + colId)?.focus(), 0);
         return;
       } catch (e) {
         showToast("✗ Could not save card: " + e.message);
-        ta.value = title; // restore so the user doesn't lose their text
         return;
       }
     }
 
-    // PROTOTYPE MODE — in-memory only
+    // PROTOTYPE MODE - in-memory only
     const prefix = (board.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const card = {
       id: prefix + "-" + (500 + DATA.cards.length),
-      boardId: board.id, title, clientId: null, clientName: "Internal",
+      boardId: board.id, title, clientId, clientName,
       status: colId, priority: "medium", metal: "yellow", icon: board.icon || "📋",
-      labels: [], assignees: [], opportunity: 0, budget: 0, dueDate: null,
-      createdAt: "2026-06-10", description: "", diamondType: "—", gemstone: "—", size: "—",
+      labels: [], assignees: [], opportunity: 0, budget, dueDate,
+      createdAt: new Date().toISOString().slice(0, 10), description, diamondType: "-", gemstone: "-", size: "-",
       estimateHrs: 0, comments: [], attachments: [], checklists: [], watchers: [], archived: false,
       activity: [{ time: "just now", text: "Card created" }],
+      position: topPositionForColumn(board.id, colId),
     };
     DATA.cards.push(card);
     showToast(`✓ ${card.id} added`);
+    Kanban.composerColId = null;
     AppState.refresh();
-    setTimeout(() => document.getElementById('composer_' + colId)?.focus(), 0);
   },
 
   renderCard(c, role) {
-  const priority = (c.priority || (c.labels && c.labels[0]) || "MEDIUM").toUpperCase();
+    const priority = (c.priority || (c.labels && c.labels[0]) || "MEDIUM").toUpperCase();
 
-  const priorityClass =
-    priority === "URGENT" ? "urgent" :
-    priority === "HIGH" ? "high" :
-    priority === "LOW" ? "low" : "medium";
+    const priorityClass =
+      priority === "URGENT" ? "urgent" :
+      priority === "HIGH" ? "high" :
+      priority === "LOW" ? "low" : "medium";
 
-  const category =
-    c.category ||
-    (c.labels && c.labels[1]) ||
-    "Jewellery";
+    const category =
+      c.category ||
+      (c.labels && c.labels[1]) ||
+      (c.labels && c.labels[0] !== priority ? c.labels[0] : null);
 
-  const dueText = c.dueDate ? fmtDate(c.dueDate) : "20 Jun";
-  const checklistDone = c.checklist?.done ?? 1;
-  const checklistTotal = c.checklist?.total ?? 0;
-  const commentsCount = c.comments?.length ?? 0;
-  const progress = c.progress ?? 50;
-  const hasVoiceNote = !!c.voiceNote || (c.attachments || []).some(a => a.type === "voice");
+    const checklistDone = c.checklist?.done ?? (c.checklists ? c.checklists.flatMap(x => x.items||[]).filter(i => i.done).length : 0);
+    const checklistTotal = c.checklist?.total ?? (c.checklists ? c.checklists.flatMap(x => x.items||[]).length : 0);
+    const commentsCount = c.comments?.length ?? 0;
+    const hasVoiceNote = !!c.voiceNote || (c.attachments || []).some(a => a.type === "voice");
 
-  // Jewellery icon / emoji in cover
-  const jewelleryIcon = c.icon || "💍";
+    const jewelleryIcon = c.icon || "💍";
 
-  // Multi-photo support: combine any image-type attachments with the legacy
-  // single coverImage (older cards), de-duplicated, for a thumbnail gallery
-  // on the cover instead of a single replaceable image.
-  const cardPhotos = (() => {
-    const fromAttachments = (c.attachments || [])
-      .filter(a => a.type === "image" && (a.dataUrl || a.url || a.fileUrl))
-      .map(a => a.dataUrl || a.url || a.fileUrl);
-    const list = c.coverImage ? [c.coverImage, ...fromAttachments] : fromAttachments;
-    return [...new Set(list)];
-  })();
-  const extraPhotoCount = Math.max(0, cardPhotos.length - 1);
+    const clientObj = c.clientId ? (typeof clientById === "function" ? clientById(c.clientId) : null) : null;
+    const clientDisplayName = clientObj?.name || (c.clientName && c.clientName !== "Internal" ? c.clientName : (c.clientId ? (typeof clientLabel === "function" ? clientLabel(c.clientId) : "Client") : "Internal"));
+    const isInternal = !clientObj && (!c.clientId || c.clientName === "Internal");
 
-  return `
-    <div class="kcard" draggable="${c._mirrored ? "false" : "true"}" data-card-id="${c.id}"
-         ${c._mirrored ? "" : `ondragstart="BoardView.cardDragStart(event,'${c.id}')"`}
-         ondragend="BoardView.cardDragEnd(event)"
-         onclick="${c.approvalStatus === 'rejected' && AppState.role === 'client' ? `Forms.editAndResubmitOrder('${c.id}')` : `BoardView.openCardDetail('${c.id}','${AppState.role}')`}"
-         style="
-           background:#fff;
-           border-radius:18px;
-           overflow:hidden;
-           box-shadow:0 8px 24px rgba(15,23,42,0.08);
-           border:${c.approvalStatus === 'rejected' ? '2px solid var(--color-danger)' : '1px solid #eef2f7'};
-           ${c._mirrored ? "opacity:0.85;" : ""}
-         ">
-      ${c._mirrored ? `<div style="font-size:10.5px;font-weight:700;text-align:center;padding:4px 8px;background:var(--color-surface-2);color:var(--color-text-muted);">👁 View only — managed on ${esc((typeof getBoard === "function" && getBoard(c._realBoardId)?.name) || "another board")}</div>` : ""}
-      ${c.approvalStatus === 'rejected' ? `<div style="font-size:11px;font-weight:700;text-align:center;padding:5px 8px;background:var(--color-danger-soft, #fdecea);color:var(--color-danger);">❌ Not approved${c.rejectionReason ? ' — ' + esc(c.rejectionReason) : ''}${AppState.role === 'client' ? ' · tap to edit &amp; resubmit' : ''}</div>` : ""}
+    const specs = [];
+    if (c.metal) specs.push(`🟡 ${c.metal.charAt(0).toUpperCase() + c.metal.slice(1)}`);
+    if (c.diamondType && c.diamondType !== "-" && c.diamondType !== "None") specs.push(`💎 ${c.diamondType}`);
+    if (c.gemstone && c.gemstone !== "-" && c.gemstone !== "None") specs.push(`✨ ${c.gemstone}`);
+    if (c.size && c.size !== "-" && c.size !== "Standard") specs.push(`📏 ${c.size}`);
+    if (category && !specs.includes(category)) specs.push(category);
 
-      <!-- TOP COVER -->
-      <div class="kcard-cover" style="
-        position:relative;
-        min-height:150px;
-        background:${cardPhotos[0]
-          ? `url('${cardPhotos[0]}') center/cover no-repeat`
-          : 'linear-gradient(135deg,#f6dc72 0%, #efc84d 100%)'};
-        overflow:hidden;
-      ">
+    // Multi-photo support
+    const cardPhotos = (() => {
+      const fromAttachments = (c.attachments || [])
+        .filter(a => a.type === "image" && (a.dataUrl || a.url || a.fileUrl))
+        .map(a => a.dataUrl || a.url || a.fileUrl);
+      const list = c.coverImage ? [c.coverImage, ...fromAttachments] : fromAttachments;
+      return [...new Set(list)];
+    })();
+    const totalAttachments = (c.attachments || []).length + (c.coverImage ? 1 : 0);
+    const isOwner = (role === "owner" || (typeof AppState !== "undefined" && (AppState.role === "owner" || AppState.role === "admin")) || (typeof Session !== "undefined" && Session.roleId && (Session.roleId() === "owner" || Session.roleId() === "admin")));
+    const priceVal = c.budget || c.finalPrice || c.totalPrice || c.opportunity || c.price || 0;
 
+    const col = (typeof getBoardColumn === "function" ? getBoardColumn(c.boardId, c.status) : null);
+    const colColor = col?.color || "#6b7280";
+    const isCompleted = ["done", "confirmed", "shipping", "delivered", "Design Done", "Confirmed Order", "Shipping Details"].some(s => (c.status || "").toLowerCase().includes(s.toLowerCase())) || c.approvalStatus === "approved";
+    const isRejected = c.approvalStatus === "rejected";
+
+    const statusIconHtml = isCompleted
+      ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;background:#10b981;color:#fff;font-size:10px;font-weight:800;flex-shrink:0;margin-top:2px;" title="Completed / Approved">✓</span>`
+      : isRejected
+      ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;background:#ef4444;color:#fff;font-size:9.5px;font-weight:800;flex-shrink:0;margin-top:2px;" title="Not Approved">✕</span>`
+      : `<span style="display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;background:${colColor}18;color:${colColor};border:1.5px solid ${colColor};font-size:8px;font-weight:800;flex-shrink:0;margin-top:2px;" title="${col?.name || c.status}">●</span>`;
+
+    const isOverdue = c.dueDate && new Date(c.dueDate) < new Date().setHours(0,0,0,0);
+    const hasDesc = !!(c.description && c.description.trim());
+
+    return `
+      <div class="kcard" draggable="${c._mirrored ? "false" : "true"}" data-card-id="${c.id}"
+           ${c._mirrored ? "" : `ondragstart="BoardView.cardDragStart(event,'${c.id}')"`}
+           ondragend="BoardView.cardDragEnd(event)"
+           onclick="${c.approvalStatus === 'rejected' && (role === 'client' || (typeof AppState !== 'undefined' && AppState.role === 'client')) ? `Forms.editAndResubmitOrder('${c.id}')` : `BoardView.openCardDetail('${c.id}','${role}')`}"
+           style="
+             background:#fff;
+             border-radius:12px;
+             flex-shrink:0;
+             height:auto;
+             box-shadow:0 1px 3px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04);
+             border:${c.approvalStatus === 'rejected' ? '2px solid var(--color-danger)' : '1px solid #e2e8f0'};
+             ${c._mirrored ? "opacity:0.85;" : ""}
+             overflow:hidden;
+             transition:box-shadow 0.2s ease, transform 0.15s ease;
+             display:flex;
+             flex-direction:column;
+           "
+           onmouseover="this.style.boxShadow='0 6px 18px rgba(15,23,42,0.12)';this.style.transform='translateY(-2px)'"
+           onmouseout="this.style.boxShadow='0 1px 3px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04)';this.style.transform='none'">
+
+        ${c._mirrored ? `<div style="font-size:10.5px;font-weight:700;text-align:center;padding:4px 8px;background:var(--color-surface-2);color:var(--color-text-muted);">👁 View only - managed on ${esc((typeof getBoard === "function" && getBoard(c._realBoardId)?.name) || "another board")}</div>` : ""}
+        ${c.approvalStatus === 'rejected' ? `<div style="font-size:11px;font-weight:700;text-align:center;padding:5px 8px;background:var(--color-danger-soft, #fdecea);color:var(--color-danger);">❌ Not approved${c.rejectionReason ? ' - ' + esc(c.rejectionReason) : ''}${AppState.role === 'client' ? ' · tap to edit &amp; resubmit' : ''}</div>` : ""}
+
+        <!-- COVER IMAGE (Clean, edge-to-edge at top) -->
         ${cardPhotos[0] ? `
-          <div style="
-            position:absolute;
-            inset:0;
-            background:linear-gradient(to top, rgba(15,23,42,0.18), rgba(15,23,42,0.03));
-            z-index:1;
-          "></div>
-          <button class="btn"
-            style="
-              position:absolute;
-              bottom:8px;
-              right:8px;
-              z-index:4;
-              background:rgba(255,255,255,0.95);
-              color:#0f172a;
-              border:none;
-              border-radius:8px;
-              padding:5px 10px;
-              font-size:11px;
-              font-weight:700;
-              box-shadow:0 4px 14px rgba(0,0,0,0.18);
-              cursor:pointer;
-            "
-            onclick="event.stopPropagation(); BoardView.addAttachment('${c.id}')">
-            ${extraPhotoCount > 0 ? `🖼 +${extraPhotoCount}` : "＋ Add"}
-          </button>
-        ` : ""}
-
-        ${hasVoiceNote ? `
-          <button class="btn btn-sm" style="
-            position:absolute;
-            bottom:8px;
-            left:8px;
-            z-index:4;
-            background:rgba(255,255,255,0.95);
-            color:#0f172a;
-            border:none;
-            border-radius:8px;
-            padding:5px 9px;
-            font-size:11px;
-            font-weight:700;
-            box-shadow:0 4px 14px rgba(0,0,0,0.18);
-            cursor:pointer;
-          " onclick="event.stopPropagation(); BoardView.playVoice('${c.id}', 0)">▶ Listen</button>
-        ` : ""}
-
-        <!-- Card ID pill -->
-        <div style="
-          position:absolute;
-          top:8px;
-          left:8px;
-          z-index:3;
-          background:#fff;
-          color:#0f172a;
-          padding:4px 9px;
-          border-radius:8px;
-          font-size:11px;
-          font-weight:700;
-          box-shadow:0 2px 10px rgba(0,0,0,0.06);
-        ">
-          ${esc(c.id)}
-        </div>
-
-        <!-- Priority pill -->
-        <div style="
-          position:absolute;
-          top:8px;
-          right:8px;
-          z-index:3;
-          padding:4px 9px;
-          border-radius:8px;
-          font-size:11px;
-          font-weight:700;
-          color:#fff;
-          background:${
-            priorityClass === "urgent" ? "#e11d48" :
-            priorityClass === "high" ? "#dc2626" :
-            priorityClass === "low" ? "#16a34a" :
-            "#2563eb"
-          };
-          box-shadow:0 2px 10px rgba(0,0,0,0.08);
-        ">
-          ${esc(priority)}
-        </div>
-
-        <!-- Jewellery icon / cover image placeholder -->
-        ${!cardPhotos[0] ? `
-          <div style="
-            position:absolute;
-            inset:0;
-            z-index:2;
-            display:flex;
-            flex-direction:column;
-            align-items:center;
-            justify-content:center;
-            gap:14px;
+          <div class="kcard-cover" style="
+            width:100%;
+            height:145px;
+            background:#f1f5f9;
+            overflow:hidden;
+            position:relative;
           ">
-            <div style="
-  font-size:46px;
-  line-height:1;
-  margin-top:6px;
-  filter:drop-shadow(0 6px 12px rgba(0,0,0,0.10));
-">
-  ${jewelleryIcon}
-</div>
-
-            <div style="
-              width:84px;
-              height:84px;
-              border-radius:24px;
-              background:rgba(255,255,255,0.82);
-              display:flex;
-              align-items:center;
-              justify-content:center;
-              font-size:34px;
-              box-shadow:0 10px 24px rgba(0,0,0,0.10);
-              backdrop-filter:blur(3px);
-            ">🖼️</div>
-
-            <button class="btn btn-primary"
-              style="
-                border-radius:999px;
-                padding:12px 26px;
-                font-size:16px;
-                font-weight:700;
-                background:#172b7a;
-                border:none;
-                box-shadow:0 10px 24px rgba(23,43,122,0.22);
-              "
-              onclick="event.stopPropagation(); BoardView.addAttachment('${c.id}')">
-              + Add Image
-            </button>
+            <img src="${cardPhotos[0]}" alt="${esc(c.title || c.id)}" style="width:100%;height:145px;object-fit:cover;display:block;" onerror="this.parentElement.style.display='none'" />
           </div>
         ` : ""}
-      </div>
 
-      <!-- BOTTOM WHITE AREA -->
-      <div style="
-        background:#fff;
-        padding:16px 18px 18px;
-        border-top:1px dashed #e5e7eb;
-      ">
-        <!-- Footer meta row -->
-        <div style="
-          display:flex;
-          align-items:center;
-          justify-content:space-between;
-          gap:12px;
-          flex-wrap:wrap;
-          color:#475569;
-          font-size:14px;
-        ">
-          ${(() => {
-            // Client code is only shown while the card is still sitting on the
-            // client's own order board (i.e. pre-approval). Once approved and
-            // moved to the Designer Board (or any other internal board), it's
-            // no longer shown on the card face.
-            const board = (typeof getBoard === "function") ? getBoard(c.boardId) : null;
-            const onClientBoard = board && board.clientId && board.clientId === c.clientId;
-            const code = c.clientCode || (typeof clientById === "function" && clientById(c.clientId)?.code);
-            return (onClientBoard && code) ? `
-              <span style="
-                display:inline-flex;
-                align-items:center;
-                padding:5px 12px;
-                border-radius:8px;
-                font-size:12.5px;
-                font-weight:700;
-                background:#eef2ff;
-                color:#3730a3;
-              ">👤 ${esc(code)}</span>
-            ` : "";
-          })()}
+        <!-- CARD CONTENT AREA -->
+        <div class="kcard-body" style="padding:10px 12px 10px;display:flex;flex-direction:column;gap:6px;flex:1;">
+          <!-- Status icon + Title / Description (Like Image 1) -->
+          <div style="display:flex;align-items:flex-start;gap:8px;">
+            ${statusIconHtml}
+            <div style="flex:1;min-width:0;">
+              <div class="kcard-title" style="
+                font-size:13.5px;
+                font-weight:600;
+                color:#0f172a;
+                line-height:1.4;
+                word-break:break-word;
+                margin:0;
+              ">
+                ${esc(c.title || "Untitled Card")}
+              </div>
+              ${c.description && c.description.trim() !== (c.title || '').trim() ? `
+                <div style="
+                  font-size:12px;
+                  color:#64748b;
+                  line-height:1.4;
+                  margin-top:3px;
+                  display:-webkit-box;
+                  -webkit-line-clamp:2;
+                  -webkit-box-orient:vertical;
+                  overflow:hidden;
+                  text-overflow:ellipsis;
+                ">
+                  ${esc(c.description)}
+                </div>
+              ` : ""}
+            </div>
+          </div>
+
+          <!-- Subtle meta line: ID · Client · Metal -->
+          <div style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#94a3b8;flex-wrap:wrap;margin-top:1px;">
+            <span style="letter-spacing:0.3px;">${esc(c.id)}</span>
+            ${clientDisplayName && clientDisplayName !== "Internal" ? `<span>·</span><span>👤 ${esc(clientDisplayName)}</span>` : ""}
+            ${c.metal ? `<span>·</span><span>🟡 ${esc(c.metal.charAt(0).toUpperCase() + c.metal.slice(1))}</span>` : ""}
+          </div>
+
+          <!-- Bottom / Footer Row (Like Image 1: ☰, 💬 1, 📎 2) -->
+          <div style="
+            display:flex;
+            align-items:center;
+            justify-content:space-between;
+            padding-top:6px;
+            margin-top:2px;
+            font-size:11.5px;
+            color:#94a3b8;
+          ">
+            <!-- Left icons: ☰, 💬, 📎 -->
+            <div style="display:flex;align-items:center;gap:10px;">
+              ${hasDesc ? `
+                <span title="Has description" style="display:inline-flex;align-items:center;color:#64748b;">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="3" y1="6" x2="21" y2="6"></line>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <line x1="3" y1="18" x2="16" y2="18"></line>
+                  </svg>
+                </span>
+              ` : ""}
+
+              ${commentsCount > 0 ? `
+                <span title="${commentsCount} comments" style="display:inline-flex;align-items:center;gap:3px;font-weight:600;color:#64748b;">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                  </svg>
+                  <span>${commentsCount}</span>
+                </span>
+              ` : ""}
+
+              ${totalAttachments > 0 ? `
+                <span title="${totalAttachments} attachments" style="display:inline-flex;align-items:center;gap:3px;font-weight:600;color:#64748b;">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+                  </svg>
+                  <span>${totalAttachments}</span>
+                </span>
+              ` : ""}
+
+              ${checklistTotal > 0 ? `
+                <span title="${checklistDone}/${checklistTotal} items completed" style="display:inline-flex;align-items:center;gap:2px;font-weight:600;color:${checklistDone === checklistTotal ? '#10b981' : '#64748b'};">
+                  <span>☑</span><span>${checklistDone}/${checklistTotal}</span>
+                </span>
+              ` : ""}
+
+              ${hasVoiceNote ? `
+                <span onclick="event.stopPropagation(); BoardView.playVoice('${c.id}', 0)" title="Play voice note" style="cursor:pointer;color:var(--color-primary);font-weight:700;">▶ 🎤</span>
+              ` : ""}
+            </div>
+
+            <!-- Right icons: Due date & Owner Price -->
+            <div style="display:flex;align-items:center;gap:6px;">
+              ${c.dueDate ? `
+                <span style="
+                  font-size:10.5px;
+                  font-weight:600;
+                  padding:1.5px 6px;
+                  border-radius:5px;
+                  background:${isOverdue ? '#fef2f2' : '#f8fafc'};
+                  color:${isOverdue ? '#dc2626' : '#64748b'};
+                  border:1px solid ${isOverdue ? '#fecaca' : '#e2e8f0'};
+                  white-space:nowrap;
+                ">
+                  📅 ${fmtDate(c.dueDate)}
+                </span>
+              ` : ""}
+
+              ${isOwner && priceVal > 0 ? `
+                <span class="owner-only-inline" style="
+                  font-size:11px;
+                  font-weight:700;
+                  color:#854d0e;
+                  background:#fef9c3;
+                  border:1px solid #fde68a;
+                  padding:1.5px 6px;
+                  border-radius:5px;
+                  white-space:nowrap;
+                  cursor:pointer;
+                " title="Order Budget / Price (Click to edit)" onclick="event.stopPropagation(); BoardView.quickSetBudget('${c.id}')">
+                  💰 ${inr(priceVal)}
+                </span>
+              ` : ""}
+            </div>
+          </div>
         </div>
       </div>
-    </div>
-  `;
-},
+    `;
+  },
 
   // ---------- LIST VIEW ----------
   renderListView(board, cards, role) {
@@ -955,28 +1213,54 @@ moveCardDown(cardId) {
 
   // ---------- CALENDAR VIEW ----------
   renderCalendarView(board, cards, role) {
+    const validCards = (cards || []).filter(c => c.dueDate && !c._mirrored && !c.id.endsWith("-DES"));
+    if (typeof Calendar !== "undefined") {
+      const year = Calendar.currentYear || 2026;
+      const month = (Calendar.currentMonth != null) ? Calendar.currentMonth : 5;
+      const monthName = new Date(year, month, 1).toLocaleString('en-US', { month: 'long' });
+
+      return `
+        <div style="background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow-sm);margin-top:6px;">
+          <div style="padding:14px 18px;border-bottom:1px solid var(--color-border);background:var(--color-surface-2);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button class="btn btn-sm btn-ghost" onclick="Calendar.prevMonth();AppState.refresh();" style="padding:4px 8px;">◀</button>
+              <span style="font-weight:800;font-size:15px;color:var(--color-text);min-width:130px;text-align:center;">${monthName} ${year}</span>
+              <button class="btn btn-sm btn-ghost" onclick="Calendar.nextMonth();AppState.refresh();" style="padding:4px 8px;">▶</button>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-sm ${Calendar.viewMode === 'grid' ? 'btn-primary' : 'btn-ghost'}" onclick="Calendar.setViewMode('grid');AppState.refresh();">📅 Grid</button>
+              <button class="btn btn-sm ${Calendar.viewMode === 'list' ? 'btn-primary' : 'btn-ghost'}" onclick="Calendar.setViewMode('list');AppState.refresh();">📋 List</button>
+            </div>
+          </div>
+          ${Calendar.viewMode === 'grid' 
+            ? Calendar.renderGrid(year, month, validCards) 
+            : Calendar.renderList(validCards, year, month)}
+        </div>
+      `;
+    }
+
     const byDate = {};
-    cards.forEach(c => {
-      if (!c.dueDate) return;
+    validCards.forEach(c => {
       (byDate[c.dueDate] = byDate[c.dueDate] || []).push(c);
     });
     const dates = Object.keys(byDate).sort();
     return `
       <div class="card">
-        <div class="card-title">Cards by Due Date</div>
+        <div class="card-title">Cards by Due Date (${validCards.length})</div>
         ${dates.map(d => `
           <div style="padding:14px 0;border-bottom:1px solid var(--color-border);">
             <div style="font-weight:600;color:var(--color-primary);margin-bottom:8px;">${fmtDate(d)} · ${daysFromNow(d) === 0 ? "Today" : daysFromNow(d) < 0 ? Math.abs(daysFromNow(d)) + " days overdue" : "in " + daysFromNow(d) + " days"}</div>
             ${byDate[d].map(c => `
-              <div style="display:flex;gap:10px;padding:6px 0;cursor:pointer;" onclick="BoardView.openCardDetail('${c.id}','${role}')">
-                <span style="font-size:18px;">${c.icon}</span>
-                <span style="flex:1;"><strong>${c.id}</strong> · ${c.title}</span>
-                <span style="font-size:11px;color:var(--color-text-muted);">${c.clientName}</span>
+              <div style="display:flex;gap:10px;padding:6px 0;cursor:pointer;" onclick="BoardView.openCardDetail('${escapeHtml(c.id)}','${role}')">
+                <span style="font-size:18px;">${c.icon || "💍"}</span>
+                <span style="flex:1;"><strong>${escapeHtml(c.id)}</strong> · ${escapeHtml(c.title)}</span>
+                <span style="font-size:11px;color:var(--color-text-muted);">${escapeHtml(c.clientName || 'Internal')}</span>
+                ${((role === "owner" || (typeof AppState !== "undefined" && AppState.role === "owner")) && (c.budget > 0 || c.finalPrice > 0)) ? `<span style="font-weight:800;color:#0f172a;font-size:12px;">💰 ${inr(c.budget || c.finalPrice)}</span>` : ''}
               </div>
             `).join("")}
           </div>
         `).join("")}
-        ${dates.length === 0 ? '<div class="empty">No cards with due dates</div>' : ""}
+        ${dates.length === 0 ? '<div class="empty">No cards with due dates on this board</div>' : ""}
       </div>
     `;
   },
@@ -1013,28 +1297,127 @@ moveCardDown(cardId) {
   },
 
   // ---------- DRAG & DROP ----------
-  cardDragStart(e, cardId) {
-    e.dataTransfer.setData("text/cardId", cardId);
-    e.dataTransfer.effectAllowed = "move";
-    e.target.classList.add("dragging");
+  // Column order: smaller position is higher on the board. Ties keep the
+  // existing order (card number on client / designer boards, array order elsewhere).
+  _columnCompare(board, a, b) {
+    const pa = a.position ?? 0;
+    const pb = b.position ?? 0;
+    if (pa !== pb) return pa - pb;
+    if (board && (board.clientId || board.name === "Designer Board")) {
+      const numA = parseInt((String(a.id).match(/\d+/) || ["0"])[0], 10);
+      const numB = parseInt((String(b.id).match(/\d+/) || ["0"])[0], 10);
+      if (numA !== numB) return numB - numA;
+    }
+    return DATA.cards.indexOf(a) - DATA.cards.indexOf(b);
   },
-  cardDragEnd(e) {
-    e.target.classList.remove("dragging");
-    document.querySelectorAll(".kanban-col.dragover").forEach(el => el.classList.remove("dragover"));
+  columnOrder(board, list) {
+    return [...list].sort((a, b) => BoardView._columnCompare(board, a, b));
   },
-  async cardDrop(e, colId) {
+  _columnBody(colId) {
+    let body = null;
+    document.querySelectorAll(".kanban-col").forEach(col => {
+      if (col.dataset.colId === colId) body = col.querySelector(".kanban-col-body");
+    });
+    return body;
+  },
+  // Index in the column as if the dragged card were not already in it.
+  _dropIndex(colId, clientY, ignoreId) {
+    const body = BoardView._columnBody(colId);
+    if (!body) return 0;
+    const cards = [...body.querySelectorAll(".kcard[data-card-id]")].filter(el => el.dataset.cardId !== ignoreId);
+    for (let i = 0; i < cards.length; i++) {
+      const r = cards[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) return i;
+    }
+    return cards.length;
+  },
+  _clearDropMarks() {
+    document.querySelectorAll(".kcard.drop-before, .kanban-col.dragover").forEach(el => {
+      el.classList.remove("drop-before");
+      el.classList.remove("dragover");
+    });
+  },
+  cardDragOver(e, colId) {
+    e.preventDefault();
+    const col = e.currentTarget.parentElement;
+    if (col) col.classList.add("dragover");
+    const ignoreId = BoardView._dragCardId;
+    if (!ignoreId) return;
+    const index = BoardView._dropIndex(colId, e.clientY, ignoreId);
+    e.currentTarget.querySelectorAll(".kcard.drop-before").forEach(el => el.classList.remove("drop-before"));
+    const cards = [...e.currentTarget.querySelectorAll(".kcard[data-card-id]")].filter(el => el.dataset.cardId !== ignoreId);
+    if (cards[index]) cards[index].classList.add("drop-before");
+  },
+  cardDragLeave(e) {
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    e.currentTarget.parentElement?.classList.remove("dragover");
+    e.currentTarget.querySelectorAll(".kcard.drop-before").forEach(el => el.classList.remove("drop-before"));
+  },
+  cardDragOverTop(e) {
     e.preventDefault();
     e.stopPropagation();
-    const cardId = e.dataTransfer.getData("text/cardId");
+    e.currentTarget.parentElement?.classList.add("dragover");
+  },
+  // index is a slot in the column with `card` removed. Persists `position`.
+  async _applyColumnOrder(card, colId, index, opts = {}) {
+    const board = getBoard(card.boardId);
+    const sameColumn = opts.fromColumn ? opts.fromColumn === colId : card.status === colId;
+    const everyone = DATA.cards.filter(x => x.boardId === card.boardId && x.status === colId && !x.archived);
+    const others = BoardView.columnOrder(board, everyone.filter(x => x.id !== card.id));
+    const beforeIds = (sameColumn ? BoardView.columnOrder(board, everyone) : others).map(x => x.id);
+    const at = Math.max(0, Math.min(index, others.length));
+    const next = others.slice();
+    next.splice(at, 0, card);
+    card.status = colId;
+    if (sameColumn && beforeIds.join("\0") === next.map(x => x.id).join("\0")) {
+      BoardView._clearDropMarks();
+      AppState.refresh();
+      return;
+    }
+    const previous = new Map(next.map(x => [x.id, x.position ?? 0]));
+    next.forEach((x, i) => { x.position = i; });
+    BoardView._clearDropMarks();
+    AppState.refresh();
+    if (!isLiveMode()) return;
+    const updates = next.filter(x => x.dbId && isUuid(x.dbId) && ((previous.get(x.id) ?? 0) !== x.position || (!sameColumn && x.id === card.id)));
+    try {
+      await Promise.all(updates.map(x => API.cards.update(x.dbId, { position: x.position })));
+    } catch (err) {
+      showToast("Could not save the new card order");
+    }
+  },
+  cardDragStart(e, cardId) {
+    BoardView._dragCardId = cardId;
+    e.dataTransfer.setData("text/cardId", cardId);
+    e.dataTransfer.effectAllowed = "move";
+    e.stopPropagation();
+    const cardEl = e.target.closest ? e.target.closest(".kcard") : e.target;
+    if (cardEl) cardEl.classList.add("dragging");
+  },
+  cardDragEnd(e) {
+    const cardEl = e.target.closest ? e.target.closest(".kcard") : e.target;
+    if (cardEl) cardEl.classList.remove("dragging");
+    BoardView._suppressClick = true;
+    setTimeout(() => { BoardView._suppressClick = false; BoardView._dragCardId = null; }, 80);
+    BoardView._clearDropMarks();
+  },
+  async cardDrop(e, colId, forcedIndex) {
+    e.preventDefault();
+    e.stopPropagation();
+    const cardId = e.dataTransfer.getData("text/cardId") || BoardView._dragCardId;
     if (!cardId) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     if (c.boardId !== Kanban.currentBoardId) {
-      showToast("This order is managed on its working board — open it from there to change its stage.");
+      showToast("This order is managed on its working board - open it from there to change its stage.");
       AppState.refresh();
       return;
     }
-    if (c.status === colId) { AppState.refresh(); return; }
+    const dropIndex = forcedIndex == null ? BoardView._dropIndex(colId, e.clientY, cardId) : forcedIndex;
+    if (c.status === colId) {
+      await BoardView._applyColumnOrder(c, colId, dropIndex);
+      return;
+    }
     const col = getBoardColumn(c.boardId, colId);
     if (col?.name === "Design" && !Session.can("move_to_design")) {
   showToast("Permission denied");
@@ -1060,7 +1443,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       try {
         await API.cards.move(c.dbId, { columnId: colId });
       } catch (err) {
-        // Server didn't persist the move — roll back so the board (and the
+        // Server didn't persist the move - roll back so the board (and the
         // client's copy of this same card) don't show a phase that will
         // disappear again on the next refresh, and don't notify the client
         // about a move that didn't actually stick.
@@ -1073,17 +1456,17 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (!saved) { AppState.refresh(); return; }
 
     // Keep the local persistence snapshots for THIS card current on every
-    // move — not just for its linked counterpart. Two concrete bugs this
+    // move - not just for its linked counterpart. Two concrete bugs this
     // fixes:
     //  1) Client Board: a card approved/resubmitted earlier had its phase
     //     snapshotted into CLIENT_ORDERS_KEY at that moment only. Every
     //     later legitimate move (Sent to Customer → Awaiting Confirmation →
     //     Order Confirmed) updated c.status in memory (and the backend, if
-    //     reachable) but never refreshed that snapshot — so
+    //     reachable) but never refreshed that snapshot - so
     //     rehydrateClientOrderDecisions() kept reapplying the OLD phase on
     //     every refresh, overwriting whatever the backend actually had.
     //  2) Production Floor: this card is a synthetic hand-off card with no
-    //     real backend row of its own — its column ids aren't real UUIDs,
+    //     real backend row of its own - its column ids aren't real UUIDs,
     //     so the API.cards.move() above is silently skipped. Without
     //     refreshing the hand-off snapshot here, every move the HOD makes
     //     (CAD → Wax Model → Casting → ...) is lost on refresh and the card
@@ -1105,7 +1488,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
     }
     showToast(`✓ Moved to ${col?.name}`);
-    AppState.refresh();
+    await BoardView._applyColumnOrder(c, colId, dropIndex, { fromColumn: previousStatus });
   },
 
   colDragStart(e, colId) {
@@ -1266,7 +1649,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     AppState.refresh();
   },
 
-  // Author labels appear in comments / activity — redact for client viewers
+  // Author labels appear in comments / activity - redact for client viewers
   _authorLabel(authorName) {
     if (!isClientView()) return authorName;
     // Strip a trailing "(Role)" suffix before matching, so both the
@@ -1275,7 +1658,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const baseName = (authorName || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
     const u = DATA.users.find(x => x.name === baseName);
     if (u) return u.code || "Aurum staff";
-    // Otherwise it's a client contact (e.g. the client's own name) — show as-is
+    // Otherwise it's a client contact (e.g. the client's own name) - show as-is
     return authorName;
   },
 
@@ -1299,39 +1682,602 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     return safe.replace(/\n/g, "<br>");
   },
 
+  // ────────────────────────────────────────────────────────────
+  // Butler Automation Templates Reference
+  // ────────────────────────────────────────────────────────────
+  _persistAutomations() {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("aurum_automations", JSON.stringify(DATA.automations || []));
+      }
+    } catch (_) {}
+  },
+
+  _loadAutomations() {
+    try {
+      if (typeof localStorage !== "undefined") {
+        const raw = localStorage.getItem("aurum_automations");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length) {
+            DATA.automations = parsed;
+          }
+        }
+      }
+    } catch (_) {}
+  },
+
+  _butlerCategories: [
+    {
+      id: "orders",
+      name: "Orders & Design Workflow",
+      icon: "💎",
+      desc: "Automate design reviews, client approvals, and handoffs",
+      templates: [
+        {
+          id: "ord_1",
+          trigger: "Sales approves design request",
+          action: "Move to 'Design in Progress' → Notify Head of Design & assign lead",
+          desc: "Instantly routes newly approved client orders to the design team without waiting"
+        },
+        {
+          id: "ord_2",
+          trigger: "Designer marks design 'Done'",
+          action: "Move to 'Design Done' → Send 3D render preview link to Client & Sales",
+          desc: "Pushes completed CAD renderings straight to client review for quick sign-off"
+        },
+        {
+          id: "ord_3",
+          trigger: "Client requests design changes",
+          action: "Move to 'Design Changes' → Flag priority Urgent & notify Designer",
+          desc: "Fast-tracks customer revision notes to keep order turnaround under 48 hours"
+        },
+        {
+          id: "ord_4",
+          trigger: "Client confirms order & approves deposit",
+          action: "Move to 'Confirmed Order' → Auto-generate Pro-forma Invoice in Finance",
+          desc: "Eliminates double entry between the workshop floor and accounting ledger"
+        }
+      ]
+    },
+    {
+      id: "production",
+      name: "Workshop & Manufacturing Floor",
+      icon: "🏭",
+      desc: "Automate task transitions from CAD, casting, and polishing to shipping",
+      templates: [
+        {
+          id: "prod_1",
+          trigger: "Order Confirmed on Production Floor",
+          action: "Create wax model task → Reserve raw gold & gemstone batch",
+          desc: "Allocates inventory metal weight and stones right as manufacturing starts"
+        },
+        {
+          id: "prod_2",
+          trigger: "Card moved to 'Stone Setting'",
+          action: "Log estimated setting hours → Assign certified master setter",
+          desc: "Ensures valuable diamonds and gems are routed only to qualified artisans"
+        },
+        {
+          id: "prod_3",
+          trigger: "Card moved to 'Quality Check'",
+          action: "Attach 12-point hallmark & prong checklist → Assign QC Inspector",
+          desc: "Mandates strict zero-defect quality inspection before pieces get packaged"
+        },
+        {
+          id: "prod_4",
+          trigger: "QC Inspector approves card",
+          action: "Move to 'Ready to Ship' → Print luxury box tag & authenticity certificate",
+          desc: "Prepares all authenticity paperwork and insurance labels for dispatch"
+        }
+      ]
+    },
+    {
+      id: "alerts",
+      name: "Deadlines, Alerts & Butler Watchers",
+      icon: "⏱️",
+      desc: "SLA tracking, proactive escalation, and client communications",
+      templates: [
+        {
+          id: "alert_1",
+          trigger: "Due date is within 24 hours",
+          action: "Send high-priority notification to assigned team member + HOD",
+          desc: "Prevents milestone delays on promised customer delivery dates"
+        },
+        {
+          id: "alert_2",
+          trigger: "Card in column > 3 days without update",
+          action: "Highlight card amber → Send bottleneck alert to Owner & Manager",
+          desc: "Flags idle jewelry orders stuck in queue or waiting on artisan bench"
+        },
+        {
+          id: "alert_3",
+          trigger: "Tracking number added to order",
+          action: "Notify client via SMS, WhatsApp & Email with live courier tracker",
+          desc: "Keeps clients delighted and eliminates 'where is my package' support queries"
+        },
+        {
+          id: "alert_4",
+          trigger: "Checklist is 100% completed",
+          action: "Move card to next manufacturing column automatically",
+          desc: "Keeps pipeline flowing automatically as workshop tasks finish"
+        }
+      ]
+    },
+    {
+      id: "finance",
+      name: "Credit Limits & Risk Management",
+      icon: "🔐",
+      desc: "Enforce payment milestones, credit ceilings, and release locks",
+      templates: [
+        {
+          id: "fin_1",
+          trigger: "Customer reaches 80% of approved credit limit",
+          action: "Flag account amber → Notify Owner & Sales Director",
+          desc: "Early warning indicator before account is cut off from placing custom orders"
+        },
+        {
+          id: "fin_2",
+          trigger: "Customer exceeds credit limit ceiling",
+          action: "Block new order intake → Set 'Credit Hold' → Notify Owner",
+          desc: "Strictly guards company cash flow and avoids unpaid manufacturing runs"
+        },
+        {
+          id: "fin_3",
+          trigger: "Overdue invoice > 7 days",
+          action: "Send automated statement of account & reminder letter to client",
+          desc: "Automates accounts receivable follow-up at 7, 14, and 30 day intervals"
+        },
+        {
+          id: "fin_4",
+          trigger: "Payment received in full",
+          action: "Update outstanding balance → Auto-release held orders for shipping",
+          desc: "Instantly authorizes parcel dispatch as soon as bank funds are verified"
+        }
+      ]
+    }
+  ],
+
+  // Automations are an owner tool. Other roles never see the button,
+  // and these entry points refuse a direct call as well.
+  _canManageAutomations() {
+    const role = ((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase();
+    return role === "owner";
+  },
+
+  // ────────────────────────────────────────────────────────────
+  // 1. Show Automations List
+  // ────────────────────────────────────────────────────────────
   showAutomations() {
-    const board = getBoard(Kanban.currentBoardId);
+    if (!BoardView._canManageAutomations()) return;
+    BoardView._loadAutomations();
+    const board = getBoard(Kanban.currentBoardId) || { name: "Current Board", columns: [] };
+    const automations = DATA.automations || [];
+    const activeCount = automations.filter(a => a.active).length;
+
     const html = `
       <div class="modal-header">
         <div>
-          <h2 class="modal-title">⚡ Automations — ${board.name}</h2>
-          <div class="modal-subtitle">Rules that run automatically</div>
+          <h2 class="modal-title">⚡ Automations & Butler - ${escapeHtml(board.name)}</h2>
+          <div class="modal-subtitle">${activeCount} active rules running · Automate handoffs, alerts & client updates</div>
         </div>
         <button class="modal-close" onclick="closeModal()">×</button>
       </div>
-      <div class="modal-body">
-        ${DATA.automations.map(a => `
-          <div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--color-border);align-items:center;">
-            <span style="color:${a.active ? 'var(--color-success)' : '#ccc'};font-size:14px;">●</span>
-            <div style="flex:1;">
-              <div style="font-weight:600;font-size:13px;">When: ${a.trigger}</div>
-              <div style="color:var(--color-text-soft);font-size:12px;">${a.action}</div>
+      <div class="modal-body" style="max-height: calc(85vh - 120px); overflow-y: auto;">
+        ${automations.length === 0 ? `
+          <div style="text-align:center;padding:36px 16px;color:var(--color-text-muted);">
+            <div style="font-size:38px;margin-bottom:8px;">⚡</div>
+            <div style="font-weight:700;font-size:16px;color:var(--color-text);">No automation rules yet</div>
+            <div style="font-size:13px;margin-top:4px;margin-bottom:20px;max-width:440px;margin-left:auto;margin-right:auto;">
+              Automate repetitive card handoffs, client SMS notifications, quality check checklists, and overdue invoice escalations.
             </div>
-            <label style="font-size:11px;"><input type="checkbox" ${a.active ? "checked" : ""}> Active</label>
+            <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="BoardView.showNewRuleForm()">+ Create First Rule</button>
+              <button class="btn" onclick="BoardView.showButlerTemplates()">📋 Browse Butler Templates</button>
+            </div>
           </div>
-        `).join("")}
-        <div style="margin-top:14px;display:flex;gap:8px;">
-          <button class="btn btn-primary">+ New rule</button>
-          <button class="btn">📋 Browse templates (Butler)</button>
-        </div>
+        ` : `
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            ${automations.map(a => `
+              <div style="display:flex;gap:12px;padding:12px 14px;border:1px solid var(--color-border);border-radius:8px;background:${a.active ? 'var(--color-surface)' : 'rgba(0,0,0,0.02)'};align-items:center;transition:background 0.2s;">
+                <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${a.active ? 'var(--color-success, #16a34a)' : '#9ca3af'};flex-shrink:0;" title="${a.active ? 'Active' : 'Paused'}"></span>
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:600;font-size:13px;color:var(--color-text);line-height:1.35;">
+                    <span style="color:var(--color-text-muted);font-weight:500;">When:</span> ${escapeHtml(a.trigger)}
+                  </div>
+                  <div style="color:var(--color-text-soft);font-size:12px;margin-top:3px;line-height:1.35;">
+                    <span style="color:var(--color-text-muted);font-weight:500;">Do:</span> ${escapeHtml(a.action)}
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
+                  <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:${a.active ? 'var(--color-primary)' : 'var(--color-text-muted)'};cursor:pointer;user-select:none;">
+                    <input type="checkbox" ${a.active ? "checked" : ""} onchange="BoardView.toggleAutomation('${escapeHtml(a.id)}', this.checked)">
+                    <span>${a.active ? "Active" : "Paused"}</span>
+                  </label>
+                  <button class="btn btn-sm btn-ghost" style="color:var(--color-danger, #ef4444);padding:4px 8px;font-size:14px;" title="Delete rule" onclick="BoardView.deleteAutomation('${escapeHtml(a.id)}')">🗑️</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+          <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--color-border);display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="BoardView.showNewRuleForm()">+ New rule</button>
+              <button class="btn" onclick="BoardView.showButlerTemplates()">📋 Browse templates (Butler)</button>
+            </div>
+            <span style="font-size:12px;color:var(--color-text-muted);">${automations.length} total rules configured</span>
+          </div>
+        `}
       </div>
     `;
     document.getElementById("modal").innerHTML = html;
     document.getElementById("modalBackdrop").hidden = false;
   },
 
+  async toggleAutomation(id, active) {
+    if (!BoardView._canManageAutomations()) return;
+    const a = (DATA.automations || []).find(x => x.id === id);
+    if (!a) return;
+    a.active = active;
+    BoardView._persistAutomations();
+    if (window.__AURUM_LIVE__ && window.API && isUuid(a.id)) {
+      try {
+        await API.automations.update(a.id, { is_active: active });
+      } catch (err) {
+        console.warn("Live automation update failed:", err);
+      }
+    }
+    showToast(active ? "✓ Automation rule activated" : "⏸ Automation rule paused");
+    BoardView.showAutomations();
+  },
+
+  async deleteAutomation(id) {
+    if (!BoardView._canManageAutomations()) return;
+    if (!confirm("Are you sure you want to delete this automation rule?")) return;
+    DATA.automations = (DATA.automations || []).filter(x => x.id !== id);
+    BoardView._persistAutomations();
+    if (window.__AURUM_LIVE__ && window.API && isUuid(id)) {
+      try {
+        await API.automations.delete(id);
+      } catch (err) {
+        console.warn("Live automation delete failed:", err);
+      }
+    }
+    showToast("🗑️ Automation rule deleted");
+    BoardView.showAutomations();
+  },
+
+  // ────────────────────────────────────────────────────────────
+  // 2. New Rule Form Builder
+  // ────────────────────────────────────────────────────────────
+  showNewRuleForm(prefillTrigger = "", prefillAction = "") {
+    if (!BoardView._canManageAutomations()) return;
+    const board = getBoard(Kanban.currentBoardId) || { name: "Current Board", columns: [] };
+    const cols = board.columns || [];
+
+    const triggerPresets = [
+      "Sales approves design request",
+      "Designer marks design Completed",
+      "Client confirms order & approves deposit",
+      "Due date is within 24 hours",
+      "Checklist is 100% completed",
+      "Customer exceeds 80% credit limit",
+      "Shipping tracking number is added",
+      "Payment received in full"
+    ];
+
+    const actionPresets = [
+      "Assign lead artisan or designer",
+      "Send SMS & WhatsApp tracking alert to client",
+      "Notify Owner + Sales via urgent alert",
+      "Auto-generate pro-forma invoice in Finance",
+      "Attach 12-point hallmark inspection checklist",
+      "Update outstanding balance and release credit hold",
+      "Archive completed card"
+    ];
+
+    const html = `
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <button class="btn btn-sm btn-ghost" onclick="BoardView.showAutomations()" style="font-size:13px;padding:4px 8px;">← Back</button>
+          <div>
+            <h2 class="modal-title">⚡ Create New Automation Rule</h2>
+            <div class="modal-subtitle">${escapeHtml(board.name)} · Butler Automation Engine</div>
+          </div>
+        </div>
+        <button class="modal-close" onclick="closeModal()">×</button>
+      </div>
+      <div class="modal-body" style="max-height: calc(85vh - 120px); overflow-y: auto;">
+        
+        <!-- Step 1: Trigger -->
+        <div style="background:var(--color-bg, #f8fafc);border:1px solid var(--color-border);border-radius:10px;padding:16px;margin-bottom:16px;">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+            <span style="background:var(--color-primary);color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:12px;text-transform:uppercase;">Step 1</span>
+            <span style="font-weight:700;font-size:14px;color:var(--color-text);">TRIGGER - When this event occurs:</span>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:5px;color:var(--color-text-muted);">Quick Presets:</label>
+            <select id="ruleTriggerPresetSelect" onchange="BoardView.onTriggerPresetSelect(this.value)" style="width:100%;padding:9px 12px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;background:var(--color-surface);color:var(--color-text);">
+              <option value="">-- Choose a standard trigger or type custom below --</option>
+              ${cols.map(c => `<option value="Card moved to '${escapeHtml(c.name)}'">Card moved to '${escapeHtml(c.name)}'</option>`).join("")}
+              ${triggerPresets.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("")}
+            </select>
+          </div>
+
+          <div>
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:5px;color:var(--color-text-muted);">Trigger expression (editable):</label>
+            <input id="newRuleTriggerInput" type="text" value="${escapeHtml(prefillTrigger)}" placeholder="e.g. Card moved to 'Quality Check' or Sales approves design" style="width:100%;padding:10px 12px;border:1px solid var(--color-border);border-radius:6px;font-size:13.5px;background:var(--color-surface);color:var(--color-text);" />
+          </div>
+        </div>
+
+        <!-- Step 2: Action -->
+        <div style="background:var(--color-bg, #f8fafc);border:1px solid var(--color-border);border-radius:10px;padding:16px;margin-bottom:16px;">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+            <span style="background:#16a34a;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:12px;text-transform:uppercase;">Step 2</span>
+            <span style="font-weight:700;font-size:14px;color:var(--color-text);">ACTION - Perform this action automatically:</span>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:5px;color:var(--color-text-muted);">Quick Presets:</label>
+            <select id="ruleActionPresetSelect" onchange="BoardView.onActionPresetSelect(this.value)" style="width:100%;padding:9px 12px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;background:var(--color-surface);color:var(--color-text);">
+              <option value="">-- Choose a standard action or type custom below --</option>
+              ${cols.map(c => `<option value="Move to '${escapeHtml(c.name)}' → Notify assignees">Move to '${escapeHtml(c.name)}' → Notify assignees</option>`).join("")}
+              ${actionPresets.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("")}
+            </select>
+          </div>
+
+          <div>
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:5px;color:var(--color-text-muted);">Action expression (editable):</label>
+            <input id="newRuleActionInput" type="text" value="${escapeHtml(prefillAction)}" placeholder="e.g. Move to 'Ready to Ship' → Notify client via SMS & Email" style="width:100%;padding:10px 12px;border:1px solid var(--color-border);border-radius:6px;font-size:13.5px;background:var(--color-surface);color:var(--color-text);" />
+          </div>
+        </div>
+
+        <div style="margin-bottom:20px;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;user-select:none;color:var(--color-text);">
+            <input id="newRuleActiveCheck" type="checkbox" checked />
+            <span>Enable this automation rule immediately upon saving</span>
+          </label>
+        </div>
+
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+          <button class="btn btn-ghost" onclick="BoardView.showAutomations()">Cancel</button>
+          <button class="btn btn-primary" onclick="BoardView.saveNewRule()">Save & Activate Rule</button>
+        </div>
+      </div>
+    `;
+    document.getElementById("modal").innerHTML = html;
+  },
+
+  onTriggerPresetSelect(val) {
+    if (!val) return;
+    const inp = document.getElementById("newRuleTriggerInput");
+    if (inp) {
+      inp.value = val;
+      inp.focus();
+    }
+  },
+
+  onActionPresetSelect(val) {
+    if (!val) return;
+    const inp = document.getElementById("newRuleActionInput");
+    if (inp) {
+      inp.value = val;
+      inp.focus();
+    }
+  },
+
+  async saveNewRule() {
+    if (!BoardView._canManageAutomations()) return;
+    const triggerInp = document.getElementById("newRuleTriggerInput");
+    const actionInp = document.getElementById("newRuleActionInput");
+    const activeCheck = document.getElementById("newRuleActiveCheck");
+
+    const trigger = triggerInp ? triggerInp.value.trim() : "";
+    const action = actionInp ? actionInp.value.trim() : "";
+    const active = activeCheck ? activeCheck.checked : true;
+
+    if (!trigger) {
+      showToast("⚠️ Please specify a trigger condition");
+      triggerInp?.focus();
+      return;
+    }
+    if (!action) {
+      showToast("⚠️ Please specify an action to perform");
+      actionInp?.focus();
+      return;
+    }
+
+    const newRule = {
+      id: "a" + Date.now(),
+      trigger,
+      action,
+      active
+    };
+
+    DATA.automations = DATA.automations || [];
+    DATA.automations.push(newRule);
+    BoardView._persistAutomations();
+
+    if (window.__AURUM_LIVE__ && window.API && window.API.automations) {
+      try {
+        const created = await API.automations.create({ trigger, action, is_active: active });
+        if (created && created.id) {
+          newRule.id = created.id;
+          BoardView._persistAutomations();
+        }
+      } catch (err) {
+        console.warn("Live automation create failed:", err);
+      }
+    }
+
+    showToast("⚡ Automation rule created successfully");
+    BoardView.showAutomations();
+  },
+
+  // ────────────────────────────────────────────────────────────
+  // 3. Butler Template Browser
+  // ────────────────────────────────────────────────────────────
+  showButlerTemplates(search = "") {
+    if (!BoardView._canManageAutomations()) return;
+    BoardView._loadAutomations();
+    const currentAutomations = DATA.automations || [];
+    const q = (search || "").toLowerCase().trim();
+
+    // Filter templates if search query exists
+    const filteredCategories = BoardView._butlerCategories.map(cat => {
+      const filtered = cat.templates.filter(t => 
+        !q || 
+        t.trigger.toLowerCase().includes(q) || 
+        t.action.toLowerCase().includes(q) || 
+        t.desc.toLowerCase().includes(q) ||
+        cat.name.toLowerCase().includes(q)
+      );
+      return { ...cat, templates: filtered };
+    }).filter(cat => cat.templates.length > 0);
+
+    const isRuleAlreadyAdded = (t) => {
+      return currentAutomations.some(a => 
+        (a.trigger || "").trim().toLowerCase() === t.trigger.trim().toLowerCase() && 
+        (a.action || "").trim().toLowerCase() === t.action.trim().toLowerCase()
+      );
+    };
+
+    const html = `
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <button class="btn btn-sm btn-ghost" onclick="BoardView.showAutomations()" style="font-size:13px;padding:4px 8px;">← Back to rules</button>
+          <div>
+            <h2 class="modal-title">📋 Butler Automation Templates</h2>
+            <div class="modal-subtitle">Pre-configured automation recipes for jewelry manufacturing, sales & finance</div>
+          </div>
+        </div>
+        <button class="modal-close" onclick="closeModal()">×</button>
+      </div>
+      <div class="modal-body" style="max-height: calc(85vh - 120px); overflow-y: auto;">
+        
+        <div style="margin-bottom:16px;">
+          <input id="butlerTemplateSearch" type="search" placeholder="🔍 Search templates (e.g. quality, invoice, due date, credit, shipping)..." 
+                 value="${escapeHtml(search)}" 
+                 oninput="BoardView.showButlerTemplates(this.value)" 
+                 style="width:100%;padding:10px 14px;border:1px solid var(--color-border);border-radius:8px;font-size:13.5px;background:var(--color-surface);color:var(--color-text);" />
+        </div>
+
+        ${filteredCategories.length === 0 ? `
+          <div style="text-align:center;padding:36px;color:var(--color-text-muted);">
+            No templates match "${escapeHtml(search)}". Try searching for "quality", "due date", "invoice", or "credit".
+          </div>
+        ` : filteredCategories.map(cat => `
+          <div style="margin-bottom:24px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+              <span style="font-size:18px;">${cat.icon}</span>
+              <h3 style="margin:0;font-size:15px;font-weight:700;color:var(--color-text);">${cat.name}</h3>
+            </div>
+            <div style="font-size:12px;color:var(--color-text-muted);margin-bottom:12px;">${cat.desc}</div>
+            
+            <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(320px, 1fr));gap:12px;">
+              ${cat.templates.map(t => {
+                const added = isRuleAlreadyAdded(t);
+                return `
+                  <div style="border:1px solid var(--color-border);border-radius:8px;padding:14px;background:var(--color-surface);display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 1px 3px rgba(0,0,0,0.03);">
+                    <div>
+                      <div style="font-size:12.5px;font-weight:700;color:var(--color-text);line-height:1.4;">
+                        <span style="color:var(--color-primary);font-size:11px;text-transform:uppercase;background:rgba(26,95,180,0.1);padding:1px 6px;border-radius:4px;margin-right:4px;">When</span>
+                        ${escapeHtml(t.trigger)}
+                      </div>
+                      <div style="font-size:12px;color:var(--color-text-soft);margin-top:6px;line-height:1.4;">
+                        <span style="color:#16a34a;font-size:11px;text-transform:uppercase;background:rgba(22,163,74,0.1);padding:1px 6px;border-radius:4px;margin-right:4px;">Do</span>
+                        ${escapeHtml(t.action)}
+                      </div>
+                      <div style="font-size:11.5px;color:var(--color-text-muted);margin-top:8px;font-style:italic;">
+                        ${escapeHtml(t.desc)}
+                      </div>
+                    </div>
+                    <div style="margin-top:14px;display:flex;gap:8px;align-items:center;justify-content:flex-end;">
+                      <button class="btn btn-sm btn-ghost" title="Customize this template" 
+                              onclick="BoardView.customizeButlerTemplate('${cat.id}', '${t.id}')">
+                        ✏️ Customize
+                      </button>
+                      ${added ? `
+                        <button class="btn btn-sm" disabled style="opacity:0.65;background:rgba(0,0,0,0.05);color:var(--color-text-muted);cursor:default;">
+                          ✓ Added
+                        </button>
+                      ` : `
+                        <button class="btn btn-sm btn-primary" 
+                                onclick="BoardView.applyButlerTemplate('${cat.id}', '${t.id}')">
+                          + Add Rule
+                        </button>
+                      `}
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        `).join("")}
+
+        <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--color-border);display:flex;justify-content:space-between;align-items:center;">
+          <button class="btn btn-ghost" onclick="BoardView.showAutomations()">← Back to Active Rules</button>
+          <button class="btn btn-primary" onclick="BoardView.showNewRuleForm()">+ Create Custom Rule</button>
+        </div>
+      </div>
+    `;
+    document.getElementById("modal").innerHTML = html;
+    if (search) {
+      setTimeout(() => {
+        const inp = document.getElementById("butlerTemplateSearch");
+        if (inp) {
+          inp.focus();
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+        }
+      }, 50);
+    }
+  },
+
+  customizeButlerTemplate(catId, templateId) {
+    if (!BoardView._canManageAutomations()) return;
+    const cat = BoardView._butlerCategories.find(c => c.id === catId);
+    const t = cat?.templates.find(x => x.id === templateId);
+    if (!t) return;
+    BoardView.showNewRuleForm(t.trigger, t.action);
+  },
+
+  async applyButlerTemplate(catId, templateId) {
+    if (!BoardView._canManageAutomations()) return;
+    const cat = BoardView._butlerCategories.find(c => c.id === catId);
+    const t = cat?.templates.find(x => x.id === templateId);
+    if (!t) return;
+
+    const newRule = {
+      id: "a" + Date.now(),
+      trigger: t.trigger,
+      action: t.action,
+      active: true
+    };
+    DATA.automations = DATA.automations || [];
+    DATA.automations.push(newRule);
+    BoardView._persistAutomations();
+
+    if (window.__AURUM_LIVE__ && window.API && window.API.automations) {
+      try {
+        const created = await API.automations.create({ trigger: t.trigger, action: t.action, is_active: true });
+        if (created && created.id) {
+          newRule.id = created.id;
+          BoardView._persistAutomations();
+        }
+      } catch (err) {
+        console.warn("Live template create failed:", err);
+      }
+    }
+
+    showToast("✓ Butler template rule added to board");
+    // Refresh templates view so the button changes to "✓ Added"
+    const searchVal = document.getElementById("butlerTemplateSearch")?.value || "";
+    BoardView.showButlerTemplates(searchVal);
+  },
+
   // ---------- CARD DETAIL ----------
   openCardDetail(cardId, role) {
+    if (BoardView._suppressClick) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     const board = getBoard(c.boardId);
@@ -1372,7 +2318,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       return `<div class="kcard-avatar" style="background:${userColorForView(uid)};opacity:0.7;width:24px;height:24px;font-size:10px;" title="Watching: ${userTooltip(uid)}">${userInitialsForView(uid)}</div>`;
     }).join("");
 
-    // Status dropdown — all columns on this board
+    // Status dropdown - all columns on this board
     const statusOpts = board.columns.map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${co.name}</option>`).join("");
 
     const html = `
@@ -1386,27 +2332,44 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
             <span>${c.id}</span>
             ${c.archived ? '<span class="status-pill status-hold">ARCHIVED</span>' : ''}
           </div>
-          <h2 class="modal-title">${c.title}</h2>
-          <div class="modal-subtitle">${clientLabel(c.clientId) || c.clientName || "Internal"} ${client ? `· ${client.tier}` : ""}</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 class="modal-title" id="cardDetailTitle_${c.id}">${c.title}</h2>
+            ${canEdit ? `<button class="btn card-title-edit" title="Edit title" onclick="BoardView.editCardTitle('${c.id}')">✏️ Edit</button>` : ''}
+          </div>
+          <div class="modal-subtitle" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
+            ${canEdit ? `
+              <span style="font-size:12px;color:var(--color-text-muted);font-weight:600;">Client:</span>
+              <select onchange="BoardView.changeCardClient('${c.id}', this.value)" style="padding:3px 8px;border-radius:6px;border:1px solid var(--color-border);font-size:12px;font-weight:600;background:#fff;">
+                <option value="">🏢 Internal Workshop</option>
+                ${(DATA.clients || []).map(cl => `<option value="${cl.id}" ${cl.id === c.clientId ? "selected" : ""}>👤 ${escapeHtml(cl.name)} (${escapeHtml(cl.code)})</option>`).join("")}
+              </select>
+              ${client ? `<span style="font-size:12px;color:var(--color-text-muted);">Tier: <strong>${client.tier || "Standard"}</strong> ${client.phone ? `· 📞 ${client.phone}` : ""} ${client.email ? `· ✉️ ${client.email}` : ""}</span>` : ""}
+            ` : `
+              <span>${clientLabel(c.clientId) || c.clientName || "Internal"} ${client ? `· ${client.tier}` : ""}</span>
+            `}
+          </div>
         </div>
         <button class="modal-close" onclick="closeModal()">×</button>
       </div>
-      <div class="modal-body">
+      <div class="modal-body card-detail">
         <div class="modal-body-split">
-          <div>
-            <div class="detail-cover metal-${c.metal}" style="${c.coverImage ? `background-image:url('${c.coverImage}');background-size:cover;background-position:center;` : ''}position:relative;">
-              ${c.coverImage ? '' : `<span>${c.icon}</span>`}
-              ${canEdit ? `<div style="position:absolute;bottom:8px;right:8px;display:flex;gap:6px;">
-                <button class="btn btn-sm" onclick="BoardView.changeCover('${c.id}')" style="background:rgba(255,255,255,0.9);">📷 ${c.coverImage ? 'Change' : 'Add'} photo</button>
-                ${c.coverImage ? `<button class="btn btn-sm" onclick="BoardView.removeCover('${c.id}')" style="background:rgba(255,255,255,0.9);">✕</button>` : ''}
-              </div>` : ""}
+          <div class="detail-main">
+            <div class="detail-cover metal-${c.metal}${c.coverImage ? " has-photo" : ""} cover-drop"
+              onclick="if (event.target.closest('button') || BoardView._ignoreCoverClick) return; BoardView.changeCover('${c.id}')"
+              ondragenter="BoardView.coverDragOver(event)"
+              ondragover="BoardView.coverDragOver(event)"
+              ondragleave="BoardView.coverDragLeave(event)"
+              ondrop="BoardView.coverDrop(event, '${c.id}')">
+              ${c.coverImage ? `<img src="${escapeHtml(c.coverImage)}" alt="${escapeHtml(c.title || "Order photo")}" />` : `<span class="detail-cover-icon">${c.icon}</span>`}
+              <div class="detail-cover-hint">${c.coverImage ? "Drop a new image, or click to replace" : "Drop an image here, or click to choose"}</div>
+              ${c.coverImage ? `<div class="detail-cover-actions"><button type="button" class="btn btn-sm" onclick="BoardView.removeCover('${c.id}')">✕ Remove</button></div>` : ""}
             </div>
 
             <div class="detail-section">
               <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
                 <h4 style="margin:0;">Status</h4>
               </div>
-              <select ${ro} onchange="BoardView.changeCardStatus('${c.id}',this.value)" style="padding:6px 10px;border-radius:6px;border:1px solid var(--color-border);font-weight:600;color:${col?.color};">
+              <select ${ro} class="card-field" onchange="BoardView.changeCardStatus('${c.id}',this.value)" style="font-weight:600;color:${col?.color};">
                 ${statusOpts}
               </select>
             </div>
@@ -1474,7 +2437,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 
           </div>
 
-          <div>
+          <div class="detail-side">
             <div class="detail-section">
               <h4>👤 Members</h4>
               <div style="display:flex;flex-wrap:wrap;gap:4px;">${assigneeAvatars || "<span style='color:var(--color-text-muted);font-size:12px;'>Unassigned</span>"}</div>
@@ -1498,20 +2461,20 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 
             <div class="detail-section">
               <h4>📅 Dates &amp; Priority</h4>
-              <div class="detail-row"><span class="label">Created</span><span class="value">${fmtDate(c.createdAt) || "—"}</span></div>
+              <div class="detail-row"><span class="label">Created</span><span class="value">${fmtDate(c.createdAt) || "-"}</span></div>
               <div class="detail-row">
                 <span class="label">Due date</span>
                 <span class="value">
                   ${canEdit
-                    ? `<input type="date" value="${c.dueDate || ""}" onchange="BoardView.saveDueDate('${c.id}', this.value)" style="padding:5px 8px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;" />`
-                    : (fmtDate(c.dueDate) || "—")}
+                    ? `<input class="card-field" type="date" value="${c.dueDate || ""}" onchange="BoardView.saveDueDate('${c.id}', this.value)" />`
+                    : (fmtDate(c.dueDate) || "-")}
                 </span>
               </div>
               <div class="detail-row">
                 <span class="label">Priority</span>
                 <span class="value">
                   ${canEdit
-                    ? `<select onchange="BoardView.savePriority('${c.id}', this.value)" style="padding:5px 8px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;">
+                    ? `<select class="card-field" onchange="BoardView.savePriority('${c.id}', this.value)">
                         ${["low","medium","high","urgent"].map(p => `<option value="${p}" ${c.priority===p?"selected":""}>${p.toUpperCase()}</option>`).join("")}
                        </select>`
                     : `<span class="kcard-cover-prio prio-${c.priority}" style="position:static;">${c.priority.toUpperCase()}</span>`}
@@ -1524,42 +2487,44 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               <div class="detail-row">
                 <span class="label">Metal</span>
                 <span class="value">${canEdit
-                  ? `<select onchange="BoardView.saveMetal('${c.id}', this.value)" style="padding:5px 8px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;">
+                  ? `<select class="card-field" onchange="BoardView.saveMetal('${c.id}', this.value)">
                       ${["yellow","white","rose","platinum","silver"].map(m => `<option value="${m}" ${c.metal===m?"selected":""}>${m.charAt(0).toUpperCase()+m.slice(1)} gold</option>`).join("")}
                      </select>`
-                  : (c.metal || "—")}</span>
+                  : (c.metal || "-")}</span>
               </div>
               <div class="detail-row">
                 <span class="label">Diamond</span>
                 <span class="value">${canEdit
-                  ? `<select onchange="BoardView.saveDiamond('${c.id}', this.value)" style="padding:5px 8px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;">
-                      ${["Natural","Lab-grown","Polki","Moissanite","None","—"].map(d => `<option ${c.diamondType===d?"selected":""}>${d}</option>`).join("")}
+                  ? `<select class="card-field" onchange="BoardView.saveDiamond('${c.id}', this.value)">
+                      ${["Natural","Lab-grown","Polki","Moissanite","None","-"].map(d => `<option ${c.diamondType===d?"selected":""}>${d}</option>`).join("")}
                      </select>`
-                  : (c.diamondType || "—")}</span>
+                  : (c.diamondType || "-")}</span>
               </div>
               <div class="detail-row">
                 <span class="label">Gemstone</span>
                 <span class="value">${canEdit
-                  ? `<input value="${escapeHtml(c.gemstone || "")}" onchange="BoardView.saveGemstone('${c.id}', this.value)" placeholder="e.g. Emerald" style="padding:5px 8px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;width:130px;" />`
-                  : (c.gemstone || "—")}</span>
+                  ? `<input class="card-field" value="${escapeHtml(c.gemstone || "")}" onchange="BoardView.saveGemstone('${c.id}', this.value)" placeholder="e.g. Emerald" />`
+                  : (c.gemstone || "-")}</span>
               </div>
               <div class="detail-row">
                 <span class="label">Size</span>
                 <span class="value">${canEdit
-                  ? `<input value="${escapeHtml(c.size || "")}" onchange="BoardView.saveSize('${c.id}', this.value)" placeholder="e.g. US 6.5" style="padding:5px 8px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;width:130px;" />`
-                  : (c.size || "—")}</span>
+                  ? `<input class="card-field" value="${escapeHtml(c.size || "")}" onchange="BoardView.saveSize('${c.id}', this.value)" placeholder="e.g. US 6.5" />`
+                  : (c.size || "-")}</span>
               </div>
-              <div class="detail-row">
+              ${isOwner ? `
+              <div class="detail-row owner-only">
                 <span class="label">Budget</span>
                 <span class="value">${canEdit
-                  ? `<input type="number" value="${c.budget || 0}" onchange="BoardView.saveBudget('${c.id}', this.value)" style="padding:5px 8px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;width:130px;" />`
+                  ? `<input class="card-field" type="number" value="${c.budget || 0}" onchange="BoardView.saveBudget('${c.id}', this.value)" />`
                   : inr(c.budget)}</span>
               </div>
+              ` : ""}
               ${(role === "owner" || role === "sales") ? `
                 <div class="detail-row sales-only">
                   <span class="label">Opportunity</span>
                   <span class="value">${canEdit
-                    ? `<input type="number" min="0" max="100" value="${c.opportunity || 0}" onchange="BoardView.saveOpportunity('${c.id}', this.value)" style="padding:5px 8px;border:1px solid var(--color-border);border-radius:6px;font-size:13px;width:80px;" />%`
+                    ? `<span class="card-field-inline"><input class="card-field" type="number" min="0" max="100" value="${c.opportunity || 0}" onchange="BoardView.saveOpportunity('${c.id}', this.value)" /><span>%</span></span>`
                     : (c.opportunity || 0) + "%"}</span>
                 </div>` : ""}
             </div>
@@ -1567,8 +2532,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
           </div>
         </div>
 
-        <div class="detail-section" style="margin-top:14px;">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+        <div class="detail-section card-feed-wrap">
+          <div class="card-feed">
             <div style="min-width:0;">
               <h4>💬 Comments (${(c.comments || []).length})</h4>
               <div class="comment-list" style="max-height:260px;overflow-y:auto;padding-right:4px;">
@@ -1590,38 +2555,43 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                   </div>`).join("")}
               </div>
               <div style="position:relative;">
-                <textarea id="newComment_${c.id}" placeholder="Write a comment..."
+                <textarea id="newComment_${c.id}" class="card-comment-box" placeholder="Write a comment..."
                   oninput="BoardView.onMentionInput(event,'${c.id}')"
-                  onkeydown="BoardView.onMentionKeydown(event,'${c.id}')"
-                  style="width:100%;margin-top:8px;padding:6px 8px;border-radius:6px;border:1px solid var(--color-border);min-height:32px;max-height:32px;font-size:12.5px;resize:vertical;"></textarea>
+                  onkeydown="BoardView.onMentionKeydown(event,'${c.id}')"></textarea>
                 <div id="mentionMenu_${c.id}" class="mention-menu" style="display:none;"></div>
               </div>
-              <div style="display:flex;align-items:center;gap:8px;margin-top:4px;flex-wrap:wrap;">
-                <label class="btn btn-sm" style="cursor:pointer;padding:3px 8px;font-size:11.5px;">
-                  📎 Attach files
+              <div class="card-comment-actions">
+                <label class="btn">
+                  📎 Attach to comment
                   <input type="file" multiple style="display:none;" onchange="BoardView.stageCommentFiles('${c.id}', this)" />
                 </label>
                 <div id="commentFileChips_${c.id}" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+                <button class="btn btn-primary" onclick="BoardView.addComment('${c.id}')">Post comment</button>
               </div>
-              <button class="btn btn-sm btn-primary" style="margin-top:4px;padding:3px 10px;font-size:11.5px;" onclick="BoardView.addComment('${c.id}')">Post comment</button>
             </div>
 
             <div style="min-width:0;">
               <h4>📜 Activity</h4>
               <div class="timeline" style="max-height:260px;overflow-y:auto;padding-right:4px;">
-                ${(c.activity || []).map(a => `
+                ${(c.activity || []).map(a => {
+                  let actText = BoardView._redactNames(a.text);
+                  if (!isOwner && actText) {
+                    actText = actText.replace(/Price set to [^·\n<]+/gi, "Price updated").replace(/Budget set to [^·\n<]+/gi, "Budget updated");
+                  }
+                  return `
                   <div class="timeline-item">
                     <div class="timeline-dot"></div>
-                    <div><div>${BoardView._redactNames(a.text)}</div><div class="timeline-meta">${a.time}</div></div>
-                  </div>`).join("")}
+                    <div><div>${actText}</div><div class="timeline-meta">${a.time}</div></div>
+                  </div>`;
+                }).join("")}
               </div>
             </div>
           </div>
         </div>
 
-        <div class="detail-section" style="margin-top:14px;">
+        <div class="detail-section card-actions-section">
           <h4>⚙️ Actions</h4>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <div class="card-action-bar">
             ${(() => {
               const cardBoard = getBoard(c.boardId);
               const isClientOrder = !!cardBoard?.clientId;
@@ -1697,22 +2667,25 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const voiceOffset = hasInlineVoice ? 1 : 0;
     return `
       <div class="detail-section">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="att-section-head">
           <h4>📎 Attachments (${attachments.length})</h4>
-          ${BoardView.canEdit() ? `<button class="btn btn-sm" onclick="BoardView.addAttachment('${c.id}')">+ Add</button>` : ""}
+          <button type="button" class="btn btn-sm" onclick="BoardView.addAttachment('${c.id}')">📎 Attach files</button>
         </div>
         ${attachments.length === 0 ? '<div style="font-size:12px;color:var(--color-text-muted);">No attachments yet.</div>' : attachments.map((a, i) => {
           const url = a.dataUrl || a.url || a.fileUrl || null;
           const isImage = a.type === "image" && url;
           const isCover = isImage && c.coverImage && url === c.coverImage;
           return `
-          <div class="att-row">
+          <div class="att-row" style="position:relative;">
             <div class="att-row-main">
               ${isImage
                 ? `<img src="${url}" style="width:40px;height:40px;border-radius:6px;object-fit:cover;cursor:pointer;flex-shrink:0;" onclick="BoardView.previewImage('${url}','${escapeHtml(a.name)}')" />`
                 : `<span style="font-size:18px;flex-shrink:0;">${a.type === "voice" ? "🎤" : a.type === "image" ? "🖼" : a.type === "pdf" ? "📄" : "📎"}</span>`}
               <div style="flex:1;min-width:0;">
-                <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(a.name)}</div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(a.name)}</div>
+                  ${isCover ? `<span style="font-size:10px;background:#e0f2fe;color:#0369a1;padding:1px 6px;border-radius:4px;font-weight:700;flex-shrink:0;">Cover</span>` : ""}
+                </div>
                 <div style="font-size:11px;color:var(--color-text-muted);">${a.size || ""}</div>
               </div>
             </div>
@@ -1723,8 +2696,12 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                   ? `<button class="btn btn-sm" onclick="BoardView.previewImage('${url}','${escapeHtml(a.name)}')">👁 View</button>`
                   : url
                     ? `<a class="btn btn-sm" href="${url}" download="${escapeHtml(a.name)}">⬇</a>`
-                    : `<button class="btn btn-sm" onclick="showToast('${a.type === "voice" ? "Demo voice note — record/upload a real audio file to play it" : "Demo file — no binary attached"}')">${a.type === "voice" ? "▶" : "⬇"}</button>`}
+                    : `<button class="btn btn-sm" onclick="showToast('${a.type === "voice" ? "Demo voice note - record/upload a real audio file to play it" : "Demo file - no binary attached"}')">${a.type === "voice" ? "▶" : "⬇"}</button>`}
+              ${isImage ? (isCover
+                ? `<button class="btn btn-sm" onclick="BoardView.removeCardCoverOnly('${c.id}')" title="Remove as card cover">🚫 Remove cover</button>`
+                : `<button class="btn btn-sm" onclick="BoardView.makeCover('${c.id}','${url}')" title="Make this image the card cover">🖼 Make cover</button>`) : ""}
               ${isImage ? `<button class="btn btn-sm" onclick="BoardView.replaceAttachment('${c.id}',${i - voiceOffset})">🔁 Replace</button>` : ""}
+              <button class="btn btn-sm" style="color:#b91c1c;" onclick="BoardView.deleteAttachment('${c.id}', ${i - voiceOffset})">Remove</button>
               ${url ? `<button class="btn btn-sm" onclick="event.stopPropagation(); BoardView.toggleAttachmentMenu('${c.id}', ${i})" title="More">⋮</button>` : ""}
             </div>
             ${url ? `
@@ -1733,7 +2710,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                 background:#fff; border-radius:10px; box-shadow:0 8px 24px rgba(15,23,42,0.18);
                 min-width:170px; padding:6px; border:1px solid var(--color-border,#eef2f7);
               ">
-                ${isCover ? `<button class="attachment-menu-item" onclick="BoardView.removeCardCoverOnly('${c.id}')">🚫 Remove card cover</button>` : ""}
+                ${isImage ? (isCover
+                  ? `<button class="attachment-menu-item" onclick="BoardView.removeCardCoverOnly('${c.id}')">🚫 Remove cover</button>`
+                  : `<button class="attachment-menu-item" onclick="BoardView.makeCover('${c.id}','${url}')">🖼️ Make cover</button>`) : ""}
                 <a class="attachment-menu-item" href="${url}" download="${escapeHtml(a.name)}">⬇ Download</a>
                 <button class="attachment-menu-item" onclick="BoardView.shareAttachment('${url}','${escapeHtml(a.name)}')">📤 Share file</button>
                 <button class="attachment-menu-item" onclick="BoardView.shareAttachmentLink('${url}')">🔗 Share link</button>
@@ -1757,7 +2736,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (menu) menu.hidden = !menu.hidden;
   },
 
-  // Simple full-screen lightbox — view without forcing a download, close, reopen freely.
+  // Simple full-screen lightbox - view without forcing a download, close, reopen freely.
   previewImage(url, name) {
     let overlay = document.getElementById("imgLightbox");
     if (!overlay) {
@@ -1778,15 +2757,113 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (overlay) overlay.hidden = true;
   },
 
-  // "Remove card cover" — detach this image from being the cover WITHOUT
-  // deleting the attachment itself, per the exact 6-option menu spec.
-  removeCardCoverOnly(cardId) {
+  editCardTitle(cardId) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    const titleEl = document.getElementById(`cardDetailTitle_${c.id}`);
+    if (!titleEl) return;
+    const currentTitle = c.title || "";
+    titleEl.innerHTML = `
+      <div style="display:flex;gap:6px;align-items:center;width:100%;max-width:440px;" onclick="event.stopPropagation()">
+        <input id="editTitleInput_${c.id}" value="${escapeHtml(currentTitle)}" style="font-size:16px;font-weight:700;padding:4px 8px;border-radius:6px;border:1px solid var(--color-primary);width:100%;" onkeydown="if(event.key==='Enter')BoardView.saveCardTitle('${c.id}'); if(event.key==='Escape')BoardView.cancelEditCardTitle('${c.id}');" />
+        <button class="btn btn-sm btn-primary" onclick="BoardView.saveCardTitle('${c.id}')">Save</button>
+        <button class="btn btn-sm btn-ghost" onclick="BoardView.cancelEditCardTitle('${c.id}')">✕</button>
+      </div>
+    `;
+    setTimeout(() => {
+      const inp = document.getElementById(`editTitleInput_${c.id}`);
+      if (inp) { inp.focus(); inp.select(); }
+    }, 50);
+  },
+
+  cancelEditCardTitle(cardId) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    const titleEl = document.getElementById(`cardDetailTitle_${c.id}`);
+    if (titleEl) titleEl.textContent = c.title || "";
+  },
+
+  async saveCardTitle(cardId) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    const inp = document.getElementById(`editTitleInput_${c.id}`);
+    const newTitle = inp ? inp.value.trim() : "";
+    if (!newTitle) {
+      showToast("Card title cannot be empty");
+      return;
+    }
+    const oldTitle = c.title;
+    c.title = newTitle;
+    const titleEl = document.getElementById(`cardDetailTitle_${c.id}`);
+    if (titleEl) titleEl.textContent = newTitle;
+
+    if (window.__AURUM_LIVE__ && window.API && c.dbId) {
+      try {
+        await API.cards.update(c.dbId, { title: newTitle });
+        showToast("✓ Title updated");
+      } catch (err) {
+        c.title = oldTitle;
+        if (titleEl) titleEl.textContent = oldTitle;
+        showToast("✗ Failed to update title: " + err.message);
+      }
+    } else {
+      showToast("✓ Title updated");
+    }
+    // Also update card on board if visible
+    const boardCardTitle = document.querySelector(`[data-card-id="${c.id}"] strong`);
+    if (boardCardTitle) boardCardTitle.textContent = newTitle;
+  },
+
+  // "Make cover" - set this attachment image as the card's main cover photo.
+  // The previous cover file is deleted. Leaving it on the card is what made
+  // it show up under Attachments after the next reload.
+  async makeCover(cardId, url) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    const previousFileId = BoardView._coverFileId(c);
+    const previousUrl = c.coverImage && c.coverImage !== url ? c.coverImage : null;
+    const att = (c.attachments || []).find(a => (a.dataUrl === url || a.url === url || a.fileUrl === url));
+    const fileId = att?.fileId || att?.id || null;
+
+    if (window.__AURUM_LIVE__ && window.API && c.dbId && fileId) {
+      try { await API.cards.update(c.dbId, { cover_file_id: fileId }); }
+      catch (e) {
+        showToast("Couldn't set that cover. " + (e.message || "Try again."));
+        return;
+      }
+      if (previousFileId && previousFileId !== fileId) {
+        const gone = await BoardView._deleteStoredFile(previousFileId);
+        if (!gone) {
+          try { await API.cards.update(c.dbId, { cover_file_id: previousFileId }); } catch (err) {}
+          return;
+        }
+      }
+    }
+
+    if (previousFileId && previousFileId !== fileId) {
+      BoardView._retargetCover(previousFileId, previousUrl, url, fileId);
+    }
+    c.coverImage = url;
+    if (fileId) c.coverFileId = fileId;
+    if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+    showToast("✓ Image set as card cover");
+    BoardView.openCardDetail(cardId, AppState.role);
+    AppState.refresh();
+  },
+
+  // "Remove card cover" - detach this image from being the cover WITHOUT deleting the attachment itself
+  async removeCardCoverOnly(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     c.coverImage = null;
+    c.coverFileId = null;
     if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
-    showToast("✓ Removed as card cover — attachment kept");
+    if (window.__AURUM_LIVE__ && window.API && c.dbId) {
+      try { await API.cards.update(c.dbId, { cover_file_id: null }); } catch (e) {}
+    }
+    showToast("✓ Removed as card cover - attachment kept");
     BoardView.openCardDetail(cardId, AppState.role);
+    AppState.refresh();
   },
 
   async shareAttachment(url, name) {
@@ -1795,7 +2872,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         await navigator.share({ title: name, url });
         return;
       }
-    } catch (e) { /* user cancelled or unsupported — fall through to link copy */ }
+    } catch (e) { /* user cancelled or unsupported - fall through to link copy */ }
     BoardView.shareAttachmentLink(url);
   },
 
@@ -1804,11 +2881,11 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       await navigator.clipboard.writeText(url);
       showToast("🔗 Link copied to clipboard");
     } catch (e) {
-      showToast("Could not copy link — " + e.message);
+      showToast("Could not copy link - " + e.message);
     }
   },
 
-  // Focus the existing comment box (reuses the existing comment system —
+  // Focus the existing comment box (reuses the existing comment system -
   // does not create a second one) with a reference to this attachment.
   commentOnAttachment(cardId, name) {
     document.querySelectorAll(".attachment-menu").forEach(el => el.hidden = true);
@@ -1821,17 +2898,124 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   },
 
   deleteAttachment(cardId, idx) {
-    if (!confirm("Delete this attachment? This cannot be undone.")) return;
+    if (!confirm("Remove this attachment? It will stay deleted.")) return;
     BoardView.removeAttachment(cardId, idx);
   },
 
-  removeAttachment(cardId, idx) {
+  // Id of the file shown as the cover. The server column is authoritative.
+  // Make cover and a same-session upload sometimes only share the URL
+  // until the next reload, so fall back to the attachment with that URL.
+  _coverFileId(card) {
+    if (!card) return null;
+    if (card.coverFileId) return card.coverFileId;
+    const url = card.coverImage;
+    if (!url) return null;
+    const att = (card.attachments || []).find(a => (a?.dataUrl || a?.url || a?.fileUrl) === url);
+    return att?.fileId || att?.id || null;
+  },
+
+  // The old cover file is about to be deleted. Point every card still
+  // showing it (the job and its designer/production copies) at the
+  // replacement first, then drop the old file from attachment lists.
+  // Retargeting first keeps that cleanup from blanking the linked copies.
+  _retargetCover(previousFileId, previousUrl, nextUrl, nextFileId) {
+    const touched = [];
+    (DATA.cards || []).forEach(card => {
+      const sameFile = previousFileId && card.coverFileId === previousFileId;
+      const sameUrl = previousUrl && card.coverImage === previousUrl;
+      if (!sameFile && !sameUrl) return;
+      card.coverImage = nextUrl || null;
+      card.coverFileId = nextFileId || null;
+      touched.push(card);
+    });
+    if (previousFileId || previousUrl) {
+      BoardView._forgetAttachment({ fileId: previousFileId, url: previousUrl, dataUrl: previousUrl });
+    }
+    touched.forEach(card => {
+      card.coverImage = nextUrl || null;
+      card.coverFileId = nextFileId || null;
+      if (typeof persistClientCardMedia === "function") persistClientCardMedia(card);
+    });
+  },
+
+  // Deletes the stored file. A missing row counts as success so a second
+  // click still clears the card. Any other failure leaves the attachment
+  // in place — removing it only on screen is what made it come back on refresh.
+  async _deleteStoredFile(fileId) {
+    if (!fileId || !window.__AURUM_LIVE__ || !window.API?.files?.delete) return true;
+    try {
+      await API.files.delete(fileId);
+      return true;
+    } catch (e) {
+      if (e && e.status === 404) return true;
+      showToast("Couldn't remove that file. " + (e.message || "Try again."));
+      return false;
+    }
+  },
+
+  // Drop one file from every card that shows it (the job card and its
+  // designer/production copies) and from the local cache.
+  _forgetAttachment(removed) {
+    const fileId = removed?.fileId || removed?.id || null;
+    const url = removed?.dataUrl || removed?.url || removed?.fileUrl || null;
+    (DATA.cards || []).forEach(card => {
+      let changed = false;
+      if (Array.isArray(card.attachments) && (fileId || url)) {
+        const next = card.attachments.filter(a => {
+          const id = a?.fileId || a?.id || null;
+          if (fileId && id && id === fileId) return false;
+          const aUrl = a?.dataUrl || a?.url || a?.fileUrl || null;
+          if (url && aUrl && aUrl === url) return false;
+          return true;
+        });
+        if (next.length !== card.attachments.length) {
+          card.attachments = next;
+          changed = true;
+        }
+      }
+      if ((fileId && card.coverFileId && card.coverFileId === fileId) || (url && card.coverImage === url)) {
+        card.coverImage = null;
+        card.coverFileId = null;
+        changed = true;
+      }
+      if ((fileId && card.voiceFileId && card.voiceFileId === fileId) || (url && card.voiceNote === url)) {
+        card.voiceNote = null;
+        card.voiceFileId = null;
+        changed = true;
+      }
+      if (changed && typeof persistClientCardMedia === "function") persistClientCardMedia(card);
+    });
+  },
+
+  async removeAttachment(cardId, idx) {
     const c = DATA.cards.find(x => x.id === cardId);
-    if (!c || !c.attachments) return;
-    c.attachments.splice(idx, 1);
-    if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+    if (!c) return;
+
+    // The inline "Voice instructions" row is not a real attachments[] entry.
+    // Index -1 used to splice the last image instead of the voice note.
+    if (idx < 0) {
+      if (c.voiceFileId && !(await BoardView._deleteStoredFile(c.voiceFileId))) return;
+      BoardView._forgetAttachment({ fileId: c.voiceFileId, url: c.voiceNote });
+      showToast("✓ Attachment removed");
+      BoardView.openCardDetail(cardId, AppState.role);
+      AppState.refresh();
+      return;
+    }
+
+    const removed = c.attachments?.[idx];
+    if (!removed) return;
+    const fileId = removed.fileId || removed.id || null;
+    const url = removed.dataUrl || removed.url || removed.fileUrl || null;
+    if (fileId && !(await BoardView._deleteStoredFile(fileId))) return;
+    if (fileId || url) {
+      BoardView._forgetAttachment(removed);
+    } else {
+      c.attachments.splice(idx, 1);
+      if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+    }
     showToast("✓ Attachment removed");
     BoardView.openCardDetail(cardId, AppState.role);
+    AppState.refresh();
   },
 
   // Swap an existing image attachment for a new file, keeping its position.
@@ -1841,15 +3025,51 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*";
-    input.onchange = () => {
+    input.onchange = async () => {
       const file = input.files[0];
       if (!file) return;
-      const sizeStr = file.size > 1048576 ? (file.size/1048576).toFixed(1) + " MB" : Math.round(file.size/1024) + " KB";
+      const prev = c.attachments[idx];
+      const sizeStr = file.size > 1048576 ? (file.size / 1048576).toFixed(1) + " MB" : Math.round(file.size / 1024) + " KB";
+      const ownerId = c.dbId
+        || (DATA.cards.find(x => x.id === (c.sourceCardId || c.linkedCardId))?.dbId)
+        || null;
+
+      if (window.__AURUM_LIVE__ && window.API?.files?.upload && ownerId) {
+        try {
+          const uploaded = await API.files.upload({ file, ownerType: "card", ownerId, visibility: "private" });
+          const oldId = prev.fileId || prev.id || null;
+          if (oldId && oldId !== uploaded.id) {
+            const gone = await BoardView._deleteStoredFile(oldId);
+            if (!gone) {
+              if (uploaded.id) {
+                try { await API.files.delete(uploaded.id); } catch (e) {}
+              }
+              return;
+            }
+          }
+          const prevUrl = prev.url || prev.dataUrl || prev.fileUrl || null;
+          const wasCover = (oldId && c.coverFileId === oldId) || (prevUrl && c.coverImage === prevUrl);
+          c.attachments[idx] = { name: file.name, type: "image", size: sizeStr, url: uploaded.url, fileId: uploaded.id };
+          if (wasCover && uploaded.id) {
+            c.coverImage = uploaded.url;
+            c.coverFileId = uploaded.id;
+            try { await API.cards.update(ownerId, { cover_file_id: uploaded.id }); } catch (e) {}
+          }
+          if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+          showToast("✓ Image replaced");
+          BoardView.openCardDetail(cardId, AppState.role);
+          AppState.refresh();
+        } catch (e) {
+          showToast("Couldn't replace that image. " + (e.message || "Try again."));
+        }
+        return;
+      }
+
       const reader = new FileReader();
       reader.onload = () => {
         c.attachments[idx] = { name: file.name, type: "image", size: sizeStr, dataUrl: reader.result };
         if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
-        showToast(`✓ Image replaced`);
+        showToast("✓ Image replaced");
         BoardView.openCardDetail(cardId, AppState.role);
       };
       reader.readAsDataURL(file);
@@ -1863,7 +3083,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (!c) { showToast("No audio file attached"); return; }
     // Must mirror renderAttachments()'s list exactly: it inserts a synthetic
     // "Voice instructions" entry at the front when there's a c.voiceNote but
-    // no real type:"voice" attachment yet — the index passed to Play refers
+    // no real type:"voice" attachment yet - the index passed to Play refers
     // to a position in THAT combined list, not raw c.attachments.
     const attachments = [...(c.attachments || [])];
     const hasInlineVoice = !!c.voiceNote && !attachments.some(a => a.type === "voice");
@@ -1923,6 +3143,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   cardPDF(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
+    const isOwner = ((AppState.role || (typeof Session !== "undefined" && Session.roleId && Session.roleId()) || "owner").toLowerCase() === "owner");
     const board = getBoard(c.boardId);
     const col = getBoardColumn(c.boardId, c.status);
     Exporter.print(c.id, `
@@ -1931,12 +3152,12 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       <h2>Details</h2>
       <table>
         <tr><th>Priority</th><td>${c.priority}</td></tr>
-        <tr><th>Due date</th><td>${fmtDate(c.dueDate) || "—"}</td></tr>
-        <tr><th>Metal</th><td>${c.metal || "—"}</td></tr>
-        <tr><th>Diamond</th><td>${c.diamondType || "—"}</td></tr>
-        <tr><th>Gemstone</th><td>${c.gemstone || "—"}</td></tr>
-        <tr><th>Size</th><td>${c.size || "—"}</td></tr>
-        <tr><th>Budget</th><td>${inr(c.budget)}</td></tr>
+        <tr><th>Due date</th><td>${fmtDate(c.dueDate) || "-"}</td></tr>
+        <tr><th>Metal</th><td>${c.metal || "-"}</td></tr>
+        <tr><th>Diamond</th><td>${c.diamondType || "-"}</td></tr>
+        <tr><th>Gemstone</th><td>${c.gemstone || "-"}</td></tr>
+        <tr><th>Size</th><td>${c.size || "-"}</td></tr>
+        ${isOwner ? `<tr><th>Budget</th><td>${inr(c.budget)}</td></tr>` : ""}
         <tr><th>Estimate</th><td>${c.estimateHrs || 0}h</td></tr>
       </table>
       ${c.description ? `<h2>Description</h2><div>${escapeHtml(c.description).replace(/\n/g,"<br>")}</div>` : ""}
@@ -2009,11 +3230,38 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     BoardView.applyEdit(cardId, { gemstone: val }, { gemstone: val }, "Gemstone set to " + (val || "None"));
   },
   saveSize(cardId, val) {
-    BoardView.applyEdit(cardId, { size: val }, { size: val }, "Size set to " + (val || "—"));
+    BoardView.applyEdit(cardId, { size: val }, { size: val }, "Size set to " + (val || "-"));
   },
   saveBudget(cardId, val) {
+    const isOwner = ((AppState.role || (typeof Session !== "undefined" && Session.roleId && Session.roleId()) || "owner").toLowerCase() === "owner");
+    if (!isOwner) {
+      showToast("🔒 Only the Owner can modify budgets");
+      return;
+    }
     const n = parseFloat(val) || 0;
     BoardView.applyEdit(cardId, { budget: n }, { budget: n }, "Budget set to " + inr(n));
+  },
+  async quickSetBudget(cardId) {
+    const isOwner = ((AppState.role || (typeof Session !== "undefined" && Session.roleId && Session.roleId()) || "owner").toLowerCase() === "owner");
+    if (!isOwner) {
+      showToast("🔒 Only the Owner can set card prices & budgets");
+      return;
+    }
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    const current = c.budget || c.finalPrice || "";
+    const promptVal = prompt("💰 Set Price / Budget for " + c.id + " (" + (c.title || "Order") + "):", current);
+    if (promptVal === null) return;
+    const cleanStr = String(promptVal).replace(/[^0-9.]/g, "");
+    const num = parseFloat(cleanStr) || 0;
+    c.budget = num;
+    c.activity = c.activity || [];
+    c.activity.unshift({ time: "just now", text: "Price set to " + inr(num) });
+    if (window.__AURUM_LIVE__ && window.API && c.dbId) {
+      try { await API.cards.update(c.dbId, { budget: num }); } catch (e) {}
+    }
+    showToast("✓ Price set to " + inr(num));
+    AppState.refresh();
   },
   saveOpportunity(cardId, val) {
     const n = Math.max(0, Math.min(100, parseInt(val) || 0));
@@ -2065,7 +3313,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (!c || !ta || (!ta.value.trim() && !pendingFiles.length)) return;
     // Match the backend's "Name (Role)" comment-author format so a
     // freshly-posted comment looks identical to how it renders after the
-    // next refresh — client-authored comments stay as the literal
+    // next refresh - client-authored comments stay as the literal
     // "Client", matching the backend's own author_kind logic.
     const authorName = AppState.role === "client"
       ? "Client"
@@ -2086,7 +3334,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         if (window.__AURUM_LIVE__ && window.API?.files?.upload && c.dbId) {
           try {
             const uploaded = await API.files.upload({ file: f.file, ownerType: "comment", ownerId: c.dbId, visibility: "private" });
-            // Once the real file is uploaded, prefer its backend URL —
+            // Once the real file is uploaded, prefer its backend URL -
             // this is what actually gets cached to localStorage (see
             // persistClientCardMedia), not the base64 preview, so comment
             // photos don't silently vanish once storage fills up.
@@ -2103,7 +3351,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const preview = text.length > 80 ? text.slice(0, 80) + "…" : text;
     c.activity.unshift({ time: "just now", text: preview ? `${authorName} commented: "${preview}"` : `${authorName} commented` });
     // Comment attachments only survive on this browser today (the backend's
-    // addComment endpoint doesn't accept attachment metadata) — persist via
+    // addComment endpoint doesn't accept attachment metadata) - persist via
     // the same localStorage mechanism already used for card media so it's
     // at least available after a refresh on this device.
     if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
@@ -2187,63 +3435,134 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   },
 
   // ---- Cover photo ----
-  changeCover(cardId) {
+  // One target: click the cover to choose a file, or drop an image on it.
+  // `file` is set when the image was dropped straight onto the cover.
+  _coverZone(event) {
+    const current = event.currentTarget;
+    if (current && current.classList && current.classList.contains("cover-drop")) return current;
+    return event.target && event.target.closest ? event.target.closest(".cover-drop") : null;
+  },
+  changeCover(cardId, file) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
+    if (file) {
+      BoardView._applyCoverFile(c, cardId, file);
+      return;
+    }
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*";
-    input.onchange = async () => {
-      const file = input.files[0];
-      if (!file) return;
-      if (file.size > 5 * 1024 * 1024) { showToast("Image too large (max 5 MB)"); return; }
-
-      // Upload to the real backend so this survives a refresh for ALL
-      // roles/devices — matching the same working pattern already used by
-      // addAttachment() and the client's initial submission (forms.js).
-      // Previously this only set a local data URL, which is why a cover
-      // photo added/changed here (as opposed to at initial submission)
-      // disappeared after refresh.
-      if (window.__AURUM_LIVE__ && window.API && c.dbId) {
-        try {
-          const uploaded = await API.files.upload({ file, ownerType: "card", ownerId: c.dbId, visibility: "private" });
-          c.coverImage = uploaded.url;
-          if (uploaded?.id) {
-            await API.cards.update(c.dbId, { cover_file_id: uploaded.id });
-          } else {
-            console.warn("[changeCover] cover photo saved but has no file id (metadata insert may have failed) — skipping cover_file_id link so an existing cover isn't wiped", uploaded);
-          }
-          if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
-          showToast("✓ Cover photo set");
-          BoardView.openCardDetail(cardId, AppState.role);
-          return;
-        } catch (e) {
-          showToast("Upload failed, kept locally: " + e.message);
-          // fall through to local-preview fallback below
-        }
-      }
-
-      const reader = new FileReader();
-      reader.onload = () => {
-        c.coverImage = reader.result; // local-only fallback (demo mode / upload failure)
-        if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
-        showToast("✓ Cover photo set");
-        BoardView.openCardDetail(cardId, AppState.role);
-      };
-      reader.readAsDataURL(file);
+    input.onchange = () => {
+      const picked = input.files && input.files[0];
+      if (picked) BoardView._applyCoverFile(c, cardId, picked);
     };
     input.click();
   },
-  removeCover(cardId) {
+  coverDragOver(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    BoardView._coverZone(event)?.classList.add("is-dragover");
+  },
+  coverDragLeave(event) {
+    const zone = BoardView._coverZone(event);
+    if (!zone) return;
+    if (event.relatedTarget && zone.contains(event.relatedTarget)) return;
+    zone.classList.remove("is-dragover");
+  },
+  coverDrop(event, cardId) {
+    event.preventDefault();
+    event.stopPropagation();
+    BoardView._coverZone(event)?.classList.remove("is-dragover");
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (!file) return;
+    const looksImage = (file.type && file.type.startsWith("image/")) || /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif)$/i.test(file.name || "");
+    if (!looksImage) { showToast("Drop an image file"); return; }
+    // A drop is often followed by a click, which would open the file picker.
+    BoardView._ignoreCoverClick = true;
+    setTimeout(() => { BoardView._ignoreCoverClick = false; }, 400);
+    BoardView.changeCover(cardId, file);
+  },
+  async _applyCoverFile(c, cardId, file) {
+    if (file.size > 5 * 1024 * 1024) { showToast("Image too large (max 5 MB)"); return; }
+
+    // Upload to the real backend so this survives a refresh for ALL
+    // roles/devices - matching the same working pattern already used by
+    // addAttachment() and the client's initial submission (forms.js).
+    // Previously this only set a local data URL, which is why a cover
+    // photo added/changed here (as opposed to at initial submission)
+    // disappeared after refresh.
+    if (window.__AURUM_LIVE__ && window.API && c.dbId) {
+      try {
+        const previousFileId = BoardView._coverFileId(c);
+        const previousUrl = c.coverImage || null;
+        const uploaded = await API.files.upload({ file, ownerType: "card", ownerId: c.dbId, visibility: "private" });
+        if (uploaded?.id) {
+          await API.cards.update(c.dbId, { cover_file_id: uploaded.id });
+          // The old cover is no longer linked, so a reload would list it
+          // under Attachments. Delete the file once the new cover is linked.
+          // If that delete fails, point the card back at the old file and
+          // drop the upload so the previous photo stays the cover.
+          if (previousFileId && previousFileId !== uploaded.id) {
+            const gone = await BoardView._deleteStoredFile(previousFileId);
+            if (!gone) {
+              try { await API.cards.update(c.dbId, { cover_file_id: previousFileId }); } catch (err) {}
+              try { await API.files.delete(uploaded.id); } catch (err) {}
+              return;
+            }
+          }
+          if (previousFileId && previousFileId !== uploaded.id) {
+            BoardView._retargetCover(previousFileId, previousUrl, uploaded.url, uploaded.id);
+          }
+          c.coverImage = uploaded.url;
+          c.coverFileId = uploaded.id;
+        } else {
+          console.warn("[changeCover] cover photo saved but has no file id (metadata insert may have failed) - skipping cover_file_id link so an existing cover isn't wiped", uploaded);
+          c.coverImage = uploaded.url;
+        }
+        if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+        showToast("✓ Cover photo set");
+        BoardView.openCardDetail(cardId, AppState.role);
+        AppState.refresh();
+        return;
+      } catch (e) {
+        showToast("Upload failed, kept locally: " + e.message);
+        // fall through to local-preview fallback below
+      }
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      c.coverImage = reader.result; // local-only fallback (demo mode / upload failure)
+      if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+      showToast("✓ Cover photo set");
+      BoardView.openCardDetail(cardId, AppState.role);
+    };
+    reader.readAsDataURL(file);
+  },
+  async removeCover(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
-    c.coverImage = null;
+    const fileId = BoardView._coverFileId(c);
+    const url = c.coverImage || null;
+
+    // Clearing cover_file_id only unlinks the photo. The file row stays on
+    // the card, and bootstrap.js lists every card file that isn't the
+    // current cover under Attachments — so the photo came back on refresh.
+    // Delete the file first. A failed delete leaves the cover in place.
+    if (!(await BoardView._deleteStoredFile(fileId))) return;
+
     if (window.__AURUM_LIVE__ && window.API && c.dbId) {
-      API.cards.update(c.dbId, { cover_file_id: null }).catch(() => {});
+      try { await API.cards.update(c.dbId, { cover_file_id: null }); } catch (e) {}
     }
+
+    BoardView._forgetAttachment({ fileId, url, dataUrl: url });
+    c.coverImage = null;
+    c.coverFileId = null;
     if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
     showToast("✓ Cover photo removed");
     BoardView.openCardDetail(cardId, AppState.role);
+    AppState.refresh();
   },
 
   // ---- Attachments (real file picker) ----
@@ -2539,7 +3858,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     // Always include the card's OWN current board, even if it has a
-    // clientId — otherwise, for any card actually sitting on a client
+    // clientId - otherwise, for any card actually sitting on a client
     // board, no option here ever matches c.boardId, and the <select>
     // silently falls back to whichever board happens to be first in the
     // list (e.g. "Production Floor") instead of the card's real board.
@@ -2547,7 +3866,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     // pre-selected and moves to silently corrupt the card's board/column.
     //
     // For the CLIENT role specifically, the board dropdown is locked to
-    // ONLY their own board — internal boards (Designer Board, Production
+    // ONLY their own board - internal boards (Designer Board, Production
     // Floor, etc.) must never appear as an option here, or a client could
     // move their own card directly onto one, bypassing the approval/sync
     // flow entirely. They still get full freedom to pick ANY phase within
@@ -2595,7 +3914,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (!c) return;
 
     // Moving a client's design directly onto the Designer Board must go
-    // through the same approval flow as Approve/Accept Order — otherwise
+    // through the same approval flow as Approve/Accept Order - otherwise
     // this generic move creates a second, duplicate card on top of the one
     // that flow already maintains for this design.
     const currentBoard = getBoard(c.boardId);
@@ -2624,14 +3943,14 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const co = getBoardColumn(newBoard, newCol);
 
     // Defensive guard: if the selected column doesn't actually belong to
-    // the selected board (a mismatch that previously happened silently —
+    // the selected board (a mismatch that previously happened silently -
     // see the boardOpts fix in moveCard() above for the root cause), stop
     // here instead of writing an invalid boardId/status onto the card.
     // Without this, the card's status could end up referencing a column id
     // that doesn't exist on its own new board, showing "undefined" in the
     // toast/activity log and making the card vanish from every column.
     if (!b || !co) {
-      showToast("✗ Could not move card — invalid board/list selection. Please reopen and try again.");
+      showToast("✗ Could not move card - invalid board/list selection. Please reopen and try again.");
       return;
     }
 
@@ -2642,8 +3961,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     // This card may be a Designer Board mirror of a client's real order
     // (ensureDesignerBoardCard creates it by spreading the client card, so
     // it shares the SAME dbId). Moving it via the API would overwrite the
-    // shared backend row's board/column — which is what the client's own
-    // card also reads — making the order vanish from the client's board
+    // shared backend row's board/column - which is what the client's own
+    // card also reads - making the order vanish from the client's board
     // after a refresh. Only persist to the backend for a card's own real
     // move; the mirror's position is already persisted via localStorage
     // through syncLinkedClientCard below.
@@ -2661,7 +3980,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (typeof persistProductionCardStatus === "function") persistProductionCardStatus(c);
     // Sync the linked client card to the matching stage on their own board.
     // (syncLinkedClientCard already sends the client's phase-change
-    // notification internally — calling notifyClientOfCardPhaseChange again
+    // notification internally - calling notifyClientOfCardPhaseChange again
     // here would send it twice for the same move.)
     if (typeof syncLinkedClientCard === "function") {
       syncLinkedClientCard(c, b, co, { activityText: `Design moved to ${co.name}` });
@@ -2674,7 +3993,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   },
 
   // Accept a client-submitted order: routes it to the Designer Board using
-  // the card's own unique id (c.id, e.g. ORD-503) — every order keeps that
+  // the card's own unique id (c.id, e.g. ORD-503) - every order keeps that
   // same id as it moves, so it's traceable end-to-end.
   async acceptOrder(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);

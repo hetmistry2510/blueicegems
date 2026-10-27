@@ -80,7 +80,7 @@ const Catalog = {
   },
 
   // ============================================================
-  // INTERNAL (Owner / staff) — full management
+  // INTERNAL (Owner / staff) - full management
   // ============================================================
   renderInternal(role) {
     const products = Catalog._applyFilters(DATA.catalog);
@@ -204,7 +204,7 @@ const Catalog = {
   },
 
   // ============================================================
-  // CLIENT — polished browse experience
+  // CLIENT - polished browse experience
   // ============================================================
   renderClient() {
     const visible = visibleClientProducts();
@@ -222,7 +222,7 @@ const Catalog = {
 
     const html = `
       <div class="client-hero" style="background: linear-gradient(135deg, #1e2a5e, #6d28d9);">
-        <h2>Aurum Collection — Just for You</h2>
+        <h2>Aurum Collection - Just for You</h2>
         <p>Curated catalog with your ${esc(tier?.name || "tier")} pricing built in.</p>
         <div class="client-hero-stats">
           <div class="client-hero-stat">
@@ -231,7 +231,7 @@ const Catalog = {
           </div>
           <div class="client-hero-stat">
             <div class="label">Your tier</div>
-            <div class="value">${esc(tier?.name || "—")}</div>
+            <div class="value">${esc(tier?.name || "-")}</div>
           </div>
           <div class="client-hero-stat">
             <div class="label">Your discount</div>
@@ -253,8 +253,8 @@ const Catalog = {
         <select onchange="Catalog.setPriceFilter(this.value)">
           <option value="any" ${Catalog.priceFilter==='any'?'selected':''}>Price: Any</option>
           <option value="under50k" ${Catalog.priceFilter==='under50k'?'selected':''}>Under $50,000</option>
-          <option value="50k-1l" ${Catalog.priceFilter==='50k-1l'?'selected':''}>$50K – $1L</option>
-          <option value="1l-3l" ${Catalog.priceFilter==='1l-3l'?'selected':''}>$1L – $3L</option>
+          <option value="50k-1l" ${Catalog.priceFilter==='50k-1l'?'selected':''}>$50K - $1L</option>
+          <option value="1l-3l" ${Catalog.priceFilter==='1l-3l'?'selected':''}>$1L - $3L</option>
           <option value="above3l" ${Catalog.priceFilter==='above3l'?'selected':''}>Above $3L</option>
         </select>
         <select onchange="Catalog.setSortBy(this.value)">
@@ -373,16 +373,16 @@ const Catalog = {
 
             <div class="detail-section">
               <h4>Description</h4>
-              <p style="margin:0;">${esc(p.description || "—")}</p>
+              <p style="margin:0;">${esc(p.description || "-")}</p>
             </div>
 
             <div class="detail-section">
               <h4>Details</h4>
-              <div class="detail-row"><span class="label">Category</span><span class="value">${cat?.icon || ""} ${esc(cat?.name || "—")}</span></div>
+              <div class="detail-row"><span class="label">Category</span><span class="value">${cat?.icon || ""} ${esc(cat?.name || "-")}</span></div>
               <div class="detail-row"><span class="label">Metal</span><span class="value">${esc((p.metal || "").charAt(0).toUpperCase() + (p.metal || "").slice(1))} gold</span></div>
-              <div class="detail-row"><span class="label">Stones</span><span class="value">${esc(p.stones || "—")}</span></div>
-              <div class="detail-row"><span class="label">Weight</span><span class="value">${esc(p.weight || "—")}</span></div>
-              <div class="detail-row"><span class="label">Hallmark</span><span class="value">${esc(p.hallmark || "—")}</span></div>
+              <div class="detail-row"><span class="label">Stones</span><span class="value">${esc(p.stones || "-")}</span></div>
+              <div class="detail-row"><span class="label">Weight</span><span class="value">${esc(p.weight || "-")}</span></div>
+              <div class="detail-row"><span class="label">Hallmark</span><span class="value">${esc(p.hallmark || "-")}</span></div>
               ${!isClient ? `<div class="detail-row"><span class="label">In stock</span><span class="value">${p.inventory} unit(s)</span></div>` : ""}
               ${p.tags?.length ? `<div class="detail-row"><span class="label">Tags</span><span class="value">${p.tags.map(t => `<span class="label-pill">${esc(t)}</span>`).join(" ")}</span></div>` : ""}
             </div>
@@ -412,7 +412,7 @@ const Catalog = {
 
             ${isClient ? `
               <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
-                <button class="btn btn-primary" style="padding:12px;" onclick="showToast('✓ Quote request sent — Sales team will follow up')">Request Quote</button>
+                <button class="btn btn-primary" style="padding:12px;" onclick="showToast('✓ Quote request sent - Sales team will follow up')">Request Quote</button>
                 <button class="btn" onclick="showToast('✓ Added to wishlist')">♡ Save to Wishlist</button>
                 <button class="btn" onclick="navigate('voice-order')">🎤 Customize this design</button>
               </div>
@@ -549,7 +549,7 @@ const Catalog = {
         const row = await API.catalog.products.duplicate(productId);
         const cat = getCategory(row.category_id);
         DATA.catalog.push({
-          id: row.id, sku: row.sku, name: row.name, category: cat?.name || "—",
+          id: row.id, sku: row.sku, name: row.name, category: cat?.name || "-",
           categoryId: row.category_id, metal: row.metal, icon: row.icon,
           basePrice: Number(row.base_price), stones: row.stones, description: row.description,
           weight: row.weight, hallmark: row.hallmark, tags: row.tags || [], inventory: row.inventory,
@@ -562,7 +562,7 @@ const Catalog = {
         return;
       } catch (e) { showToast("✗ " + e.message); return; }
     }
-    // Prototype mode — deep copy tags array
+    // Prototype mode - deep copy tags array
     const copy = {
       ...p,
       id: "p" + (DATA.catalog.length + 1) + "_" + Date.now().toString(36),

@@ -1,5 +1,5 @@
 /* ===========================================
-   Boards / Projects Data — Trello-style
+   Boards / Projects Data - Trello-style
    Augments DATA from data.js
    =========================================== */
 
@@ -8,7 +8,7 @@ DATA.boards = [
   {
     id: "b1",
     name: "Custom Design Pipeline",
-    description: "Main jewelry design workflow — from client request to shipping",
+    description: "Main jewelry design workflow - from client request to shipping",
     icon: "💎",
     background: "navy",
     color: "#1e2a5e",
@@ -30,7 +30,7 @@ DATA.boards = [
   {
     id: "b2",
     name: "Production Floor",
-    description: "Manufacturing tracking — CAD, wax, casting, polishing, QC",
+    description: "Manufacturing tracking - CAD, wax, casting, polishing, QC",
     icon: "🏭",
     background: "amber",
     color: "#b46b00",
@@ -41,10 +41,10 @@ DATA.boards = [
     // Only Owner, Sales, and HOD open this board directly. The Client sees
     // its progress reflected on their OWN board (via syncLinkedProductionCard
     // below), never by opening this shared board. Designer and Accountant
-    // have no visibility into it at all — enforced in kanban.js's
+    // have no visibility into it at all - enforced in kanban.js's
     // ProjectsView.render (hides it from the boards list) and
     // BoardView.render (blocks direct navigation as a defensive backstop).
-    visibleToRoles: ["owner", "sales", "hod"],
+    visibleToRoles: ["owner", "sales", "hod", "production"],
     members: ["u1","u2","u4"],
     columns: [
       { id: "order_confirmed", name: "Order Confirmed", color: "#16a34a", wipLimit: null },
@@ -119,13 +119,14 @@ DATA.boards = [
   {
     id: "b6",
     name: "Designer Board",
-    description: "Approved design requests, owned by the design team — HOD assigns, designers execute",
+    description: "Approved design requests, owned by the design team - HOD assigns, designers execute",
     icon: "🎨",
     background: "emerald",
     color: "#117a4d",
     starred: true,
     archived: false,
     visibility: "internal",
+    visibleToRoles: ["designer", "hod", "owner"],
     createdAt: "2025-02-01",
     members: ["u4","u5","u6","u7","u8"], // HOD + designers
     columns: [
@@ -156,10 +157,11 @@ function _ensureDesignerBoardExists() {
     board = {
       id: "b6",
       name: "Designer Board",
-      description: "Approved design requests, owned by the design team — HOD assigns, designers execute",
+      description: "Approved design requests, owned by the design team - HOD assigns, designers execute",
       icon: "🎨", background: "emerald", color: "#117a4d",
       starred: true, archived: false, visibility: "internal",
-      createdAt: "2025-02-01",
+      visibleToRoles: ["designer", "hod", "owner"],
+    createdAt: "2025-02-01",
       members: ["u4","u5","u6","u7","u8"],
       columns: [
         { id: "new_design_request",    name: "🆕 New Design Request",    color: "#6b7280", wipLimit: null },
@@ -187,19 +189,19 @@ function _ensureDesignerBoardExists() {
 // a live-data refresh wipes DATA.boards). Card restoration for this board is
 // handled entirely by client-portal.js's rehydrateDesignerBoardLinks(), which
 // is called explicitly (with no arguments) from bootstrap.js right after
-// every live-data refresh — this function intentionally does NOT call it,
+// every live-data refresh - this function intentionally does NOT call it,
 // to avoid a duplicate/conflicting implementation living in two files.
 function getDesignerBoard() {
   return _ensureDesignerBoardExists();
 }
 
 // Helper: resolve the Production Floor board wherever it's needed. Same
-// self-healing problem as the Designer Board above — a live-data refresh
+// self-healing problem as the Designer Board above - a live-data refresh
 // (bootstrap.js's mapBoards) replaces DATA.boards wholesale with real
 // Supabase rows whose `id` is a backend UUID, not the hardcoded "b2" this
 // file was written against. Every hand-off/sync function used to call
 // getBoard("b2") directly, which silently returned undefined the moment
-// live data loaded — handOffToProductionFloor() bailed out on its very
+// live data loaded - handOffToProductionFloor() bailed out on its very
 // first guard clause, so a client confirming an order never actually
 // produced a card on Production Floor, even though nothing errored.
 // Resolving by NAME instead (like getDesignerBoard() already does) means
@@ -212,11 +214,11 @@ function _ensureProductionFloorBoardExists() {
     board = {
       id: "b2",
       name: "Production Floor",
-      description: "Manufacturing tracking — CAD, wax, casting, polishing, QC",
+      description: "Manufacturing tracking - CAD, wax, casting, polishing, QC",
       icon: "🏭", background: "amber", color: "#b46b00",
       starred: true, archived: false, visibility: "internal",
       createdAt: "2024-03-20",
-      visibleToRoles: ["owner", "sales", "hod"],
+      visibleToRoles: ["owner", "sales", "hod", "production"],
       members: ["u1","u2","u4"],
       columns: [
         { id: "order_confirmed", name: "Order Confirmed", color: "#16a34a", wipLimit: null },
@@ -270,8 +272,8 @@ function findLinkedCard(card) {
 }
 
 // Explicit allowlist: ONLY these Designer-Board phases are ever mirrored
-// onto the Client Board. Anything not in this list — most importantly
-// "Sent to Customer", which is a Designer-internal phase — is skipped
+// onto the Client Board. Anything not in this list - most importantly
+// "Sent to Customer", which is a Designer-internal phase - is skipped
 // entirely, leaving the client's last synced phase exactly as it was.
 // This is intentionally an allowlist (not a denylist) so any future/unknown
 // Designer phase is safe-by-default: it simply won't sync until explicitly
@@ -290,20 +292,20 @@ function isClientSyncAllowedPhase(columnName) {
 
 // Production Floor board (b2) columns are granular manufacturing steps
 // (Queue, CAD, Wax Model, Casting, Stone Setting, Polishing...) and don't
-// share names with the client's simplified production-facing phases — so
+// share names with the client's simplified production-facing phases - so
 // unlike syncLinkedClientCard below (which matches by normalized column
 // NAME), this maps to the client phase it mirrors onto. Any Production
-// Floor column not listed here simply doesn't sync — safe default, same
+// Floor column not listed here simply doesn't sync - safe default, same
 // reasoning as CLIENT_SYNC_ALLOWED_PHASES above.
 //
 // IMPORTANT: keyed by normalized column NAME, not id. Column ids here
 // ("cad", "wax", "queue"...) only exist in this file's hardcoded demo
-// seed — the moment live data loads, bootstrap.js's mapBoards() replaces
+// seed - the moment live data loads, bootstrap.js's mapBoards() replaces
 // every column with the real backend row, whose `id` is a database UUID
 // (see mapBoards: `id: c.id`). A map keyed by the old literal ids matched
 // nothing once live, so every Production Floor move past "Order Confirmed"
 // silently failed to sync to the client's board (syncLinkedProductionCard
-// returned null before doing anything) — same class of bug already fixed
+// returned null before doing anything) - same class of bug already fixed
 // for board ids via getProductionFloorBoard() resolving by name instead of
 // the hardcoded "b2". Names are stable across demo and live data; ids are not.
 const PRODUCTION_TO_CLIENT_PHASE_NAME = {
@@ -319,7 +321,7 @@ const PRODUCTION_TO_CLIENT_PHASE_NAME = {
 };
 
 // Production Floor → Client direction. The production team (Owner/Sales/
-// HOD — the only roles with access to this board) advances a design
+// HOD - the only roles with access to this board) advances a design
 // through manufacturing steps, and the client's own board reflects that
 // progress automatically.
 //
@@ -328,13 +330,13 @@ const PRODUCTION_TO_CLIENT_PHASE_NAME = {
 //   1. Boards created from CLIENT_ORDER_PHASES (client-portal.js) collapse
 //      every manufacturing step into one "🏭 Production" column.
 //   2. Older/other client boards mirror Production Floor's granular steps
-//      directly — they already have their OWN "CAD", "Wax Model", "Casting"
+//      directly - they already have their OWN "CAD", "Wax Model", "Casting"
 //      columns with the exact same names, no collapsing at all. (Confirmed
 //      against a real board: "Indi Jewels Board" has Order Confirmed → CAD
 //      → Wax Model → Casting → Stone Setting, not a single Production
 //      column.) A version of this function that only ever looked for
 //      "Production" found nothing on boards shaped like #2 and silently
-//      did nothing — the exact bug being fixed here.
+//      did nothing - the exact bug being fixed here.
 // So: try an exact same-name match first (handles shape #2), and only fall
 // back to the collapsed phase name (handles shape #1) if no exact column
 // exists on the target board.
@@ -344,7 +346,7 @@ function syncLinkedProductionCard(card, board, column, options = {}) {
 
   // The Production Floor card's linked card IS the client's own card
   // (handOffToProductionFloor sets productionCard.linkedCardId = the
-  // client card's id directly) — so its current boardId is already the
+  // client card's id directly) - so its current boardId is already the
   // right sync target, no clientBoardId lookup needed.
   const targetBoard = getBoard(linked.boardId);
   if (!targetBoard) return null;
@@ -384,17 +386,17 @@ function syncLinkedProductionCard(card, board, column, options = {}) {
 // Client → Production Floor direction (the other half of the two-way sync).
 // Keyed by NORMALIZED client phase name rather than column id, because each
 // client board is created fresh per-client with randomly generated column
-// ids (see createClientBoard) — only the names are stable across boards.
+// ids (see createClientBoard) - only the names are stable across boards.
 // "Production" is a many-to-one collapse of six granular manufacturing
 // columns on the Production Floor side, so reverse-syncing FROM "Production"
-// can only land on "Queue" (the first of those six) — there's no way to
+// can only land on "Queue" (the first of those six) - there's no way to
 // know which specific sub-step the client meant. "Shipped" and "Delivered"
 // have no Production Floor equivalent at all (that board's flow ends at
-// Ready to Ship), so those two simply don't reverse-sync — safe no-op,
+// Ready to Ship), so those two simply don't reverse-sync - safe no-op,
 // same reasoning as every other unmapped-phase case in this file.
 //
 // IMPORTANT: the VALUES here are the target Production Floor column's
-// NAME, not id — same reasoning as PRODUCTION_TO_CLIENT_PHASE_NAME above.
+// NAME, not id - same reasoning as PRODUCTION_TO_CLIENT_PHASE_NAME above.
 // Once live data loads, Production Floor's own column ids ("order_confirmed",
 // "queue", "qc", "ready"...) are replaced with backend UUIDs, so matching
 // by id here failed silently the same way the forward direction did.
@@ -409,7 +411,7 @@ function syncLinkedClientCardToProduction(card, column, options = {}) {
   const productionFloorBoard = getProductionFloorBoard();
   const linked = findLinkedCard(card);
   // Only meaningful once the design has actually reached the Production
-  // Floor board — before "Order Confirmed", `linked` is still the Designer
+  // Floor board - before "Order Confirmed", `linked` is still the Designer
   // Board card, which this function has nothing to do with.
   if (!linked || !column || !productionFloorBoard || linked.boardId !== productionFloorBoard.id) return null;
 
@@ -452,7 +454,7 @@ function syncLinkedClientCardToProduction(card, column, options = {}) {
 
 function syncLinkedClientCard(card, board, column, options = {}) {
   // Production Floor drives a different phase map onto the client (see
-  // above) — route through that instead of the Designer-oriented allowlist
+  // above) - route through that instead of the Designer-oriented allowlist
   // below, which doesn't know about manufacturing-step column names.
   const _productionFloorBoard = getProductionFloorBoard();
   if (board && _productionFloorBoard && board.id === _productionFloorBoard.id) {
@@ -473,7 +475,7 @@ function syncLinkedClientCard(card, board, column, options = {}) {
     return syncLinkedClientCardToProduction(card, column, options);
   }
 
-  // Gate on the phase FIRST, before touching anything — "Sent to Customer"
+  // Gate on the phase FIRST, before touching anything - "Sent to Customer"
   // (and any other phase not on the allowlist) must leave the client's
   // currently-synced phase completely untouched, not overwrite or clear it.
   if (!column || !isClientSyncAllowedPhase(column.name)) {
@@ -486,9 +488,9 @@ function syncLinkedClientCard(card, board, column, options = {}) {
   // client board this design belongs to"), so it's always truthy and used
   // to always win this `||` chain regardless of which side moved. That was
   // correct for Designer → Client moves (linked = client card, whose
-  // clientBoardId IS the client board — the right target) but silently
+  // clientBoardId IS the client board - the right target) but silently
   // wrong for Client → Designer moves (linked = Designer Board card, whose
-  // clientBoardId is still the CLIENT board, not the Designer Board) — so a
+  // clientBoardId is still the CLIENT board, not the Designer Board) - so a
   // client moving their card to e.g. "Order Confirmed" retargeted the
   // Designer's card back onto the client's own board instead of updating it
   // on the Designer Board, and the Designer never saw the phase change.
@@ -505,7 +507,7 @@ function syncLinkedClientCard(card, board, column, options = {}) {
   linked.activity.unshift({ time: "just now", text: options.activityText || `Updated to ${column.name}` });
   linked.approvalStatus = linked.approvalStatus || card.approvalStatus || "approved";
 
-  // Persist to the backend using the linked card's own database id — this
+  // Persist to the backend using the linked card's own database id - this
   // is the actual client-facing order, so the phase must be saved
   // server-side to survive a refresh, re-login, or switching boards, not
   // just live in this browser's memory. Guarded against missing ids or
@@ -516,25 +518,25 @@ function syncLinkedClientCard(card, board, column, options = {}) {
       API.cards.move(linked.dbId, { boardId: targetBoard.id, columnId: targetColumn.id })
         .catch(e => console.warn("[syncLinkedClientCard] backend move failed for linked card, saved locally only:", e.message));
     } else {
-      console.warn("[syncLinkedClientCard] skipping backend save — missing dbId or non-UUID ids",
+      console.warn("[syncLinkedClientCard] skipping backend save - missing dbId or non-UUID ids",
         { dbId: linked.dbId, boardId: targetBoard.id, columnId: targetColumn.id });
     }
   }
 
   // Persist the client card's new board/column so this survives a page
-  // reload — same mechanism already used for approve/reject decisions.
+  // reload - same mechanism already used for approve/reject decisions.
   if (typeof persistClientOrderDecision === "function") {
     persistClientOrderDecision(linked.id);
   }
 
   // Also refresh the saved Designer Board link with the card's current
-  // (post-move) phase — persistDesignerBoardLink was previously only ever
+  // (post-move) phase - persistDesignerBoardLink was previously only ever
   // called once, at initial approval, so without this the Designer Board's
   // own card would keep reverting to its original phase after every refresh.
   //
   // persistDesignerBoardLink(sourceCard, designerCard) always expects the
   // CLIENT-side card first and the DESIGNER-side mirror card second.
-  // syncLinkedClientCard is symmetric — `card` is whichever side actually
+  // syncLinkedClientCard is symmetric - `card` is whichever side actually
   // moved, so `linked` is the client card when the Designer moved it, but
   // the DESIGNER card when the Client moved it. Blindly calling
   // persistDesignerBoardLink(linked, card) assumed `linked` was always the
@@ -543,11 +545,11 @@ function syncLinkedClientCard(card, board, column, options = {}) {
   // "Order Confirmed") this passed the two cards in swapped positions,
   // saving a corrupted link record (the client's board/column id stored as
   // the "designer" status, keyed by the designer card's id instead of the
-  // client card's id) — so on the next refresh, rehydrateDesignerBoardLinks()
+  // client card's id) - so on the next refresh, rehydrateDesignerBoardLinks()
   // rebuilt the Designer Board card with the wrong board/column and it
   // disappeared from the Designer's "Order Confirmed" column. The mirror
   // card is always identifiable by having sourceCardId set (see
-  // ensureDesignerBoardCard) — use that to orient correctly, same as the
+  // ensureDesignerBoardCard) - use that to orient correctly, same as the
   // designerSideCard/clientSideCard check just below for the production
   // hand-off.
   if (typeof persistDesignerBoardLink === "function") {
@@ -563,16 +565,16 @@ function syncLinkedClientCard(card, board, column, options = {}) {
   // "Order Confirmed" is the last phase that ever syncs between Client and
   // Designer. The moment it's reached, hand the design off to Production
   // Floor → its "Order Confirmed" column. From here on, the Designer is no
-  // longer involved with this specific design — Production Floor takes
+  // longer involved with this specific design - Production Floor takes
   // over, and the Client's board mirrors Production Floor instead of the
   // Designer Board going forward.
   if (normalizeBoardColumnName(column.name) === normalizeBoardColumnName("Order Confirmed")) {
     if (typeof handOffToProductionFloor === "function") {
-      // syncLinkedClientCard is symmetric — either the Designer or the
+      // syncLinkedClientCard is symmetric - either the Designer or the
       // Client can be the one who triggered this move, so `card`/`linked`
       // don't reliably map to "designer card"/"client card" positionally.
       // The mirror/designer card is always the one with sourceCardId set
-      // (see ensureDesignerBoardCard) — use that to orient correctly.
+      // (see ensureDesignerBoardCard) - use that to orient correctly.
       const designerSideCard = card.sourceCardId ? card : (linked.sourceCardId ? linked : null);
       const clientSideCard = card.sourceCardId ? linked : card;
       handOffToProductionFloor(clientSideCard, designerSideCard);
@@ -587,7 +589,7 @@ function syncLinkedClientCard(card, board, column, options = {}) {
 // old Designer Board card is archived (removing it from the Designer's view
 // and from the client-mirror system, which already skips archived cards).
 // The Production Floor card is deliberately hidden from the Designer role
-// (see BoardView.render's role filter in kanban.js) — Owner, Sales, HOD,
+// (see BoardView.render's role filter in kanban.js) - Owner, Sales, HOD,
 // and the Client can all see it; the Designer's involvement ends here.
 function handOffToProductionFloor(sourceCard, designerCard) {
   if (!sourceCard) return null;
@@ -620,7 +622,7 @@ function handOffToProductionFloor(sourceCard, designerCard) {
     approvalStatus: "approved",
     accepted: true,
     archived: false,
-    assignees: [], // never auto-assigned to a designer — this is now HOD/production territory
+    assignees: [], // never auto-assigned to a designer - this is now HOD/production territory
     hiddenFromDesigner: true,
     coverImage: sourceCard.coverImage || null,
     voiceNote: sourceCard.voiceNote || null,
@@ -630,24 +632,24 @@ function handOffToProductionFloor(sourceCard, designerCard) {
   };
 
   if (!productionCard) {
-    productionData.activity = [{ time: "just now", text: `Order ${sourceCard.id} confirmed — handed off to Production Floor` }];
+    productionData.activity = [{ time: "just now", text: `Order ${sourceCard.id} confirmed - handed off to Production Floor` }];
     DATA.cards.push(productionData);
     productionCard = DATA.cards[DATA.cards.length - 1];
     bringCardToColumnTop(productionCard);
   } else {
     productionData.activity = productionCard.activity || [];
-    productionData.activity.unshift({ time: "just now", text: `Order ${sourceCard.id} confirmed — handed off to Production Floor` });
+    productionData.activity.unshift({ time: "just now", text: `Order ${sourceCard.id} confirmed - handed off to Production Floor` });
     Object.assign(productionCard, productionData, { id: productionCard.id });
   }
 
-  // Repoint the client's card at Production Floor — the Designer Board is
+  // Repoint the client's card at Production Floor - the Designer Board is
   // no longer part of this design's future, so future lookups (findLinkedCard)
   // should resolve to the Production Floor card, not the old Designer card.
   sourceCard.linkedCardId = productionCardId;
 
   // NOTE: the Designer Board card is intentionally NOT archived here.
   // Per business requirement, "Order Confirmed" must stay visible on BOTH
-  // the Client Board and the Designer Board — archiving used to remove it
+  // the Client Board and the Designer Board - archiving used to remove it
   // from cardsOnBoard()/cardsVisibleOnBoard() (both skip archived cards)
   // before the Designer's screen ever re-rendered, so the phase change was
   // never actually seen. It now simply remains on the Designer Board in
@@ -656,7 +658,7 @@ function handOffToProductionFloor(sourceCard, designerCard) {
   // Production Floor for the production team to pick up from here.
   if (designerCard) {
     designerCard.activity = designerCard.activity || [];
-    designerCard.activity.unshift({ time: "just now", text: "Order confirmed — also handed off to Production Floor" });
+    designerCard.activity.unshift({ time: "just now", text: "Order confirmed - also handed off to Production Floor" });
   }
 
   if (typeof persistProductionHandoff === "function") {
@@ -677,7 +679,7 @@ function ensureDesignerBoardCard(card, options = {}) {
 
   const fromBoard = (typeof getBoard === "function") ? getBoard(card.boardId) : null;
   const approverName = options.approverName || "System";
-  const activityText = options.activityText || `Approved by ${approverName} — moved to ${designerBoard.name}`;
+  const activityText = options.activityText || `Approved by ${approverName} - moved to ${designerBoard.name}`;
 
   let designerCard = DATA.cards.find(c => c.sourceCardId === card.id && c.boardId === designerBoard.id)
     || DATA.cards.find(c => c.id === card.linkedCardId && c.boardId === designerBoard.id)
@@ -720,7 +722,7 @@ function ensureDesignerBoardCard(card, options = {}) {
   card.approvalStatus = "approved";
   card.accepted = true;
   card.activity = card.activity || [];
-  card.activity.unshift({ time: "just now", text: `Approved — remains visible on ${fromBoard?.name || "your order board"}` });
+  card.activity.unshift({ time: "just now", text: `Approved - remains visible on ${fromBoard?.name || "your order board"}` });
 
   if (typeof persistClientCardMedia === "function") {
     persistClientCardMedia(card);
@@ -731,7 +733,7 @@ function ensureDesignerBoardCard(card, options = {}) {
   }
 
   // "New Design Request" is one of the 5 phases that sync between Client
-  // and Designer — route it through the exact same syncLinkedClientCard()
+  // and Designer - route it through the exact same syncLinkedClientCard()
   // path used for the other 4 (Design Revision, Design in Progress, Design
   // Completed, Order Confirmed), instead of a separate, localStorage-only
   // mechanism. This ensures the client's own card also gets a real backend
@@ -739,7 +741,7 @@ function ensureDesignerBoardCard(card, options = {}) {
   const firstColumn = designerBoard.columns?.[0] || null;
   if (typeof syncLinkedClientCard === "function" && firstColumn) {
     syncLinkedClientCard(designerCard, designerBoard, firstColumn, {
-      activityText: `Approved by ${approverName} — now in ${firstColumn.name}`,
+      activityText: `Approved by ${approverName} - now in ${firstColumn.name}`,
     });
   }
 
@@ -754,7 +756,7 @@ function moveCardToDesignerBoard(card, options = {}) {
 
 // Play a short notification sound. Uses the Web Audio API with a synthesized
 // beep (no audio file/asset needed, so nothing extra to host or load). Every
-// place that creates an in-app notification — for any role/portal — calls
+// place that creates an in-app notification - for any role/portal - calls
 // this once. Best-effort: some browsers block audio before the user has
 // interacted with the page at all, so failures are swallowed silently.
 function playNotificationSound() {
@@ -777,11 +779,11 @@ function playNotificationSound() {
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.2);
-  } catch (e) { /* best-effort only — never let sound issues break notifications */ }
+  } catch (e) { /* best-effort only - never let sound issues break notifications */ }
 }
 
 // Push a notification tagged to one or more roles (role-tagged notifications are
-// only shown to that role — see app.js renderNotifications / dashboard.js).
+// only shown to that role - see app.js renderNotifications / dashboard.js).
 const NOTIFICATIONS_KEY = "aurum_notifications_v1";
 
 function persistNotifications() {
@@ -821,10 +823,10 @@ function notifyRoles(roles, { text, level = "info", cardId = null, clientId = nu
   persistNotifications();
 }
 
-// Email the client when their order/design moves — e.g. accepted, rejected,
+// Email the client when their order/design moves - e.g. accepted, rejected,
 // or advanced to the next phase on the Designer Board. There is no email
 // backend wired into this prototype yet, so this logs a queued/sent email
-// to DATA.clientEmailLog (visible to Owner/Sales) — swap the body of this
+// to DATA.clientEmailLog (visible to Owner/Sales) - swap the body of this
 // function for a real call to your email provider (SES, SendGrid, etc.)
 // when the backend endpoint exists.
 function notifyClientByEmail(clientId, { subject, body, cardId = null } = {}) {
@@ -842,7 +844,7 @@ function notifyClientByEmail(clientId, { subject, body, cardId = null } = {}) {
   console.log("[email]", entry.status, "→", entry.to, "|", subject);
 
   // If a real backend is configured (live mode), also ask the server to
-  // actually send the email. Best-effort — the local log entry above is
+  // actually send the email. Best-effort - the local log entry above is
   // already recorded regardless of whether this call succeeds.
   if (typeof window !== "undefined" && window.__AURUM_LIVE__ && window.API && window.API.clientEmail && window.API.clientEmail.send) {
     try { window.API.clientEmail.send({ clientId, subject, body, cardId }).catch(() => {}); }
@@ -854,21 +856,21 @@ function notifyClientByEmail(clientId, { subject, body, cardId = null } = {}) {
 
 // Fired whenever a client-linked card moves to a new column/phase on any
 // board (most importantly the Designer Board). Emails the client so they
-// always know their order's current stage — every single phase change
+// always know their order's current stage - every single phase change
 // triggers a notification, per business requirement.
 function notifyClientOfCardPhaseChange(card, board, newColumn) {
   if (!card || !card.clientId || !newColumn) return;
   const client = (typeof clientById === "function") ? clientById(card.clientId) : null;
   const clientName = client?.contact || client?.name || "there";
   const boardName = board?.name || "your order board";
-  const subject = `Update on your order ${card.id || ""} — now "${newColumn.name}"`;
+  const subject = `Update on your order ${card.id || ""} - now "${newColumn.name}"`;
   const body =
     `Hi ${clientName},\n\n` +
     `Your order "${card.title}" (${card.id}) has moved to a new stage:\n\n` +
     `  ${newColumn.name}\n\n` +
     `Board: ${boardName}\n\n` +
     `We'll keep you posted as it progresses further. You can track it anytime from your client portal.\n\n` +
-    `— Aurum ERP`;
+    `- Aurum ERP`;
   notifyClientByEmail(card.clientId, { subject, body, cardId: card.id });
 
   // Also push an in-app notification scoped to this specific client so they
@@ -928,7 +930,7 @@ DATA.cards.find(c => c.id === "DES-101").checklists = [
 
 // New cards for board b2 (Production Floor)
 const productionCards = [
-  { id: "PRD-201", boardId: "b2", title: "Indi Bridal Necklace — CAD",
+  { id: "PRD-201", boardId: "b2", title: "Indi Bridal Necklace - CAD",
     clientId: "c1", clientName: "Indi Jewels", status: "cad",
     priority: "high", metal: "yellow", icon: "📿",
     labels: ["Bridal", "Necklace"], assignees: ["u6"],
@@ -938,7 +940,7 @@ const productionCards = [
     comments: [], activity: [], attachments: [], checklists: [],
     archived: false, watchers: ["u6","u4"],
   },
-  { id: "PRD-202", boardId: "b2", title: "Heritage Polki Set — Casting",
+  { id: "PRD-202", boardId: "b2", title: "Heritage Polki Set - Casting",
     clientId: "c4", clientName: "Heritage Jewellers", status: "casting",
     priority: "urgent", metal: "yellow", icon: "📿",
     labels: ["Bridal", "Casting"], assignees: ["u8"],
@@ -948,7 +950,7 @@ const productionCards = [
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u8"],
   },
-  { id: "PRD-203", boardId: "b2", title: "Tennis Bracelet — Setting",
+  { id: "PRD-203", boardId: "b2", title: "Tennis Bracelet - Setting",
     clientId: "c7", clientName: "Royal Gold House", status: "setting",
     priority: "medium", metal: "white", icon: "💎",
     labels: ["Bracelet"], assignees: ["u7"],
@@ -958,7 +960,7 @@ const productionCards = [
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u7"],
   },
-  { id: "PRD-204", boardId: "b2", title: "Anniversary Pendant — Polishing",
+  { id: "PRD-204", boardId: "b2", title: "Anniversary Pendant - Polishing",
     clientId: "c1", clientName: "Indi Jewels", status: "polishing",
     priority: "medium", metal: "white", icon: "📍",
     labels: ["Pendant"], assignees: ["u5"],
@@ -968,7 +970,7 @@ const productionCards = [
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u5"],
   },
-  { id: "PRD-205", boardId: "b2", title: "Bangle Pair — QC",
+  { id: "PRD-205", boardId: "b2", title: "Bangle Pair - QC",
     clientId: "c4", clientName: "Heritage Jewellers", status: "qc",
     priority: "low", metal: "yellow", icon: "💎",
     labels: ["Bracelet"], assignees: ["u4"],
@@ -978,7 +980,7 @@ const productionCards = [
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u4"],
   },
-  { id: "PRD-206", boardId: "b2", title: "Cluster Ring — Ready",
+  { id: "PRD-206", boardId: "b2", title: "Cluster Ring - Ready",
     clientId: "c3", clientName: "Pearl & Stone Co.", status: "ready",
     priority: "low", metal: "white", icon: "💍",
     labels: ["Ring"], assignees: ["u5"],
@@ -998,7 +1000,7 @@ const marketingCards = [
     labels: ["Photoshoot", "Campaign"], assignees: ["u2", "u3"],
     budget: 0, dueDate: "2026-08-15", createdAt: "2026-05-01",
     description: "Bridal collection photoshoot for Diwali season campaign. Model + venue + creative direction.",
-    diamondType: "—", gemstone: "—", size: "—", estimateHrs: 40,
+    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 40,
     comments: [], activity: [], attachments: [], checklists: [
       { id: "ck1", name: "Pre-production", items: [
         { text: "Book photographer", done: true },
@@ -1008,13 +1010,13 @@ const marketingCards = [
       ]},
     ], archived: false, watchers: ["u1","u2","u3"],
   },
-  { id: "MKT-302", boardId: "b3", title: "Instagram Reel — Polki Story",
+  { id: "MKT-302", boardId: "b3", title: "Instagram Reel - Polki Story",
     clientId: null, clientName: "Internal", status: "review",
     priority: "medium", metal: "yellow", icon: "🎬",
     labels: ["Social", "Reel"], assignees: ["u2"],
     budget: 0, dueDate: "2026-05-22", createdAt: "2026-05-10",
     description: "30-second reel showing the polki crafting process.",
-    diamondType: "—", gemstone: "—", size: "—", estimateHrs: 8,
+    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 8,
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u2"],
   },
@@ -1024,7 +1026,7 @@ const marketingCards = [
     labels: ["Email"], assignees: ["u3"],
     budget: 0, dueDate: "2026-07-01", createdAt: "2026-05-12",
     description: "Monsoon collection newsletter to ~2500 subscribers.",
-    diamondType: "—", gemstone: "—", size: "—", estimateHrs: 6,
+    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 6,
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u3"],
   },
@@ -1034,7 +1036,7 @@ const marketingCards = [
     labels: ["Print"], assignees: ["u2"],
     budget: 0, dueDate: "2026-04-15", createdAt: "2026-04-01",
     description: "Banner for Mumbai Wedding Expo 2026.",
-    diamondType: "—", gemstone: "—", size: "—", estimateHrs: 4,
+    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 4,
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u2"],
   },
@@ -1044,7 +1046,7 @@ const marketingCards = [
     labels: ["Strategy"], assignees: [],
     budget: 0, dueDate: "2026-06-30", createdAt: "2026-05-14",
     description: "Identify 5 jewelry influencers for collaboration.",
-    diamondType: "—", gemstone: "—", size: "—", estimateHrs: 0,
+    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 0,
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u1"],
   },
@@ -1057,8 +1059,8 @@ const eventCards = [
     priority: "urgent", metal: "yellow", icon: "🎪",
     labels: ["Exhibition"], assignees: ["u1", "u2", "u3"],
     budget: 0, dueDate: "2026-08-04", createdAt: "2026-03-01",
-    description: "India International Jewellery Show — premium booth, full collection.",
-    diamondType: "—", gemstone: "—", size: "—", estimateHrs: 80,
+    description: "India International Jewellery Show - premium booth, full collection.",
+    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 80,
     comments: [], activity: [], attachments: [], checklists: [
       { id: "ck1", name: "Logistics", items: [
         { text: "Booth design approved", done: true },
@@ -1075,7 +1077,7 @@ const eventCards = [
     labels: ["Exhibition"], assignees: ["u1"],
     budget: 0, dueDate: "2026-10-15", createdAt: "2026-04-20",
     description: "Diamond-focused trade show in Surat.",
-    diamondType: "—", gemstone: "—", size: "—", estimateHrs: 0,
+    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 0,
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u1"],
   },
@@ -1085,7 +1087,7 @@ const eventCards = [
     labels: ["Wedding"], assignees: ["u2", "u3"],
     budget: 0, dueDate: "2026-05-18", createdAt: "2026-05-01",
     description: "3-day wedding showcase. 200+ leads expected.",
-    diamondType: "—", gemstone: "—", size: "—", estimateHrs: 24,
+    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 24,
     comments: [], activity: [], attachments: [], checklists: [], archived: false,
     watchers: ["u2","u3"],
   },
@@ -1137,7 +1139,7 @@ function cardsOnBoard(boardId) {
   return DATA.cards.filter(c => c.boardId === boardId && !c.archived);
 }
 
-// Cards to actually SHOW for a board, including — for a client's own board —
+// Cards to actually SHOW for a board, including - for a client's own board -
 // any of that client's orders currently sitting on a different working board
 // (e.g. Designer Board, after Owner/Sales approval moves the real card there).
 // Mirrored cards are a read-only reflection: the real card's boardId/status
@@ -1159,7 +1161,7 @@ function cardsVisibleOnBoard(boardId) {
         // Internal-only phases with no matching column name on the client
         // board (e.g. Production Floor's "CAD", "Wax Model", "Casting")
         // then fall back to this instead of silently landing on whatever
-        // the client board's LAST column happens to be — which is
+        // the client board's LAST column happens to be - which is
         // "❌ Cancelled", clearly wrong for a design still in production.
         c.clientSyncedColumnId = matchCol.id;
       }
@@ -1179,17 +1181,17 @@ function cardsInColumn(boardId, colId) {
 }
 
 // Every board's kanban view (BoardView.renderKanbanView in kanban.js) draws
-// a column's cards in DATA.cards array order — no other sort is applied,
+// a column's cards in DATA.cards array order - no other sort is applied,
 // except for client boards and "Designer Board", which already sort by
 // card number descending. So for every OTHER board (Production Floor,
 // Custom Design Pipeline, Marketing, Trade Shows, Repairs...), a card's
 // position in this array IS its visual top-to-bottom position. New cards
 // were simply .push()-ed onto the end (landing at the bottom of whatever
 // column they arrived in) and moved cards kept whatever position they
-// already had (often not the top either) — so a freshly created design, or
+// already had (often not the top either) - so a freshly created design, or
 // one just moved into a new phase, could land anywhere but the top.
-// This repositions a card to the very front of DATA.cards, which — since
-// column rendering is a plain filter() that preserves relative order —
+// This repositions a card to the very front of DATA.cards, which - since
+// column rendering is a plain filter() that preserves relative order -
 // guarantees it's first among any other card sharing its column. Call this
 // right after creating a new card OR after changing an existing card's
 // `status` to a new column, so arrivals always surface at the top.
@@ -1291,7 +1293,7 @@ DATA.personalTodos = {
     { id: "t1", text: "Finish Tennis Bracelet renders", done: false, priority: "urgent", dueDate: "2026-05-18", createdAt: "2026-05-14" },
     { id: "t2", text: "Update portfolio with last 3 designs", done: false, priority: "low", createdAt: "2026-05-10" },
     { id: "t3", text: "Order new design pencils", done: true, priority: "low", createdAt: "2026-05-08" },
-    { id: "t4", text: "Watch Rhino 7 tutorial — multi-axis", done: false, priority: "medium", createdAt: "2026-05-13" },
+    { id: "t4", text: "Watch Rhino 7 tutorial - multi-axis", done: false, priority: "medium", createdAt: "2026-05-13" },
   ],
   client: [ // Client role (Indi Jewels)
     { id: "t1", text: "Confirm budget for Bridal Necklace order", done: false, priority: "high", createdAt: "2026-05-13" },
@@ -1305,6 +1307,7 @@ DATA.personalTodos = {
 // (live login or demo role switcher); falls back to the legacy map otherwise.
 function getCurrentUserId() {
   if (typeof Session !== "undefined") {
+    if (Session.isPreviewing && Session.isPreviewing()) return null;
     if (Session.isClient && Session.isClient()) return "client";
     const id = Session.userId && Session.userId();
     if (id) return id;
@@ -1325,7 +1328,7 @@ DATA.computed.cardsByStatus = DATA.boards[0].columns.map(s => ({
 }));
 DATA.computed.totalCards = cardsOnBoard("b1").length;
 
-// Restore notifications saved from a previous session — the backend has no
+// Restore notifications saved from a previous session - the backend has no
 // endpoint to create/list persisted notifications yet, so this uses the
 // same localStorage approach already used elsewhere (approvals, designer
 // board links, card media) to survive a page refresh for every role.

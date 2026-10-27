@@ -1,5 +1,5 @@
 /* =============================================================
-   Aurum ERP — Frontend API client
+   Aurum ERP - Frontend API client
    Centralized fetch wrapper for the production backend.
 
    Configure base URL:
@@ -57,7 +57,7 @@ const patch = (p, body)     => request(p, { method: "PATCH", body });
 const del   = (p)           => request(p, { method: "DELETE" });
 
 // =============================================================
-// Public surface — one namespace per resource
+// Public surface - one namespace per resource
 // =============================================================
 const API = {
   setToken, getToken,
@@ -71,6 +71,7 @@ const API = {
     get:    (id)       => get(`/api/clients/${id}`),
     create: (data)     => post("/api/clients", data),
     update: (id, p)    => patch(`/api/clients/${id}`, p),
+    delete: (id)       => del(`/api/clients/${id}`),
 
     subUsers: {
       add:    (clientId, data)         => post(`/api/clients/${clientId}/sub-users`, data),
@@ -173,8 +174,20 @@ const API = {
     list:           ()                  => get("/api/invoices"),
     get:            (id)                => get(`/api/invoices/${id}`),
     create:         (data)              => post("/api/invoices", data),
+    update:         (id, data)          => patch(`/api/invoices/${id}`, data),
     send:           (id)                => post(`/api/invoices/${id}/send`),
     recordPayment:  (id, body)          => post(`/api/invoices/${id}/record-payment`, body),
+    cash:           (id, body)          => post(`/api/invoices/${id}/cash`, body),
+    pdf: async (id) => {
+      const res = await fetch(`${API_BASE}/api/invoices/${id}/pdf`, {
+        headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {},
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.message || `HTTP ${res.status}`);
+      }
+      return res.blob();
+    },
   },
   payments: {
     list: ()         => get("/api/payments"),
@@ -235,7 +248,8 @@ const API = {
   reports: {
     salesByClient:     () => get("/api/reports/sales-by-client"),
     agingReceivables:  () => get("/api/reports/aging-receivables"),
-    gst:               () => get("/api/reports/gst"),
+    gst:               () => get("/api/reports/sales-tax"),
+    salesTax:          () => get("/api/reports/sales-tax"),
     pnl:               () => get("/api/reports/pnl"),
     creditUtilization: () => get("/api/reports/credit-utilization"),
   },
@@ -246,9 +260,76 @@ const API = {
   },
 
   // ----- Files (DO Spaces) -----
+  commerce: {
+    status:    () => get("/api/commerce/status"),
+    taxQuote:  (body) => post("/api/commerce/tax/quote", body),
+    checkout:  (invoiceId) => post(`/api/invoices/${invoiceId}/checkout`),
+    confirmRazorpay: (invoiceId, body) => post(`/api/invoices/${invoiceId}/razorpay/confirm`, body),
+    refund:    (invoiceId, body) => post(`/api/invoices/${invoiceId}/refund`, body),
+    memos:     () => get("/api/credit-memos"),
+    statements: () => get("/api/statements"),
+    sendStatements: (body) => post("/api/statements/send", body || {}),
+    sendStatementTo: (id, to) => post(`/api/statements/${id}/send-to`, { to }),
+    runJobs:   () => post("/api/commerce/jobs/run"),
+    quotes:    () => get("/api/quotes"),
+    createQuote: (body) => post("/api/quotes", body),
+    sendQuote: (id) => post(`/api/quotes/${id}/send`),
+    acceptQuote: (id) => post(`/api/quotes/${id}/accept`),
+    invoiceQuote: (id) => post(`/api/quotes/${id}/invoice`),
+    shipments: () => get("/api/shipments"),
+    ship:      (body) => post("/api/shipments", body),
+    search:    (q) => get("/api/search", { q }),
+    transcribe: async ({ file, transcript }) => {
+      const fd = new FormData();
+      if (transcript) fd.append("transcript", transcript);
+      if (file) fd.append("file", file);
+      return request("/api/voice/transcribe", { method: "POST", formData: fd });
+    },
+    download: async (path, filename) => {
+      const res = await fetch(`${API_BASE}${path}`, {
+        headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {},
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.message || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    },
+  },
+  floor: {
+    rates:    () => get("/api/floor/rates"),
+    refreshRates: () => post("/api/floor/rates/refresh"),
+    price:    (body) => post("/api/floor/price", body),
+    inventory: () => get("/api/floor/inventory"),
+    addItem:  (body) => post("/api/floor/inventory", body),
+    moveItem: (id, body) => post(`/api/floor/inventory/${id}/move`, body),
+    bench:    () => get("/api/floor/bench"),
+    issueJob: (body) => post("/api/floor/bench", body),
+    receiveJob: (id, body) => post(`/api/floor/bench/${id}/receive`, body),
+    appraisals: () => get("/api/floor/appraisals"),
+    addAppraisal: (body) => post("/api/floor/appraisals", body),
+    repairs:  () => get("/api/floor/repairs"),
+    addRepair: (body) => post("/api/floor/repairs", body),
+    repairStatus: (id, status) => post(`/api/floor/repairs/${id}/status`, { status }),
+    makeTag:  (body) => post("/api/floor/tags", body),
+    tagSvg:   async (code) => {
+      const res = await fetch(`${API_BASE}/api/floor/tags/${encodeURIComponent(code)}/svg`, {
+        headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {},
+      });
+      if (!res.ok) throw new Error("Could not draw the tag");
+      return res.text();
+    },
+    resolveTag: (code) => get(`/api/qr/${encodeURIComponent(code)}`),
+  },
+
   files: {
     upload: async ({ file, ownerType, ownerId, visibility = "private" }) => {
-      const ALLOWED = ["card", "catalog", "client", "invoice", "user", "comment"];
+      const ALLOWED = ["card", "catalog", "client", "invoice", "user", "comment", "quote", "appraisal", "repair"];
       if (!file) throw new Error("No file provided for upload");
       if (!ownerType || !ALLOWED.includes(ownerType)) throw new Error(`ownerType must be one of: ${ALLOWED.join(", ")}`);
       if (!ownerId) throw new Error("ownerId is required for file uploads");

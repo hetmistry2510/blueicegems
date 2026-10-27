@@ -3,7 +3,8 @@
 // =============================================================
 import { z } from "zod";
 import { serviceClient, userClient } from "../supabase.js";
-import { notFound, audit, logCardActivity } from "../helpers.js";
+import { notFound, audit, logCardActivity, clientIdForUser } from "../helpers.js";
+import { onCardApproved, onCardMoved } from "../services/automation.js";
 
 export default async function cardsRoutes(fastify) {
   // -------- LIST --------
@@ -16,6 +17,10 @@ export default async function cardsRoutes(fastify) {
       watchers:card_watchers(user_id)
     `).eq("archived", false);
 
+    if (user.roleId === "client") {
+      const myClientId = await clientIdForUser(user);
+      q.eq("client_id", myClientId || "00000000-0000-0000-0000-000000000000");
+    }
     if (req.query.boardId)   q.eq("board_id", req.query.boardId);
     if (req.query.columnId)  q.eq("column_id", req.query.columnId);
     if (req.query.assignee)  q.eq("card_assignees.user_id", req.query.assignee);
@@ -39,6 +44,10 @@ export default async function cardsRoutes(fastify) {
       time_logs:card_time_logs(*)
     `).eq("id", req.params.id).single();
     if (error || !data) throw notFound("Card not found");
+    if (user.roleId === "client") {
+      const myClientId = await clientIdForUser(user);
+      if (!myClientId || data.client_id !== myClientId) throw notFound("Card not found");
+    }
     return flatten(data);
   });
 
@@ -75,11 +84,11 @@ export default async function cardsRoutes(fastify) {
     const lastNum = maxCode?.[0]?.code ? parseInt(maxCode[0].code.split("-")[1] ?? "100", 10) : 100;
     const code = `${prefix}-${lastNum + 1}`;
 
-    // Next position in target column
-    const { data: tail } = await serviceClient.from("cards")
+    // New cards open at the top of the column (the add control sits there).
+    const { data: head } = await serviceClient.from("cards")
       .select("position").eq("column_id", body.columnId)
-      .order("position", { ascending: false }).limit(1);
-    const nextPos = (tail?.[0]?.position ?? -1) + 1;
+      .order("position", { ascending: true }).limit(1);
+    const nextPos = head?.[0]?.position != null ? head[0].position - 1 : 0;
 
     const { data: card, error } = await serviceClient.from("cards").insert({
       code,
@@ -129,28 +138,37 @@ export default async function cardsRoutes(fastify) {
       diamond_type: z.string().optional(),
       gemstone: z.string().optional(),
       size: z.string().optional(),
+      client_id: z.string().uuid().nullable().optional(),
+      clientId: z.string().uuid().nullable().optional(),
       estimate_hours: z.number().optional(),
       opportunity_pct: z.number().int().min(0).max(100).optional(),
       cover_file_id: z.string().uuid().nullable().optional(),
+      coverFileId: z.string().uuid().nullable().optional(),
+      voice_note_file_id: z.string().uuid().nullable().optional(),
       voiceNoteFileId: z.string().uuid().nullable().optional(),
-      // Added for migration 0002 — approval workflow persistence. Without
+      // Added for migration 0002 - approval workflow persistence. Without
       // these, every Owner/Sales approve/reject was rejected by this schema
       // with "Unrecognized key(s)" even though the columns exist in the DB,
       // so the decision only ever lived in memory/localStorage and reverted
       // on refresh.
       approval_status: z.enum(["pending", "approved", "rejected"]).nullable().optional(),
       rejection_reason: z.string().nullable().optional(),
+      position: z.number().int().optional(),
       // Optional friendly label for the activity log (not stored as a column)
       _activity: z.string().optional(),
     }).strict();
     const body = schema.parse(req.body);
-    const { _activity, voiceNoteFileId, ...patch } = body;
+    const { _activity, voiceNoteFileId, voice_note_file_id, coverFileId, cover_file_id, clientId, ...patch } = body;
+    if (clientId !== undefined) patch.client_id = clientId;
+    if (cover_file_id !== undefined) patch.cover_file_id = cover_file_id;
+    if (coverFileId !== undefined) patch.cover_file_id = coverFileId;
+    if (voice_note_file_id !== undefined) patch.voice_note_file_id = voice_note_file_id;
     if (voiceNoteFileId !== undefined) patch.voice_note_file_id = voiceNoteFileId;
     const { data, error } = await serviceClient.from("cards")
       .update(patch).eq("id", req.params.id).select().single();
     if (error) throw error;
     // Infer a specific, truthful label from whichever fields were actually
-    // patched when the caller didn't supply one — covers cases like
+    // patched when the caller didn't supply one - covers cases like
     // changing the cover photo or voice note, where the frontend only ever
     // sends { cover_file_id } / { voice_note_file_id } with no _activity,
     // which previously fell through to a generic, unhelpful "card_updated".
@@ -169,11 +187,22 @@ export default async function cardsRoutes(fastify) {
         inferredAction = patch.archived ? "card_archived" : "card_unarchived";
       }
     }
-    await logCardActivity({
+    // Reordering inside a column only changes `position`. Skip the activity
+    // log so dragging a card up does not look like an edit.
+    const positionOnly = Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, "position");
+    if (!positionOnly) await logCardActivity({
       cardId: data.id, actorId: user.id,
       action: inferredAction || "card_updated",
       meta: patch,
     });
+    const actorId = user.isDev ? null : user.id;
+    if (patch.approval_status === "approved") {
+      await onCardApproved({ card: data, actorId });
+    }
+    if (patch.column_id) {
+      const { data: col } = await serviceClient.from("board_columns").select("name").eq("id", patch.column_id).maybeSingle();
+      await onCardMoved({ card: data, columnName: col?.name || "", actorId });
+    }
     return data;
   });
 
@@ -221,6 +250,8 @@ export default async function cardsRoutes(fastify) {
       .update(patch).eq("id", req.params.id).select().single();
     if (error) throw error;
     await logCardActivity({ cardId: data.id, actorId: user.id, action: "card_moved", meta: { columnId: body.columnId, boardId: body.boardId } });
+    const { data: col } = await serviceClient.from("board_columns").select("name").eq("id", body.columnId).maybeSingle();
+    await onCardMoved({ card: data, columnName: col?.name || "", actorId: user.isDev ? null : user.id });
     return data;
   });
 
@@ -309,7 +340,7 @@ export default async function cardsRoutes(fastify) {
         .upsert({ card_id: card.id, user_id: sub.auth_user_id }, { onConflict: "card_id,user_id" });
       await serviceClient.from("notifications").insert({
         user_id: sub.auth_user_id, level: "info",
-        body: `You're now tracking ${card.code} — ${card.title}.`,
+        body: `You're now tracking ${card.code} - ${card.title}.`,
       });
     } else {
       await serviceClient.from("card_watchers").delete()

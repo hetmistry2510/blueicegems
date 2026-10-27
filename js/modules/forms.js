@@ -1,14 +1,14 @@
 /* ===========================================
-   Forms Module — Add New entities
+   Forms Module - Add New entities
    =========================================== */
 
 // Small inline audio player for an existing voice note on a card. Was
-// referenced from editAndResubmitOrder() but never actually defined —
+// referenced from editAndResubmitOrder() but never actually defined -
 // opening "Edit & Resubmit" on any order that already had a voice note
 // threw a ReferenceError instead of showing the recording.
 // Converts an ISO date string ("YYYY-MM-DD", what <input type="date"> always
 // stores/returns) into the MM-DD-YY display format the client should see.
-// Never touches the underlying stored value — display only.
+// Never touches the underlying stored value - display only.
 function formatDateMMDDYY(isoDate) {
   if (!isoDate) return "";
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
@@ -19,7 +19,7 @@ function formatDateMMDDYY(isoDate) {
 
 // Builds a date field that LOOKS like MM-DD-YY but still uses the browser's
 // native calendar picker underneath. A plain <input type="date"> can't be
-// told to display "MM-DD-YY" — its display format is fixed by the browser's
+// told to display "MM-DD-YY" - its display format is fixed by the browser's
 // locale (e.g. dd-mm-yyyy), not something HTML/CSS can override. Instead,
 // this renders two stacked inputs: a real <input type="date"> (kept at the
 // given `id`, so Forms.val(id) / existing read-write code needs ZERO
@@ -61,11 +61,28 @@ const Forms = {
         <button class="modal-close" onclick="closeModal()">×</button>
       </div>
       <div class="modal-body">
-        <form id="entityForm" onsubmit="event.preventDefault(); ${submitExpr}">
+        <form id="entityForm" onsubmit="event.preventDefault(); (async function(btn){
+          if (!btn || btn.disabled) return;
+          const origText = btn.innerHTML;
+          btn.disabled = true;
+          btn.textContent = 'Saving…';
+          try {
+            await (${submitExpr});
+          } catch(err) {
+            console.error('[Forms] submission error:', err);
+            btn.disabled = false;
+            btn.innerHTML = origText;
+          } finally {
+            if (btn && btn.disabled) {
+              btn.disabled = false;
+              btn.innerHTML = origText;
+            }
+          }
+        })(document.getElementById('modalSubmitBtn'))">
           ${bodyHtml}
           <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:18px; padding-top:14px; border-top:1px solid var(--color-border);">
             <button type="button" class="btn" onclick="closeModal()">Cancel</button>
-            <button type="submit" class="btn btn-primary">${submitLabel}</button>
+            <button type="submit" id="modalSubmitBtn" class="btn btn-primary">${submitLabel}</button>
           </div>
         </form>
       </div>
@@ -108,7 +125,7 @@ const Forms = {
     const firstCol = board && board.columns && board.columns.length ? board.columns[0].id : "new";
     presetStatus = presetStatus || firstCol;
 
-    const clientOpts = `<option value="">— Internal —</option>` + DATA.clients.map(c => `<option value="${c.id}">${clientLabel(c.id)}</option>`).join("");
+    const clientOpts = `<option value="">- Internal -</option>` + DATA.clients.map(c => `<option value="${c.id}">${clientLabel(c.id)}</option>`).join("");
     const designerOpts = DATA.users.filter(u => u.role === "designer").map(u => `<option value="${u.id}">${u.name}</option>`).join("");
     const boardOpts = DATA.boards.map(b => `<option value="${b.id}" ${b.id === targetBoardId ? "selected" : ""}>${b.icon} ${b.name}</option>`).join("");
     const statusOpts = (board?.columns || []).map(col => `<option value="${col.id}" ${col.id === presetStatus ? "selected" : ""}>${col.name}</option>`).join("");
@@ -231,81 +248,113 @@ const Forms = {
       "New Order",
       col ? `Adding to "${col.name}"` : "Tell us about the piece you'd like",
       `
-        <div class="form-grid">
-          <div class="form-field full">
-            <label>✅ Order Description *</label>
-            <textarea id="f_odesc" rows="3" placeholder="Describe what you'd like made..." required></textarea>
-          </div>
-          <div class="form-field">
-            <label>✅ Sales Person / Affiliate</label>
-            <input id="f_osales" placeholder="Name (if referred)" />
-          </div>
-          <div class="form-field">
-            <label>✅ Budget</label>
-            <input id="f_oprice" type="number" min="0" placeholder="e.g. 150000" />
-          </div>
-          <div class="form-field">
-            <label>✅ Metal Type</label>
-            <select id="f_ometal">
-              <option>Gold</option><option>Platinum</option><option>Silver</option><option>White Gold</option><option>Rose Gold</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label>✅ Metal Tone</label>
-            <select id="f_otone">
-              <option>Yellow</option><option>White</option><option>Rose</option><option>Two-Tone</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label>✅ Stone Type</label>
-            <input id="f_ostone" placeholder="e.g. Diamond, Ruby, Emerald" />
-          </div>
-          <div class="form-field">
-            <label>✅ Stone Clarity</label>
-            <input id="f_oclarity" placeholder="e.g. VS1, SI2" />
-          </div>
-          <div class="form-field">
-            <label>✅ Pendant Type</label>
-            <input id="f_opendtype" placeholder="e.g. Solitaire, Cluster" />
-          </div>
-          <div class="form-field">
-            <label>✅ Pendant Height</label>
-            <input id="f_opendheight" placeholder="e.g. 15mm" />
-          </div>
-          <div class="form-field">
-            <label>✅ Length</label>
-            <input id="f_olength" placeholder="e.g. 18 inch" />
-          </div>
-          <div class="form-field">
-            <label>✅ Width</label>
-            <input id="f_owidth" placeholder="e.g. 4mm" />
-          </div>
-          <div class="form-field">
-            <label>✅ Ring Size</label>
-            <input id="f_oringsize" placeholder="e.g. US 6.5" />
-          </div>
-          <div class="form-field">
-            <label>✅ Grill Type</label>
-            <input id="f_ogrill" placeholder="e.g. Open back, Closed back" />
-          </div>
-          <div class="form-field">
-            <label>✅ Due Date</label>
-            ${mmddyyDateFieldHTML("f_oduedate")}
-          </div>
-          <div class="form-field full">
-            <label>Reference Image</label>
-            <div id="f_oimage_preview" style="margin-bottom:8px;"></div>
-            <input id="f_oimage" type="file" accept="image/*" onchange="Forms._previewOrderImage(this)" />
-          </div>
-          <div class="form-field full">
-            <label>🎙️ Voice Instructions</label>
-            <div id="voiceRecorderBox" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">🎤 Record</button>
-              <button type="button" class="btn" id="playOrderVoiceBtn" onclick="Forms.playPendingOrderVoice()" hidden>▶ Play</button>
-              <button type="button" class="btn" id="removeOrderVoiceBtn" onclick="Forms.removePendingOrderVoice()" hidden>✕ Remove</button>
-              <span id="newOrderVoiceStatus" style="font-size:12px;color:var(--color-text-muted);">No recording yet</span>
+        <div class="order-form">
+          <section class="order-form-block">
+            <h3>Reference photo</h3>
+            <div class="order-photo" id="f_oimage_drop"
+              onclick="Forms._pickOrderPhoto()"
+              ondragenter="Forms._orderPhotoDrag(event)"
+              ondragover="Forms._orderPhotoDrag(event)"
+              ondragleave="Forms._orderPhotoLeave(event)"
+              ondrop="Forms._orderPhotoDrop(event)">
+              <div id="f_oimage_preview" class="order-photo-preview"></div>
+              <span id="f_oimage_hint" class="order-photo-hint">Drag a photo here, or choose a file</span>
+              <span class="order-photo-btn">Choose file</span>
             </div>
-          </div>
+            <input id="f_oimage" class="order-photo-input" type="file" accept="image/*" onchange="Forms._previewOrderImage(this)" />
+          </section>
+
+          <section class="order-form-block">
+            <h3>The piece</h3>
+            <div class="form-grid">
+              <div class="form-field full">
+                <label>Piece / order title *</label>
+                <input id="f_otitle" placeholder="e.g. Solitaire Diamond Ring" required />
+              </div>
+              <div class="form-field full">
+                <label>Order description *</label>
+                <textarea id="f_odesc" rows="3" placeholder="Describe what you'd like made..." required></textarea>
+              </div>
+              <div class="form-field">
+                <label>Sales person / affiliate</label>
+                <input id="f_osales" placeholder="Name (if referred)" />
+              </div>
+              <div class="form-field">
+                <label>Budget</label>
+                <input id="f_oprice" type="number" min="0" placeholder="e.g. 150000" />
+              </div>
+              <div class="form-field">
+                <label>Due date</label>
+                ${mmddyyDateFieldHTML("f_oduedate")}
+              </div>
+            </div>
+          </section>
+
+          <section class="order-form-block">
+            <h3>Metal and stones</h3>
+            <div class="form-grid">
+              <div class="form-field">
+                <label>Metal type</label>
+                <select id="f_ometal">
+                  <option>Gold</option><option>Platinum</option><option>Silver</option><option>White Gold</option><option>Rose Gold</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Metal tone</label>
+                <select id="f_otone">
+                  <option>Yellow</option><option>White</option><option>Rose</option><option>Two-Tone</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Stone type</label>
+                <input id="f_ostone" placeholder="e.g. Diamond, Ruby, Emerald" />
+              </div>
+              <div class="form-field">
+                <label>Stone clarity</label>
+                <input id="f_oclarity" placeholder="e.g. VS1, SI2" />
+              </div>
+            </div>
+          </section>
+
+          <section class="order-form-block">
+            <h3>Size</h3>
+            <div class="form-grid">
+              <div class="form-field">
+                <label>Pendant type</label>
+                <input id="f_opendtype" placeholder="e.g. Solitaire, Cluster" />
+              </div>
+              <div class="form-field">
+                <label>Pendant height</label>
+                <input id="f_opendheight" placeholder="e.g. 15mm" />
+              </div>
+              <div class="form-field">
+                <label>Length</label>
+                <input id="f_olength" placeholder="e.g. 18 inch" />
+              </div>
+              <div class="form-field">
+                <label>Width</label>
+                <input id="f_owidth" placeholder="e.g. 4mm" />
+              </div>
+              <div class="form-field">
+                <label>Ring size</label>
+                <input id="f_oringsize" placeholder="e.g. US 6.5" />
+              </div>
+              <div class="form-field">
+                <label>Grill type</label>
+                <input id="f_ogrill" placeholder="e.g. Open back, Closed back" />
+              </div>
+            </div>
+          </section>
+
+          <section class="order-form-block">
+            <h3>Voice instructions</h3>
+            <div id="voiceRecorderBox" class="order-voice">
+              <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">Record</button>
+              <button type="button" class="btn" id="playOrderVoiceBtn" onclick="Forms.playPendingOrderVoice()" hidden>Play</button>
+              <button type="button" class="btn" id="removeOrderVoiceBtn" onclick="Forms.removePendingOrderVoice()" hidden>Remove</button>
+              <span id="newOrderVoiceStatus">No recording yet</span>
+            </div>
+          </section>
         </div>
       `,
       "Add Card",
@@ -354,14 +403,59 @@ const Forms = {
     }
   },
 
+  _pickOrderPhoto() {
+    document.getElementById("f_oimage")?.click();
+  },
+
+  _orderPhotoDrag(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    document.getElementById("f_oimage_drop")?.classList.add("is-dragover");
+  },
+
+  _orderPhotoLeave(event) {
+    event.preventDefault();
+    const box = document.getElementById("f_oimage_drop");
+    if (!box) return;
+    if (event.relatedTarget && box.contains(event.relatedTarget)) return;
+    box.classList.remove("is-dragover");
+  },
+
+  _orderPhotoDrop(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    const box = document.getElementById("f_oimage_drop");
+    if (box) box.classList.remove("is-dragover");
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (file.type && !file.type.startsWith("image/")) {
+      showToast("Drop a photo");
+      return;
+    }
+    const input = document.getElementById("f_oimage");
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      if (input) input.files = dt.files;
+    } catch (e) { /* preview still uses the dropped file */ }
+    Forms._previewOrderImage(input?.files?.length ? input : { files: [file] });
+  },
+
   _previewOrderImage(input) {
     const file = input.files?.[0];
     const preview = document.getElementById("f_oimage_preview");
-    if (!file) { Forms._pendingOrderImage = null; if (preview) preview.innerHTML = ""; return; }
+    const hint = document.getElementById("f_oimage_hint");
+    if (!file) {
+      Forms._pendingOrderImage = null;
+      if (preview) preview.innerHTML = "";
+      if (hint) hint.textContent = "Drag a photo here, or choose a file";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       Forms._pendingOrderImage = { name: file.name, dataUrl: reader.result, file };
-      if (preview) preview.innerHTML = `<img src="${reader.result}" style="max-height:120px;border-radius:8px;border:1px solid var(--color-border);" />`;
+      if (preview) preview.innerHTML = `<img src="${reader.result}" alt="" />`;
+      if (hint) hint.textContent = file.name;
     };
     reader.readAsDataURL(file);
   },
@@ -442,7 +536,8 @@ const Forms = {
     };
     const price = parseFloat(Forms.val("f_oprice")) || 0;
     const dueDate = Forms.val("f_oduedate") || null;
-    const title = description.length > 60 ? description.slice(0, 57) + "…" : description;
+    const customTitle = Forms.val("f_otitle").trim();
+    const title = customTitle || (description.length > 60 ? description.slice(0, 57) + "…" : description);
     const image = Forms._pendingOrderImage;
     Forms._pendingOrderImage = null;
     const voiceBlob = Forms._voiceBlob;
@@ -461,13 +556,13 @@ const Forms = {
         local.approvalStatus = "pending"; // pending | approved | rejected
         DATA.cards.push(local);
 
-        // ROOT-CAUSE FIX: API.cards.create() has no approval_status field —
+        // ROOT-CAUSE FIX: API.cards.create() has no approval_status field -
         // the line above only ever set it in memory. Without this follow-up
         // save, a brand-new client design would come back from the backend
         // with approval_status still null after any refresh, silently
         // dropping it off the Owner/Sales "pending approval" dashboard even
         // though the card itself still exists. Same pattern as the
-        // cover_file_id link-back below — create, then patch.
+        // cover_file_id link-back below - create, then patch.
         if (window.API?.cards?.update && row.id) {
           try {
             await API.cards.update(row.id, { approval_status: "pending", _activity: "card_submitted" });
@@ -484,18 +579,21 @@ const Forms = {
             // Persist the reference so every OTHER session (Owner/Sales/Designer)
             // also sees the cover photo, not just the browser that submitted it.
             // NOTE: backend's PATCH /api/cards/:id schema expects "cover_file_id"
-            // (snake_case, sent as-is) — not "imageFileId".
+            // (snake_case, sent as-is) - not "imageFileId".
             await API.cards.update(row.id, { cover_file_id: uploadedImg.id });
             // ROOT-CAUSE FIX: this used to leave local.coverImage as the raw
-            // base64 dataUrl forever, even after a real backend URL existed —
+            // base64 dataUrl forever, even after a real backend URL existed -
             // meaning any cache of it (persistClientCardMedia) would try to
             // write a multi-MB string to localStorage instead of a short URL,
             // the same bug already fixed in voice-order.js. Swap to the real
             // URL now that upload succeeded, then cache THAT.
+            // coverFileId has to be kept too — Remove deletes that file, and
+            // without the id it can only unlink the cover.
             local.coverImage = uploadedImg.url || local.coverImage;
+            local.coverFileId = uploadedImg.id || null;
             if (typeof persistClientCardMedia === "function") persistClientCardMedia(local);
           } catch (imgErr) {
-            showToast("✓ Order created — image upload failed: " + imgErr.message);
+            showToast("✓ Order created - image upload failed: " + imgErr.message);
           }
         }
         if (voiceBlob && window.API.files?.upload) {
@@ -510,7 +608,7 @@ const Forms = {
               VoiceOrder._persistVoiceNoteLocally(local.id, voiceUrl);
             }
           } catch (voiceErr) {
-            showToast("✓ Order created — voice note upload failed: " + voiceErr.message);
+            showToast("✓ Order created - voice note upload failed: " + voiceErr.message);
           }
         }
         if (typeof notifyRoles === "function") {
@@ -519,7 +617,7 @@ const Forms = {
             level: "info",
             cardId: local.id,
             clientId: board.clientId,
-            text: `New order "${local.title}" (${local.id}) submitted by client — awaiting review`,
+            text: `New order "${local.title}" (${local.id}) submitted by client - awaiting review`,
           });
         }
         closeModal();
@@ -531,22 +629,23 @@ const Forms = {
       return;
     }
 
-    // Local fallback — keeps the image inline as a data URL for preview.
+    // Local fallback - keeps the image inline as a data URL for preview.
     const prefix = (board.name || "ORD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const card = {
       id: prefix + "-" + (500 + DATA.cards.length),
       boardId: board.id, title, clientId: board.clientId || null, clientName: "Client",
       status: colId, priority: "medium", metal: (orderDetails.metalType || "yellow").toLowerCase(), icon: "💍",
       labels: [], assignees: [], opportunity: 0, budget: price, dueDate,
-      createdAt: new Date().toISOString().slice(0, 10), description, diamondType: orderDetails.stoneType || "—",
-      gemstone: orderDetails.stoneType || "—", size: orderDetails.ringSize || orderDetails.length || "—",
+      createdAt: new Date().toISOString().slice(0, 10), description, diamondType: orderDetails.stoneType || "-",
+      gemstone: orderDetails.stoneType || "-", size: orderDetails.ringSize || orderDetails.length || "-",
       estimateHrs: 0, comments: [], attachments: [],
-      coverImage: image?.dataUrl || null, // show the submitted photo as the card's cover only — not also listed in Attachments
+      coverImage: image?.dataUrl || null, // show the submitted photo as the card's cover only - not also listed in Attachments
       checklists: [], watchers: [], archived: false, orderDetails,
       clientCode: clientById(board.clientId)?.code || null,
       approvalStatus: "pending", // pending | approved | rejected
       voiceNote: voiceBlob ? URL.createObjectURL(voiceBlob) : null,
       activity: [{ time: "just now", text: "Order submitted by client" }],
+      position: typeof topPositionForColumn === "function" ? topPositionForColumn(board.id, colId) : 0,
     };
     DATA.cards.push(card);
     if (typeof notifyRoles === "function") {
@@ -555,7 +654,7 @@ const Forms = {
         level: "info",
         cardId: card.id,
         clientId: card.clientId,
-        text: `New order "${card.title}" (${card.id}) submitted by client — awaiting review`,
+        text: `New order "${card.title}" (${card.id}) submitted by client - awaiting review`,
       });
     }
     closeModal();
@@ -563,12 +662,12 @@ const Forms = {
     Kanban.render();
   },
 
-  // ── Edit a rejected client order (only the description — the field that
+  // ── Edit a rejected client order (only the description - the field that
   //    caused the rejection), then send it back for review. Everything else
   //    stays exactly as originally submitted. ──
   // Maps each editable field to keywords that, if found in the rejection
   // reason text, mean Owner/Sales asked the client to change THAT field.
-  // Only matched fields stay editable — everything else is locked as-is.
+  // Only matched fields stay editable - everything else is locked as-is.
   _rejectionFieldKeywords: {
     f_odesc:       ["description", "design", "detail"],
     f_osales:      ["sales person", "affiliate", "referred"],
@@ -590,7 +689,7 @@ const Forms = {
 
   _isFieldEditable(fieldId, reason) {
     const r = (reason || "").toLowerCase();
-    if (!r.trim()) return true; // no reason text given — allow editing everything
+    if (!r.trim()) return true; // no reason text given - allow editing everything
     const keywords = Forms._rejectionFieldKeywords[fieldId] || [];
     return keywords.some(k => r.includes(k));
   },
@@ -607,7 +706,7 @@ const Forms = {
     const lockNote = fid => canEdit(fid) ? "" : ` <span style="font-size:10.5px;color:var(--color-text-muted);font-weight:400;">(not requested)</span>`;
     Forms.open(
       "Edit &amp; Resubmit Order",
-      `${esc(c.title || c.id)} — ${esc(c.id)}`,
+      `${esc(c.title || c.id)} - ${esc(c.id)}`,
       `
         <div class="form-grid">
           <div class="form-field full">
@@ -686,18 +785,18 @@ const Forms = {
             </div>
             ${canEdit("f_oimage")
               ? `<input id="f_oimage" type="file" accept="image/*" onchange="Forms._previewOrderImage(this)" />`
-              : `<div style="font-size:12px;color:var(--color-text-muted);">Not requested — keeping existing image</div>`}
+              : `<div style="font-size:12px;color:var(--color-text-muted);">Not requested - keeping existing image</div>`}
           </div>
           <div class="form-field full">
             <label>🎙️ Voice Instructions${lockNote("f_ovoice")}</label>
             ${canEdit("f_ovoice") ? `
               <div id="voiceRecorderBox" style="display:flex;align-items:center;gap:10px;">
                 <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">🎤 Record</button>
-                <span id="newOrderVoiceStatus" style="font-size:12px;color:var(--color-text-muted);">${c.voiceNote ? "✓ Existing recording — record to replace" : "No recording yet"}</span>
+                <span id="newOrderVoiceStatus" style="font-size:12px;color:var(--color-text-muted);">${c.voiceNote ? "✓ Existing recording - record to replace" : "No recording yet"}</span>
               </div>
               ${c.voiceNote ? voiceNotePlayer(c) : ""}
             ` : `
-              ${c.voiceNote ? voiceNotePlayer(c) : `<div style="font-size:12px;color:var(--color-text-muted);">No recording — not requested</div>`}
+              ${c.voiceNote ? voiceNotePlayer(c) : `<div style="font-size:12px;color:var(--color-text-muted);">No recording - not requested</div>`}
             `}
           </div>
         </div>
@@ -746,13 +845,15 @@ const Forms = {
     const who = (typeof Session !== "undefined" && Session.display) ? Session.display().name : "Client";
     c.activity.unshift({ time: "just now", text: `Edited and resubmitted by ${who} for review` });
 
+    const previousCoverId = c.coverFileId || null;
+    const previousCoverUrl = c.coverImage || null;
     if (image?.dataUrl) {
       c.coverImage = image.dataUrl; // replace the old design photo with the new one
     }
 
     if (window.__AURUM_LIVE__ && window.API && c.dbId) {
       // ROOT-CAUSE FIX: resetting approvalStatus to "pending" above only ever
-      // changed the in-memory object — approval_status is now a real column
+      // changed the in-memory object - approval_status is now a real column
       // (migration 0002), so a resubmitted design needs this sent to the
       // backend too, or it silently reverts to "rejected" after a refresh.
       API.cards.update(c.dbId, {
@@ -762,12 +863,30 @@ const Forms = {
       }).catch(e => showToast("Saved locally (" + e.message + ")"));
       if (image?.file && window.API.files?.upload) {
         API.files.upload({ file: image.file, ownerType: "card", ownerId: c.dbId, visibility: "private" })
-          .then(uploadedImg => {
-            // Same fix as the create path above: cache the real URL, not the
-            // base64 preview, once the upload actually confirms.
+          .then(async uploadedImg => {
+            if (!uploadedImg?.id) return;
+            await API.cards.update(c.dbId, { cover_file_id: uploadedImg.id });
+            // Same as Change cover: the previous photo is no longer the
+            // cover, so it would reappear under Attachments unless deleted.
+            if (previousCoverId && previousCoverId !== uploadedImg.id) {
+              const gone = (typeof BoardView !== "undefined" && BoardView._deleteStoredFile)
+                ? await BoardView._deleteStoredFile(previousCoverId)
+                : true;
+              if (!gone) {
+                try { await API.cards.update(c.dbId, { cover_file_id: previousCoverId }); } catch (err) {}
+                try { await API.files.delete(uploadedImg.id); } catch (err) {}
+                c.coverImage = previousCoverUrl;
+                c.coverFileId = previousCoverId;
+                if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+                return;
+              }
+              if (typeof BoardView !== "undefined" && BoardView._retargetCover) {
+                BoardView._retargetCover(previousCoverId, previousCoverUrl, uploadedImg.url, uploadedImg.id);
+              }
+            }
             c.coverImage = uploadedImg.url || c.coverImage;
+            c.coverFileId = uploadedImg.id;
             if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
-            return API.cards.update(c.dbId, { cover_file_id: uploadedImg.id });
           })
           .catch(e => showToast("Image upload failed: " + e.message));
       }
@@ -798,7 +917,7 @@ const Forms = {
         level: "info",
         cardId: c.id,
         clientId: c.clientId,
-        text: `${who} edited and resubmitted design request "${c.title}" (${c.id}) — awaiting review`,
+        text: `${who} edited and resubmitted design request "${c.title}" (${c.id}) - awaiting review`,
       });
     }
 
@@ -816,8 +935,14 @@ const Forms = {
     const boardId = Forms.val("f_board");
     const board = getBoard(boardId);
 
+    const title = (Forms.val("f_title") || "").trim();
+    if (!title) {
+      showToast("Card title is required");
+      return;
+    }
+
     const common = {
-      title:        Forms.val("f_title"),
+      title,
       priority:     Forms.val("f_priority"),
       metal:        Forms.val("f_metal"),
       icon:         icons[cat] || "💎",
@@ -874,6 +999,7 @@ const Forms = {
       watchers: designer ? [designer] : [], createdAt: "2026-06-10",
       comments: [], attachments: [], checklists: [], archived: false,
       activity: [{ time: "just now", text: "Card created" }],
+      position: typeof topPositionForColumn === "function" ? topPositionForColumn(boardId, Forms.val("f_status")) : 0,
       ...common,
     });
     closeModal();
@@ -1249,7 +1375,7 @@ const Forms = {
   },
 
   // =========================================================
-  // ROLES — create, edit (with permissions), delete
+  // ROLES - create, edit (with permissions), delete
   // =========================================================
   newRole() {
     const iconOpts = ROLE_ICONS.map(i => `<option>${i}</option>`).join("");
@@ -1261,7 +1387,7 @@ const Forms = {
         <div class="form-grid">
           <div class="form-field full">
             <label>Role Name *</label>
-            <input id="f_name" placeholder="e.g. Junior Designer, Sales Manager — North" required />
+            <input id="f_name" placeholder="e.g. Junior Designer, Sales Manager - North" required />
           </div>
           <div class="form-field">
             <label>Icon</label>
@@ -1279,7 +1405,7 @@ const Forms = {
             <label>Copy permissions from</label>
             <select id="f_copy_from">
               <option value="">Start blank (no permissions)</option>
-              ${DATA.roles.map(r => `<option value="${r.id}">${r.icon} ${r.name} — ${r.permissions.length} permissions</option>`).join("")}
+              ${DATA.roles.map(r => `<option value="${r.id}">${r.icon} ${r.name} - ${r.permissions.length} permissions</option>`).join("")}
             </select>
           </div>
         </div>
@@ -1301,7 +1427,7 @@ const Forms = {
       id, name,
       icon: Forms.val("f_icon") || "👤",
       color: Forms.val("f_color") || "#475569",
-      description: Forms.val("f_desc") || "—",
+      description: Forms.val("f_desc") || "-",
       isSystem: false,
       permissions: perms,
     };
@@ -1345,7 +1471,7 @@ const Forms = {
 
     Forms.open(
       `Edit Role: ${r.name}`,
-      r.isSystem ? "System role — name/icon/color editable, owner permissions locked." : "Customize this role's name, color, and permissions.",
+      r.isSystem ? "System role - name/icon/color editable, owner permissions locked." : "Customize this role's name, color, and permissions.",
       `
         <div class="form-grid">
           <div class="form-field full">
@@ -1417,7 +1543,7 @@ const Forms = {
     if (r.isSystem) { showToast("System roles can't be deleted"); return; }
     const users = usersInRole(roleId);
     if (users.length > 0) {
-      alert(`Cannot delete "${r.name}" — ${users.length} member${users.length===1?'':'s'} still assigned to this role. Reassign them first.`);
+      alert(`Cannot delete "${r.name}" - ${users.length} member${users.length===1?'':'s'} still assigned to this role. Reassign them first.`);
       return;
     }
     if (!confirm(`Delete role "${r.name}"?`)) return;
@@ -1431,12 +1557,12 @@ const Forms = {
   },
 
   // =========================================================
-  // DEPARTMENTS — create, edit, split, delete
+  // DEPARTMENTS - create, edit, split, delete
   // =========================================================
   newDepartment() {
     const iconOpts = ROLE_ICONS.map(i => `<option>${i}</option>`).join("");
     const colorOpts = ROLE_COLORS.map(c => `<option value="${c}" style="color:${c};">${c}</option>`).join("");
-    const mgrOpts = `<option value="">— None —</option>` + DATA.users.map(u => `<option value="${u.id}">${u.name}</option>`).join("");
+    const mgrOpts = `<option value="">- None -</option>` + DATA.users.map(u => `<option value="${u.id}">${u.name}</option>`).join("");
     Forms.open(
       "Create Department",
       "Group team members by department / business unit",
@@ -1444,7 +1570,7 @@ const Forms = {
         <div class="form-grid">
           <div class="form-field full">
             <label>Department Name *</label>
-            <input id="f_name" placeholder="e.g. Sales — North Zone" required />
+            <input id="f_name" placeholder="e.g. Sales - North Zone" required />
           </div>
           <div class="form-field">
             <label>Icon</label>
@@ -1475,7 +1601,7 @@ const Forms = {
       name: Forms.val("f_name"),
       icon: Forms.val("f_icon") || "🏢",
       color: Forms.val("f_color") || "#475569",
-      description: Forms.val("f_desc") || "—",
+      description: Forms.val("f_desc") || "-",
       manager: Forms.val("f_manager") || null,
     };
     if (window.__AURUM_LIVE__ && window.API) {
@@ -1494,7 +1620,7 @@ const Forms = {
     if (!d) return;
     const iconOpts = ROLE_ICONS.map(i => `<option ${i === d.icon ? 'selected' : ''}>${i}</option>`).join("");
     const colorOpts = ROLE_COLORS.map(c => `<option value="${c}" ${c === d.color ? 'selected' : ''}>${c}</option>`).join("");
-    const mgrOpts = `<option value="">— None —</option>` + DATA.users.map(u => `<option value="${u.id}" ${u.id === d.manager ? 'selected' : ''}>${u.name}</option>`).join("");
+    const mgrOpts = `<option value="">- None -</option>` + DATA.users.map(u => `<option value="${u.id}" ${u.id === d.manager ? 'selected' : ''}>${u.name}</option>`).join("");
 
     const memberCheckboxes = DATA.users.map(u => `
       <label style="display:flex;gap:10px;padding:6px 8px;border-radius:6px;cursor:pointer;">
@@ -1602,19 +1728,19 @@ const Forms = {
         <div class="form-grid">
           <div class="form-field">
             <label>Department A name</label>
-            <input id="f_a_name" value="${d.name} — A" required />
+            <input id="f_a_name" value="${d.name} - A" required />
           </div>
           <div class="form-field">
             <label>Department B name</label>
-            <input id="f_b_name" value="${d.name} — B" required />
+            <input id="f_b_name" value="${d.name} - B" required />
           </div>
           <div class="form-field">
             <label>Manager A</label>
-            <select id="f_a_mgr">${`<option value="">— None —</option>` + members.map(u => `<option value="${u.id}">${u.name}</option>`).join("")}</select>
+            <select id="f_a_mgr">${`<option value="">- None -</option>` + members.map(u => `<option value="${u.id}">${u.name}</option>`).join("")}</select>
           </div>
           <div class="form-field">
             <label>Manager B</label>
-            <select id="f_b_mgr">${`<option value="">— None —</option>` + members.map(u => `<option value="${u.id}">${u.name}</option>`).join("")}</select>
+            <select id="f_b_mgr">${`<option value="">- None -</option>` + members.map(u => `<option value="${u.id}">${u.name}</option>`).join("")}</select>
           </div>
         </div>
         <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--color-border);">
@@ -1700,13 +1826,13 @@ const Forms = {
   },
 
   // =========================================================
-  // EDIT USER — change role, department
+  // EDIT USER - change role, department
   // =========================================================
   editUser(userId) {
     const u = userById(userId);
     if (!u) return;
     const roleOpts = DATA.roles.map(r => `<option value="${r.id}" ${(u.roleId || u.role) === r.id ? 'selected' : ''}>${r.icon} ${r.name}</option>`).join("");
-    const deptOpts = `<option value="">— None —</option>` + DATA.departments.map(d => `<option value="${d.id}" ${u.departmentId === d.id ? 'selected' : ''}>${d.icon} ${d.name}</option>`).join("");
+    const deptOpts = `<option value="">- None -</option>` + DATA.departments.map(d => `<option value="${d.id}" ${u.departmentId === d.id ? 'selected' : ''}>${d.icon} ${d.name}</option>`).join("");
 
     Forms.open(
       `Edit Member: ${u.name}`,
@@ -1737,6 +1863,13 @@ const Forms = {
             <label>Specialty (comma separated)</label>
             <input id="f_specialty" value="${(u.specialty || []).join(', ')}" />
           </div>
+          <div class="form-field full">
+            <label>Change password</label>
+            <input id="f_password" type="text" minlength="6" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
+          </div>
+          <div class="form-field full" style="font-size:12.5px;color:var(--color-text-soft);line-height:1.45;">
+            Type a new password (at least 6 characters) to replace the current one. Leave it blank if you are not changing it. They can sign in with the new password right away.
+          </div>
         </div>
       `,
       "Save",
@@ -1755,6 +1888,12 @@ const Forms = {
       hourly_cost:   parseFloat(Forms.val("f_rate")) || 0,
       specialty:     Forms.val("f_specialty").split(",").map(s => s.trim()).filter(Boolean),
     };
+    const password = (Forms.val("f_password") || "").trim();
+    if (password && password.length < 6) {
+      showToast("Password must be at least 6 characters");
+      return;
+    }
+    if (password) patch.password = password;
 
     if (window.__AURUM_LIVE__ && window.API) {
       try {
@@ -1774,7 +1913,7 @@ const Forms = {
     u.specialty    = patch.specialty;
 
     closeModal();
-    showToast(`✓ ${u.name} updated`);
+    showToast(password ? `✓ ${u.name} updated. New password is active.` : `✓ ${u.name} updated`);
     AppState.refresh();
   },
 
@@ -1806,7 +1945,7 @@ const Forms = {
 
   // ---------- New Client ----------
   newClient() {
-    const tierOpts = DATA.pricingTiers.map(t => `<option value="${t.name}">${t.name} (${t.discount}% off)</option>`).join("");
+    const tierOpts = DATA.pricingTiers.map(t => `<option value="${t.id}">${t.name} (${t.discount}% off)</option>`).join("");
     Forms.open(
       "Add New Client",
       "Create a new client account with credit profile",
@@ -1849,6 +1988,13 @@ const Forms = {
             <label>Credit Limit ($)</label>
             <input id="f_credit" type="number" placeholder="500000" value="0" />
           </div>
+          <div class="form-field">
+            <label>Login Password *</label>
+            <input id="f_password" type="text" minlength="6" autocomplete="new-password" placeholder="At least 6 characters" required />
+          </div>
+          <div class="form-field full" style="font-size:12.5px;color:var(--color-text-soft);line-height:1.45;">
+            They sign in with this company name or email, plus this password. They only see their own orders, invoices, and boards.
+          </div>
         </div>
       `,
       "Create Client",
@@ -1857,21 +2003,33 @@ const Forms = {
   },
 
   async submitClient() {
-    const tierVal = Forms.val("f_tier");
+    const rawTier = Forms.val("f_tier");
+    const matchedTier = (DATA.pricingTiers || []).find(t => t.id === rawTier || t.name === rawTier);
+    const tierVal = matchedTier ? matchedTier.id : (rawTier?.toLowerCase() || "retail");
     const fields = {
       name:    Forms.val("f_name"),
       contact: Forms.val("f_contact"),
       email:   Forms.val("f_email"),
       phone:   Forms.val("f_phone"),
-      city:    Forms.val("f_city") || "—",
+      city:    Forms.val("f_city") || "-",
       tier:    tierVal,
       credit_limit: parseFloat(Forms.val("f_credit")) || 0,
       terms:   Forms.val("f_terms"),
     };
+    const password = (Forms.val("f_password") || "").trim();
+
+    if (!fields.name || !fields.contact || !fields.email) {
+      showToast("Company name, contact person, and email are required");
+      return;
+    }
+    if (password.length < 6) {
+      showToast("Password must be at least 6 characters");
+      return;
+    }
 
     if (window.__AURUM_LIVE__ && window.API) {
       try {
-        const row = await API.clients.create(fields);
+        const row = await API.clients.create({ ...fields, password });
         DATA.clients.push({
           id: row.id, code: row.code, name: row.name, contact: row.contact,
           email: row.email, phone: row.phone, city: row.city,
@@ -1881,7 +2039,7 @@ const Forms = {
           status: row.status, subUsers: [],
         });
         closeModal();
-        showToast(`✓ ${row.name} saved (${row.code})`);
+        showToast(`✓ ${row.name} can sign in with "${row.name}" or ${row.email}`);
         AppState.refresh();
       } catch (e) { showToast("✗ " + e.message); }
       return;
@@ -1891,7 +2049,7 @@ const Forms = {
     const cl = {
       id: "c" + (DATA.clients.length + 1), code: "CL-" + nextNum,
       name: fields.name, contact: fields.contact, email: fields.email, phone: fields.phone,
-      city: fields.city, tier: fields.tier, creditLimit: fields.credit_limit, outstanding: 0,
+      city: fields.city, tier: matchedTier?.name || fields.tier, creditLimit: fields.credit_limit, outstanding: 0,
       terms: fields.terms, since: "2026-06-10", status: "active", subUsers: [],
     };
     DATA.clients.push(cl);
@@ -1924,6 +2082,10 @@ const Forms = {
             </select>
           </div>
           <div class="form-field"><label>Credit Limit ($)</label><input id="f_credit" type="number" value="${cl.creditLimit || 0}" /></div>
+          <div class="form-field full">
+            <label>Login password</label>
+            <input id="f_password" type="password" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
+          </div>
           <div class="form-field">
             <label>Status</label>
             <select id="f_cstatus">
@@ -1955,9 +2117,18 @@ const Forms = {
       credit_limit: parseFloat(Forms.val("f_credit")) || 0,
       status: Forms.val("f_cstatus"),
     };
+    const password = (Forms.val("f_password") || "").trim();
+    if (password && password.length < 6) {
+      showToast("Password must be at least 6 characters");
+      return;
+    }
+    if (password) patch.password = password;
     if (window.__AURUM_LIVE__ && window.API && isUuid(clientId)) {
       try { await API.clients.update(clientId, patch); }
-      catch (e) { showToast("Saved locally (" + e.message + ")"); }
+      catch (e) {
+        showToast(password ? ("✗ " + e.message) : ("Saved locally (" + e.message + ")"));
+        if (password) return;
+      }
     }
     cl.name = patch.name; cl.contact = patch.contact; cl.email = patch.email;
     cl.phone = patch.phone; cl.city = patch.city;
@@ -1965,6 +2136,56 @@ const Forms = {
     cl.terms = patch.terms; cl.creditLimit = patch.credit_limit; cl.status = patch.status;
     closeModal();
     showToast(`✓ ${cl.name} updated`);
+    AppState.refresh();
+  },
+
+  // ---------- Pricing Tiers ----------
+  editPricingTier(tierId) {
+    const t = (DATA.pricingTiers || []).find(x => x.id === tierId || x.name === tierId);
+    if (!t) {
+      showToast("Pricing tier not found");
+      return;
+    }
+    Forms.open(
+      "Edit Pricing Tier: " + (t.name || ""),
+      "Set the automatic discount applied to clients in this tier.",
+      `
+        <div class="form-grid">
+          <div class="form-field full">
+            <label>Tier Name</label>
+            <input id="f_tier_name" value="${esc(t.name)}" required />
+          </div>
+          <div class="form-field full">
+            <label>Discount (%)</label>
+            <input id="f_tier_discount" type="number" min="0" max="100" step="0.5" value="${t.discount || 0}" required />
+          </div>
+        </div>
+      `,
+      "Save Tier",
+      `Forms.submitEditPricingTier('${t.id}')`
+    );
+  },
+
+  async submitEditPricingTier(tierId) {
+    const t = (DATA.pricingTiers || []).find(x => x.id === tierId || x.name === tierId);
+    if (!t) return;
+    const name = (Forms.val("f_tier_name") || "").trim();
+    const discount = parseFloat(Forms.val("f_tier_discount")) || 0;
+    if (!name) {
+      showToast("Tier name is required");
+      return;
+    }
+    if (window.__AURUM_LIVE__ && window.API && isUuid(t.id)) {
+      try {
+        await API.catalog.pricingTiers.update(t.id, { name, discount_percent: discount });
+      } catch (err) {
+        showToast("Saved locally (" + err.message + ")");
+      }
+    }
+    t.name = name;
+    t.discount = discount;
+    closeModal();
+    showToast(`✓ Tier "${name}" updated`);
     AppState.refresh();
   },
 
@@ -1992,17 +2213,14 @@ const Forms = {
 
     Forms.open(
       isEdit ? `Edit Product: ${p.name}` : "Add New Product",
-      isEdit ? `SKU ${p.sku} · last updated ${fmtDate(p.updatedAt)}` : "Add a product to your catalog",
+      isEdit ? `SKU ${p.sku} · last updated ${fmtDate(p.updatedAt)}` : "Quickly add a jewelry piece to your catalog",
       `
         <div class="form-grid">
           <div class="form-field full">
             <label>Product Name *</label>
-            <input id="f_name" value="${p?.name || ''}" placeholder="e.g. Solitaire Halo Ring" required />
+            <input id="f_name" value="${p?.name || ''}" placeholder="e.g. Solitaire Diamond Ring" required autofocus />
           </div>
-          <div class="form-field">
-            <label>SKU *</label>
-            <input id="f_sku" value="${p?.sku || ''}" placeholder="AUR-R-099" required />
-          </div>
+
           <div class="form-field">
             <label>Category *</label>
             <select id="f_category" required>${categoryOpts}</select>
@@ -2011,56 +2229,63 @@ const Forms = {
             <label>Metal</label>
             <select id="f_metal">${metalOpts}</select>
           </div>
+
           <div class="form-field">
-            <label>Icon emoji</label>
-            <select id="f_icon">
-              ${["💍","📿","👂","📍","💎","💠","✨","🔶","🔸","💫"].map(i => `<option ${p?.icon === i ? 'selected' : ''}>${i}</option>`).join("")}
-            </select>
+            <label>Price ($) *</label>
+            <input id="f_price" type="number" value="${p?.basePrice || ''}" placeholder="e.g. 85000" required />
           </div>
           <div class="form-field">
-            <label>Base Price ($) *</label>
-            <input id="f_price" type="number" value="${p?.basePrice || ''}" placeholder="85000" required />
+            <label>In Stock (Qty)</label>
+            <input id="f_inventory" type="number" value="${p?.inventory ?? 1}" min="0" placeholder="1" />
           </div>
-          <div class="form-field">
-            <label>In Stock</label>
-            <input id="f_inventory" type="number" value="${p?.inventory ?? 0}" placeholder="10" />
-          </div>
-          <div class="form-field">
-            <label>Status</label>
-            <select id="f_status">${statusOpts}</select>
-          </div>
+
           <div class="form-field full">
-            <label>Stones / Materials</label>
-            <input id="f_stones" value="${p?.stones || ''}" placeholder="e.g. Lab Diamond 0.75ct" />
-          </div>
-          <div class="form-field full">
-            <label>Description</label>
-            <textarea id="f_desc" rows="3" placeholder="Describe the product for clients...">${p?.description || ''}</textarea>
-          </div>
-          <div class="form-field">
-            <label>Weight</label>
-            <input id="f_weight" value="${p?.weight || ''}" placeholder="e.g. 5.2g" />
-          </div>
-          <div class="form-field">
-            <label>Hallmark / Certification</label>
-            <input id="f_hallmark" value="${p?.hallmark || ''}" placeholder="e.g. BIS 916 / IGI" />
-          </div>
-          <div class="form-field full">
-            <label>Tags (comma separated)</label>
-            <input id="f_tags" value="${(p?.tags || []).join(', ')}" placeholder="bridal, engagement, statement" />
+            <label>Description (Optional)</label>
+            <textarea id="f_desc" rows="2" placeholder="Brief notes about the piece...">${p?.description || ''}</textarea>
           </div>
         </div>
 
-        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--color-border);display:flex;gap:18px;flex-wrap:wrap;">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;">
-            <input id="f_clientVisible" type="checkbox" ${p?.clientVisible !== false ? 'checked' : ''} />
-            🌐 Share with clients (visible in client catalog)
-          </label>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;">
-            <input id="f_featured" type="checkbox" ${p?.featured ? 'checked' : ''} />
-            ⭐ Featured (show in "Featured" section)
-          </label>
-        </div>
+        <details style="margin-top:14px;border:1px solid var(--color-border);border-radius:10px;padding:10px 14px;background:var(--color-bg,#fafafa);">
+          <summary style="font-size:12.5px;font-weight:600;color:var(--color-text-soft);cursor:pointer;user-select:none;">
+            ⚙️ Additional Details (SKU, Weight, Stones, Hallmark, Tags)
+          </summary>
+          <div class="form-grid" style="margin-top:12px;">
+            <div class="form-field">
+              <label>SKU (Auto-created if empty)</label>
+              <input id="f_sku" value="${p?.sku || ''}" placeholder="e.g. AUR-R-099" />
+            </div>
+            <div class="form-field">
+              <label>Status</label>
+              <select id="f_status">${statusOpts}</select>
+            </div>
+            <div class="form-field">
+              <label>Weight</label>
+              <input id="f_weight" value="${p?.weight || ''}" placeholder="e.g. 5.2g" />
+            </div>
+            <div class="form-field">
+              <label>Stones / Diamonds</label>
+              <input id="f_stones" value="${p?.stones || ''}" placeholder="e.g. Lab Diamond 0.75ct" />
+            </div>
+            <div class="form-field">
+              <label>Hallmark / Certification</label>
+              <input id="f_hallmark" value="${p?.hallmark || ''}" placeholder="e.g. BIS 916 / IGI" />
+            </div>
+            <div class="form-field">
+              <label>Tags (comma separated)</label>
+              <input id="f_tags" value="${(p?.tags || []).join(', ')}" placeholder="bridal, engagement" />
+            </div>
+            <div class="form-field full" style="display:flex;gap:18px;flex-wrap:wrap;padding-top:4px;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;">
+                <input id="f_clientVisible" type="checkbox" ${p?.clientVisible !== false ? 'checked' : ''} />
+                🌐 Visible in client catalog
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;">
+                <input id="f_featured" type="checkbox" ${p?.featured ? 'checked' : ''} />
+                ⭐ Featured piece
+              </label>
+            </div>
+          </div>
+        </details>
       `,
       isEdit ? "Save Changes" : "Add to Catalog",
       isEdit ? `Forms.submitEditProduct('${productId}')` : "Forms.submitProduct"
@@ -2068,22 +2293,30 @@ const Forms = {
   },
 
   _readProductFields() {
+    const catId = Forms.val("f_category");
+    const cat = getCategory(catId);
+    let sku = Forms.val("f_sku")?.trim();
+    if (!sku) {
+      const pfx = (cat?.name || "PRD").slice(0, 3).toUpperCase();
+      sku = `AUR-${pfx}-${Math.floor(100 + Math.random() * 900)}`;
+    }
+    const icon = cat?.icon || "💎";
     return {
       name: Forms.val("f_name"),
-      sku: Forms.val("f_sku"),
-      categoryId: Forms.val("f_category"),
-      metal: Forms.val("f_metal"),
-      icon: Forms.val("f_icon"),
+      sku: sku,
+      categoryId: catId,
+      metal: Forms.val("f_metal") || "yellow",
+      icon: icon,
       basePrice: parseFloat(Forms.val("f_price")) || 0,
       inventory: parseInt(Forms.val("f_inventory")) || 0,
-      status: Forms.val("f_status"),
-      stones: Forms.val("f_stones") || "—",
+      status: Forms.val("f_status") || "active",
+      stones: Forms.val("f_stones") || "-",
       description: Forms.val("f_desc") || "",
-      weight: Forms.val("f_weight") || "—",
-      hallmark: Forms.val("f_hallmark") || "—",
-      tags: Forms.val("f_tags").split(",").map(s => s.trim()).filter(Boolean),
-      clientVisible: document.getElementById("f_clientVisible")?.checked !== false,
-      featured: document.getElementById("f_featured")?.checked === true,
+      weight: Forms.val("f_weight") || "-",
+      hallmark: Forms.val("f_hallmark") || "-",
+      tags: Forms.val("f_tags") ? Forms.val("f_tags").split(",").map(s => s.trim()).filter(Boolean) : [],
+      clientVisible: document.getElementById("f_clientVisible") ? document.getElementById("f_clientVisible").checked !== false : true,
+      featured: document.getElementById("f_featured") ? document.getElementById("f_featured").checked === true : false,
     };
   },
 
@@ -2101,7 +2334,7 @@ const Forms = {
           status: fields.status, client_visible: fields.clientVisible, featured: fields.featured,
         });
         DATA.catalog.push({
-          id: row.id, sku: row.sku, name: row.name, category: cat?.name || "—",
+          id: row.id, sku: row.sku, name: row.name, category: cat?.name || "-",
           categoryId: row.category_id, metal: row.metal, icon: row.icon,
           basePrice: Number(row.base_price), stones: row.stones, description: row.description,
           weight: row.weight, hallmark: row.hallmark, tags: row.tags || [], inventory: row.inventory,
@@ -2117,7 +2350,7 @@ const Forms = {
 
     DATA.catalog.push({
       id: "p" + (DATA.catalog.length + 1) + "_" + Date.now().toString(36).slice(-4),
-      category: cat?.name || "—", createdAt: "2026-06-10", updatedAt: "2026-06-10", ...fields,
+      category: cat?.name || "-", createdAt: "2026-06-10", updatedAt: "2026-06-10", ...fields,
     });
     closeModal();
     showToast(`✓ ${fields.name} added to catalog`);
@@ -2163,7 +2396,7 @@ const Forms = {
               <div style="font-size:24px;">${c.icon}</div>
               <div style="flex:1;">
                 <div style="font-weight:700;">${c.name}</div>
-                <div style="font-size:11px;color:var(--color-text-muted);">${c.description || '—'} · ${count} product(s)</div>
+                <div style="font-size:11px;color:var(--color-text-muted);">${c.description || '-'} · ${count} product(s)</div>
               </div>
               <button class="btn btn-sm" onclick="Forms.editCategory('${c.id}')">✎ Edit</button>
               <button class="btn btn-sm" onclick="Forms.moveCategory('${c.id}', -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
@@ -2304,7 +2537,7 @@ const Forms = {
     if (!c) return;
     const products = productsByCategory(catId);
     if (products.length > 0) {
-      alert(`Cannot delete "${c.name}" — ${products.length} product(s) still in this category. Move or delete them first.`);
+      alert(`Cannot delete "${c.name}" - ${products.length} product(s) still in this category. Move or delete them first.`);
       return;
     }
     if (!confirm(`Delete category "${c.name}"?`)) return;
@@ -2318,199 +2551,681 @@ const Forms = {
   },
 
   // ---------- New Invoice ----------
-  newInvoice() {
-    const clientOpts = DATA.clients.map(c => `<option value="${c.id}">${clientLabel(c.id)} (${c.tier})</option>`).join("");
+  _invoiceFiles: [],
+
+  _handleInvoiceFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    const newFiles = Array.from(fileList).filter(f => f.type.startsWith("image/"));
+    if (!newFiles.length) {
+      showToast("Please select valid image files (JPG, PNG, WEBP)");
+      return;
+    }
+    Forms._invoiceFiles = (Forms._invoiceFiles || []).concat(newFiles);
+    Forms._renderInvoicePreviews();
+  },
+
+  _removeInvoiceFile(index) {
+    if (!Forms._invoiceFiles) return;
+    Forms._invoiceFiles.splice(index, 1);
+    Forms._renderInvoicePreviews();
+  },
+
+  _renderInvoicePreviews() {
+    const container = document.getElementById("invoice-preview-container");
+    if (!container) return;
+    const files = Forms._invoiceFiles || [];
+    if (!files.length) {
+      container.innerHTML = "";
+      container.style.display = "none";
+      return;
+    }
+    container.style.display = "grid";
+    container.innerHTML = files.map((file, idx) => {
+      const url = URL.createObjectURL(file);
+      const sizeStr = file.size > 1024 * 1024
+        ? (file.size / (1024 * 1024)).toFixed(1) + " MB"
+        : (file.size / 1024).toFixed(0) + " KB";
+      return `
+        <div class="aurum-preview-card">
+          <img src="${url}" class="aurum-preview-thumb" alt="${esc(file.name)}" />
+          <button type="button" class="aurum-preview-remove" title="Remove image" onclick="Forms._removeInvoiceFile(${idx})">×</button>
+          <div class="aurum-preview-info">
+            <div class="aurum-preview-name" title="${esc(file.name)}">${esc(file.name)}</div>
+            <div class="aurum-preview-size">${sizeStr}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  },
+
+  _money2(n) {
+    return "$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  },
+
+  _dueFromTerms(issue, terms) {
+    const days = /45/.test(terms || "") ? 45 : /30/.test(terms || "") ? 30 : /15/.test(terms || "") ? 15 : 0;
+    const d = new Date((issue || new Date().toISOString().slice(0, 10)) + "T00:00:00");
+    d.setDate(d.getDate() + days);
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${d.getFullYear()}-${m}-${day}`;
+  },
+
+  _productKind(card) {
+    const labels = card.labels || [];
+    const kinds = ["ring", "pendant", "pendent", "necklace", "earring", "bracelet", "bangle", "chain"];
+    const hit = labels.find(l => kinds.includes(String(l).toLowerCase()));
+    return String(hit || labels[0] || "Jewelry").toUpperCase();
+  },
+
+  _blankInvoiceLine() {
+    return { item: "", description: "", qty: 1, unit: "pcs", rate: 0, imageUrl: "", imageName: "", imageFile: null, imageFileId: "" };
+  },
+
+  _usableImageUrl(url) {
+    const s = String(url || "");
+    if (/^https?:\/\//i.test(s) || /^data:image\//i.test(s) || s.startsWith("blob:")) return s;
+    return "";
+  },
+
+  _revokeLineBlob(line) {
+    if (line?.imageUrl && String(line.imageUrl).startsWith("blob:")) URL.revokeObjectURL(line.imageUrl);
+  },
+
+  _revokeLineBlobs(lines) {
+    (lines || []).forEach(line => Forms._revokeLineBlob(line));
+  },
+
+  _clientProductLines(clientId) {
+    const cards = (DATA.cards || []).filter(c => c.clientId === clientId && !c.archived);
+    const lines = cards.map(c => {
+      const price = Number(c.finalPrice || c.budget || 0);
+      if (!(price > 0)) return null;
+      const imageUrl = Forms._usableImageUrl(c.coverImage);
+      return {
+        item: Forms._productKind(c),
+        description: c.title || "",
+        qty: 1,
+        unit: "pcs",
+        rate: price,
+        imageUrl,
+        imageName: imageUrl ? (c.title || "Product photo") : "",
+        imageFile: null,
+        imageFileId: /^[0-9a-f-]{36}$/i.test(c.coverFileId || "") ? c.coverFileId : "",
+      };
+    }).filter(Boolean);
+    return lines.length ? lines : [Forms._blankInvoiceLine()];
+  },
+
+  _onInvoiceClient() {
+    const clientId = Forms.val("f_client");
+    const client = typeof clientById === "function" ? clientById(clientId) : null;
+    const terms = client?.terms || "Due on Receipt";
+    const termsEl = document.getElementById("f_terms");
+    if (termsEl) {
+      const match = Array.from(termsEl.options).find(o => o.value === terms);
+      termsEl.value = match ? terms : "Due on Receipt";
+    }
+    Forms._syncInvoiceDue();
+    Forms._applyInvoiceLines();
+  },
+
+  _setInvoiceStart(mode) {
+    Forms._invoiceStart = mode === "blank" ? "blank" : "orders";
+    Forms._applyInvoiceLines();
+  },
+
+  _applyInvoiceLines() {
+    const blank = Forms._invoiceStart === "blank";
+    document.getElementById("invStartOrders")?.classList.toggle("active", !blank);
+    document.getElementById("invStartBlank")?.classList.toggle("active", blank);
+    const hint = document.getElementById("invStartHint");
+    if (hint) {
+      hint.textContent = blank
+        ? "Blank invoice. None of this client's orders are listed. Add each product yourself. Amount is quantity × rate."
+        : "Priced orders for this client are filled in, with that order's photo when it has one. Add or change the photo on a product. Amount is quantity × rate.";
+    }
+    Forms._revokeLineBlobs(Forms._invoiceLines);
+    Forms._invoiceLines = blank
+      ? [Forms._blankInvoiceLine()]
+      : Forms._clientProductLines(Forms.val("f_client"));
+    Forms._renderInvoiceLines();
+  },
+
+  _syncInvoiceDue() {
+    const due = document.getElementById("f_due");
+    if (due) due.value = Forms._dueFromTerms(Forms.val("f_date"), Forms.val("f_terms"));
+  },
+
+  _readInvoiceLines() {
+    const rows = document.querySelectorAll("#invLineBody tr");
+    const prev = Forms._invoiceLines || [];
+    const lines = [];
+    rows.forEach((tr, i) => {
+      const old = prev[i] || {};
+      lines.push({
+        item: tr.querySelector("[data-f=item]")?.value?.trim() || "",
+        description: tr.querySelector("[data-f=desc]")?.value?.trim() || "",
+        qty: parseFloat(tr.querySelector("[data-f=qty]")?.value) || 0,
+        unit: tr.querySelector("[data-f=unit]")?.value?.trim() || "pcs",
+        rate: parseFloat(tr.querySelector("[data-f=rate]")?.value) || 0,
+        imageUrl: old.imageUrl || "",
+        imageName: old.imageName || "",
+        imageFile: old.imageFile || null,
+        imageFileId: old.imageFileId || "",
+      });
+    });
+    Forms._invoiceLines = lines;
+    rows.forEach((tr, i) => {
+      const cell = tr.querySelector("[data-amt]");
+      if (cell) cell.textContent = Forms._money2((lines[i].qty || 0) * (lines[i].rate || 0));
+    });
+    Forms._paintInvoiceTotals();
+    return lines;
+  },
+
+  _invoicePhotoCell(line, i) {
+    const src = Forms._usableImageUrl(line.imageUrl);
+    return `<td class="inv-photo">
+        <div class="inv-photo-wrap">
+          <div class="inv-photo-pick" title="${src ? "Change this product photo" : "Add a photo for this product"}">
+            ${src ? `<img src="${esc(src)}" alt="" />` : `<span class="inv-photo-plus">+</span>`}
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onchange="Forms._setInvoiceLineImage(${i}, this)" />
+          </div>
+          ${src ? `<button type="button" class="inv-photo-clear" title="Remove photo" onclick="Forms._clearInvoiceLineImage(${i})">×</button>` : ""}
+        </div>
+      </td>`;
+  },
+
+  _setInvoiceLineImage(index, input) {
+    const file = input?.files && input.files[0];
+    if (!file) return;
+    if (!file.type || !file.type.startsWith("image/")) {
+      showToast("Choose a photo (JPG, PNG, or WEBP)");
+      input.value = "";
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast("Photo must be 10 MB or smaller");
+      input.value = "";
+      return;
+    }
+    Forms._readInvoiceLines();
+    const line = Forms._invoiceLines[index];
+    if (!line) return;
+    Forms._revokeLineBlob(line);
+    line.imageFile = file;
+    line.imageName = file.name || "Product photo";
+    line.imageUrl = URL.createObjectURL(file);
+    line.imageFileId = "";
+    Forms._renderInvoiceLines();
+  },
+
+  _clearInvoiceLineImage(index) {
+    Forms._readInvoiceLines();
+    const line = Forms._invoiceLines[index];
+    if (!line) return;
+    Forms._revokeLineBlob(line);
+    line.imageFile = null;
+    line.imageName = "";
+    line.imageUrl = "";
+    line.imageFileId = "";
+    Forms._renderInvoiceLines();
+  },
+
+  _renderInvoiceLines() {
+    const body = document.getElementById("invLineBody");
+    if (!body) return;
+    const lines = Forms._invoiceLines || [];
+    body.innerHTML = lines.map((line, i) => `
+      <tr>
+        <td style="width:28px;color:var(--color-text-muted);">${i + 1}</td>
+        ${Forms._invoicePhotoCell(line, i)}
+        <td><input data-f="item" value="${esc(line.item || "")}" placeholder="RING" oninput="Forms._readInvoiceLines()" /></td>
+        <td><input data-f="desc" value="${esc(line.description || "")}" placeholder="Style name" oninput="Forms._readInvoiceLines()" /></td>
+        <td style="width:80px;"><input data-f="qty" type="number" min="0" step="0.001" value="${line.qty ?? 1}" oninput="Forms._readInvoiceLines()" /></td>
+        <td style="width:64px;"><input data-f="unit" value="${esc(line.unit || "pcs")}" oninput="Forms._readInvoiceLines()" /></td>
+        <td style="width:110px;"><input data-f="rate" type="number" min="0" step="0.01" value="${line.rate || ""}" placeholder="0.00" oninput="Forms._readInvoiceLines()" /></td>
+        <td class="amt" data-amt style="width:100px;">${Forms._money2((line.qty || 0) * (line.rate || 0))}</td>
+        <td style="width:36px;"><button type="button" class="btn btn-sm" title="Remove" onclick="Forms._removeInvoiceLine(${i})">×</button></td>
+      </tr>`).join("");
+    Forms._paintInvoiceTotals();
+  },
+
+  _paintInvoiceTotals() {
+    const box = document.getElementById("invTotals");
+    if (!box) return;
+    const lines = Forms._invoiceLines || [];
+    const subtotal = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
+    const shipping = parseFloat(document.getElementById("f_shipping")?.value) || 0;
+    const total = subtotal + shipping;
+    box.innerHTML = `
+      <div><span>Sub Total</span><span>${Forms._money2(subtotal)}</span></div>
+      <div><span>Shipping charge</span><span>${Forms._money2(shipping)}</span></div>
+      <div class="grand"><span>Total</span><span>${Forms._money2(total)}</span></div>
+      <div class="grand"><span>Balance Due</span><span>${Forms._money2(total)}</span></div>`;
+  },
+
+  _addInvoiceLine() {
+    Forms._readInvoiceLines();
+    Forms._invoiceLines.push(Forms._blankInvoiceLine());
+    Forms._renderInvoiceLines();
+  },
+
+  _removeInvoiceLine(index) {
+    Forms._readInvoiceLines();
+    const [removed] = Forms._invoiceLines.splice(index, 1);
+    Forms._revokeLineBlob(removed);
+    if (!Forms._invoiceLines.length) Forms._invoiceLines.push(Forms._blankInvoiceLine());
+    Forms._renderInvoiceLines();
+  },
+
+  _resolveClientId(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    const clients = DATA.clients || [];
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const direct = clients.find(c => c.id === s);
+    if (direct && uuid.test(direct.id)) return direct.id;
+    if (uuid.test(s)) return s;
+    const demo = /^c(\d+)$/i.exec(s);
+    const code = demo ? `CL-${String(demo[1]).padStart(3, "0")}` : s;
+    const byCode = clients.find(c => c.code === code);
+    if (byCode) return byCode.id;
+    const label = document.getElementById("f_client")?.selectedOptions?.[0]?.text || "";
+    const name = label.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const byName = clients.find(c => c.name === name || c.code === name);
+    return byName?.id || s;
+  },
+
+  _invoiceDraft() {
+    const lines = Forms._readInvoiceLines().filter(l => (l.item || l.description) && l.qty > 0 && l.rate > 0);
+    if (!lines.length) {
+      showToast("Add at least one product with a quantity and price");
+      return null;
+    }
+    const clientId = Forms._resolveClientId(Forms.val("f_client"));
+    if (!clientId) { showToast("Choose a client"); return null; }
+    const subtotal = Math.round(lines.reduce((s, l) => s + l.qty * l.rate, 0) * 100) / 100;
+    const shipping = Math.round((parseFloat(Forms.val("f_shipping")) || 0) * 100) / 100;
+    const amount = Math.round((subtotal + shipping) * 100) / 100;
+    return {
+      clientId,
+      date: Forms.val("f_date"),
+      dueDate: Forms.val("f_due"),
+      terms: Forms.val("f_terms") || "Due on Receipt",
+      po: (Forms.val("f_po") || "").trim(),
+      notes: Forms.val("f_notes") || "",
+      shipping,
+      subtotal,
+      amount,
+      lines,
+    };
+  },
+
+  async _lineImageForPrint(line) {
+    if (line.imageFile) return Forms._imageToDataUrl(line.imageFile, 640);
+    return Forms._usableImageUrl(line.imageUrl);
+  },
+
+  async previewInvoice() {
+    const draft = Forms._invoiceDraft();
+    if (!draft) return;
+    const cl = typeof clientById === "function" ? clientById(draft.clientId) : null;
+    const lines = [];
+    for (const l of draft.lines) {
+      lines.push({
+        item: l.item || "Item",
+        description: l.description,
+        quantity: l.qty,
+        unit: l.unit || "pcs",
+        rate: l.rate,
+        total: Math.round(l.qty * l.rate * 100) / 100,
+        image: await Forms._lineImageForPrint(l),
+      });
+    }
+    const model = Exporter.invoiceFromRecord({
+      id: "DRAFT",
+      clientId: draft.clientId,
+      clientName: cl?.name || "",
+      date: draft.date,
+      dueDate: draft.dueDate,
+      termsLabel: draft.terms,
+      poNumber: draft.po,
+      notes: draft.notes,
+      shipping: draft.shipping,
+      amount: draft.amount,
+      paid: 0,
+      lines,
+    });
+    Exporter.print("Invoice draft", Exporter.invoiceHtml(model), { bare: true });
+  },
+
+  newInvoice(preselectId) {
+    Forms._revokeLineBlobs(Forms._invoiceLines);
+    Forms._invoiceStart = "orders";
+    Forms._invoiceFiles = [];
+    const clientOpts = DATA.clients.map(c => `<option value="${c.id}" ${c.id === preselectId ? "selected" : ""}>${clientLabel(c.id)} (${c.tier})</option>`).join("");
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const firstId = preselectId || DATA.clients[0]?.id || "";
+    const first = typeof clientById === "function" ? clientById(firstId) : null;
+    const terms = first?.terms || "Due on Receipt";
+    const termChoices = ["Due on Receipt", "Advance only", "Net 15", "Net 30", "Net 45"];
+    if (terms && !termChoices.includes(terms)) termChoices.push(terms);
+    const defaultDue = Forms._dueFromTerms(todayStr, terms);
+    Forms._invoiceLines = Forms._clientProductLines(firstId);
+
     Forms.open(
       "New Invoice",
-      "Create an invoice for a client",
+      "One invoice for this client, with every product, quantity, and price",
       `
         <div class="form-grid">
-          <div class="form-field">
+          <div class="form-field full">
             <label>Client *</label>
-            <select id="f_client" required>${clientOpts}</select>
+            <select id="f_client" required onchange="Forms._onInvoiceClient()">${clientOpts}</select>
           </div>
           <div class="form-field">
             <label>Invoice Date</label>
-            <input id="f_date" type="date" value="2026-05-15" />
+            <input id="f_date" type="date" value="${todayStr}" required onchange="Forms._syncInvoiceDue()" />
           </div>
           <div class="form-field">
             <label>Due Date *</label>
-            <input id="f_due" type="date" required />
+            <input id="f_due" type="date" value="${defaultDue}" required />
           </div>
           <div class="form-field">
-            <label>Number of items</label>
-            <input id="f_items" type="number" value="1" min="1" />
+            <label>Terms</label>
+            <select id="f_terms" onchange="Forms._syncInvoiceDue()">
+              ${termChoices.map(t => `<option ${t === terms ? "selected" : ""}>${esc(t)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-field">
+            <label>P.O.#</label>
+            <input id="f_po" type="text" placeholder="Optional" />
+          </div>
+
+          <div class="form-field full">
+            <label>Products</label>
+            <div class="chip-group inv-start">
+              <button type="button" id="invStartOrders" class="chip active" onclick="Forms._setInvoiceStart('orders')">From this client's orders</button>
+              <button type="button" id="invStartBlank" class="chip" onclick="Forms._setInvoiceStart('blank')">Blank invoice</button>
+            </div>
+            <div id="invStartHint" style="font-size:12px;color:var(--color-text-soft);margin-bottom:8px;">Priced orders for this client are filled in, with that order's photo when it has one. Add or change the photo on a product. Amount is quantity × rate.</div>
+            <div style="overflow-x:auto;">
+              <table class="inv-editor">
+                <thead>
+                  <tr>
+                    <th>#</th><th>Photo</th><th>Item</th><th>Description</th><th>Qty</th><th>Unit</th><th>Rate</th><th>Amount</th><th></th>
+                  </tr>
+                </thead>
+                <tbody id="invLineBody"></tbody>
+              </table>
+            </div>
+            <button type="button" class="btn btn-sm" style="margin-top:8px;" onclick="Forms._addInvoiceLine()">+ Add product</button>
+          </div>
+
+          <div class="form-field">
+            <label>Shipping charge ($)</label>
+            <input id="f_shipping" type="number" min="0" step="0.01" value="0" oninput="Forms._paintInvoiceTotals()" />
+          </div>
+          <div class="form-field">
+            <div id="invTotals" class="inv-totals"></div>
+          </div>
+
+          <div class="form-field full">
+            <label>Design Photos &amp; Attachments</label>
+            <div class="aurum-dropzone" id="invoiceDropzone" onclick="document.getElementById('f_invoice_files').click()">
+              <div class="aurum-dropzone-icon">📷</div>
+              <div class="aurum-dropzone-title">Click to upload or drag &amp; drop design photos</div>
+              <div class="aurum-dropzone-sub">Supports JPG, PNG, WEBP (Up to 10MB each)</div>
+              <input type="file" id="f_invoice_files" multiple accept="image/*" style="display:none;" onchange="Forms._handleInvoiceFiles(this.files)" />
+            </div>
+            <div id="invoice-preview-container" class="aurum-preview-grid" style="display:none;"></div>
+          </div>
+
+          <div class="form-field full">
+            <label>Notes</label>
+            <textarea id="f_notes" rows="2" placeholder="Optional note printed on the invoice"></textarea>
           </div>
           <div class="form-field full">
-            <label>Amount ($) *</label>
-            <input id="f_amount" type="number" placeholder="125000" required />
+            <button type="button" class="btn" onclick="Forms.previewInvoice()">Preview PDF</button>
           </div>
-          <div class="form-field full">
-    <label>Description</label>
-
-    <input
-        id="f_description"
-        type="text"
-        placeholder="Example: Gold Ring / Necklace / Pendant"
-    />
-</div>
-          <div class="form-field full">
-  <label>Invoice Photo</label>
-
-  <div style="
-    border:1px dashed var(--color-border);
-    border-radius:18px;
-    padding:16px;
-    background:var(--color-surface);
-  ">
-    <input
-      type="file"
-      id="invoicePhoto"
-      multiple
-      accept="image/*,.pdf"
-      style="margin-bottom:10px;"
-    />
-
-    <div style="font-size:12px;color:var(--color-text-muted);margin-bottom:14px;">
-      JPG, PNG, PDF (Max 10MB each)
-    </div>
-
-    <div id="invoice-preview" style="
-      display:grid;
-      grid-template-columns:repeat(auto-fit,minmax(160px,1fr));
-      gap:12px;
-    ">
-      <!-- preview cards will come here -->
-    </div>
-  </div>
-</div>
-
-<div class="form-field full">
-  <label>Notes</label>
-  <textarea
-    id="f_notes"
-    rows="4"
-    placeholder="Optional invoice notes..."
-    style="
-      width:100%;
-      min-height:110px;
-      padding:14px 16px;
-      border:1px solid var(--color-border);
-      border-radius:16px;
-      background:var(--color-surface);
-      color:var(--color-text);
-      font:inherit;
-      resize:vertical;
-      box-sizing:border-box;
-      outline:none;
-    "
-  ></textarea>
-</div>
-
-<div class="form-field full">
-  <label>Actions</label>
-
-  <div style="
-    display:flex;
-    gap:12px;
-    flex-wrap:wrap;
-    margin-top:8px;
-  ">
-    <button type="button" class="btn" onclick="Forms.downloadInvoicePDFPreview()">
-      Download PDF
-    </button>
-
-    <button type="button" class="btn" onclick="Forms.downloadInvoiceJPGPreview()">
-      Download JPG
-    </button>
-
-    <button type="button" class="btn btn-primary" onclick="Forms.shareInvoicePreview()">
-      Share Invoice
-    </button>
-  </div>
-
-  <div style="
-    margin-top:14px;
-    background:#eef4ff;
-    border:1px solid #d8e4ff;
-    color:#3b5bcc;
-    border-radius:12px;
-    padding:12px 14px;
-    font-size:13px;
-  ">
-    You can download the invoice in PDF or JPG format, or share it directly.
-  </div>
-</div>
+        </div>
       `,
       "Create Invoice",
       "Forms.submitInvoice"
     );
+    setTimeout(() => Forms._renderInvoiceLines(), 0);
+
+    // Setup drag and drop events on dropzone
+    setTimeout(() => {
+      const dropzone = document.getElementById("invoiceDropzone");
+      if (dropzone) {
+        ["dragenter", "dragover"].forEach(evt => {
+          dropzone.addEventListener(evt, e => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropzone.classList.add("dragover");
+          });
+        });
+        ["dragleave", "drop"].forEach(evt => {
+          dropzone.addEventListener(evt, e => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropzone.classList.remove("dragover");
+          });
+        });
+        dropzone.addEventListener("drop", e => {
+          if (e.dataTransfer && e.dataTransfer.files) {
+            Forms._handleInvoiceFiles(e.dataTransfer.files);
+          }
+        });
+      }
+    }, 50);
+  },
+
+  async _uploadInvoicePhotos(invoiceId, files) {
+    const names = [];
+    const urls = [];
+    const failed = [];
+    for (const file of files) {
+      try {
+        const uploaded = await API.files.upload({
+          file,
+          ownerType: "invoice",
+          ownerId: invoiceId,
+          visibility: "private",
+        });
+        if (uploaded?.url) {
+          names.push(uploaded.filename || file.name);
+          urls.push(uploaded.url);
+        } else {
+          failed.push(file.name || "image");
+        }
+      } catch (err) {
+        console.error("[invoice photo]", file.name, err);
+        failed.push(file.name || "image");
+      }
+    }
+    return { names, urls, failed };
+  },
+
+  _savedInvoiceLines(lines, images) {
+    return lines.map((l, i) => ({
+      item: l.item || "Item",
+      description: l.description || "",
+      quantity: l.qty,
+      unit: l.unit || "pcs",
+      rate: l.rate,
+      total: Math.round(l.qty * l.rate * 100) / 100,
+      image: (images && images[i]) || "",
+    }));
+  },
+
+  async _saveLinePhotos(invoiceId, lines) {
+    const urls = [];
+    const ids = [];
+    const failed = [];
+    for (const line of lines) {
+      if (line.imageFile && window.API?.files?.upload) {
+        try {
+          const uploaded = await API.files.upload({
+            file: line.imageFile,
+            ownerType: "invoice",
+            ownerId: invoiceId,
+            visibility: "private",
+          });
+          if (uploaded?.url) {
+            urls.push(uploaded.url);
+            ids.push(uploaded.id || "");
+          } else {
+            urls.push("");
+            ids.push("");
+            failed.push(line.imageName || "photo");
+          }
+        } catch (err) {
+          console.error("[invoice line photo]", line.imageName, err);
+          urls.push("");
+          ids.push("");
+          failed.push(line.imageName || "photo");
+        }
+      } else if (/^https?:\/\//i.test(line.imageUrl || "")) {
+        urls.push(line.imageUrl);
+        ids.push(/^[0-9a-f-]{36}$/i.test(line.imageFileId || "") ? line.imageFileId : "");
+      } else {
+        urls.push("");
+        ids.push("");
+      }
+    }
+    const uploadedOne = lines.some(line => line.imageFile);
+    if (uploadedOne && window.API?.invoices?.update) {
+      try {
+        await API.invoices.update(invoiceId, { line_images: urls, line_image_ids: ids });
+      } catch (err) {
+        console.error("[invoice line photo]", err);
+        failed.push("could not attach the product photo");
+      }
+    }
+    return { urls, ids, failed };
   },
 
   async submitInvoice() {
-    const clientId = Forms.val("f_client");
-    const client = clientById(clientId);
-    const amount = parseFloat(Forms.val("f_amount"));
-    const items = parseInt(Forms.val("f_items")) || 1;
+    const draft = Forms._invoiceDraft();
+    if (!draft) return;
+    const client = clientById(draft.clientId);
+    const clientId = draft.clientId;
+    const amount = draft.amount;
+    const notes = draft.notes;
+    const description = draft.lines.map(l => [l.item, l.description].filter(Boolean).join(" ")).join("; ");
+    const items = draft.lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
 
-    // Only images can be shown as a design in the invoice PDF. Store them as
-    // (resized) data URLs — blob: URLs die on refresh and can't be relied on
-    // inside the separate print window the PDF opens in.
-    const invoiceFiles = Array.from(document.getElementById("invoicePhoto")?.files || [])
-      .filter(file => file.type.startsWith("image/"));
-    const invoicePhotoNames = invoiceFiles.map(file => file.name);
-    const invoicePhotoUrls = await Promise.all(invoiceFiles.map(file => Forms._imageToDataUrl(file)));
+    const invoiceFiles = Forms._invoiceFiles || [];
+
+    let createdInvoiceId = null;
+
     if (window.__AURUM_LIVE__ && window.API) {
       try {
         const row = await API.invoices.create({
           client_id: clientId,
-          issue_date: Forms.val("f_date") || undefined,
-          due_date: Forms.val("f_due"),
-          amount, items,
-          notes: Forms.val("f_notes") || undefined,
+          issue_date: draft.date || undefined,
+          due_date: draft.dueDate,
+          amount,
+          shipping: draft.shipping,
+          po_number: draft.po || undefined,
+          terms: draft.terms || undefined,
+          notes: notes || undefined,
+          lines: draft.lines.map(l => ({
+            item: l.item,
+            description: l.description,
+            quantity: l.qty,
+            unit: l.unit || "pcs",
+            rate: l.rate,
+            image_url: (!l.imageFile && /^https?:\/\//i.test(l.imageUrl || "")) ? l.imageUrl : undefined,
+            image_file_id: (!l.imageFile && /^[0-9a-f-]{36}$/i.test(l.imageFileId || "")) ? l.imageFileId : undefined,
+          })),
         });
+        let invoicePhotoNames = [];
+        let invoicePhotoUrls = [];
+        let photoFailures = [];
+        if (invoiceFiles.length && row.id && window.API.files?.upload) {
+          const photos = await Forms._uploadInvoicePhotos(row.id, invoiceFiles);
+          invoicePhotoNames = photos.names;
+          invoicePhotoUrls = photos.urls;
+          photoFailures = photos.failed;
+        }
+        const linePhotos = row.id ? await Forms._saveLinePhotos(row.id, draft.lines) : { urls: [], failed: [] };
+        photoFailures = photoFailures.concat(linePhotos.failed || []);
+        const savedLines = Forms._savedInvoiceLines(draft.lines, linePhotos.urls);
+        createdInvoiceId = row.invoice_number;
         DATA.invoices.push({
-        id: row.invoice_number,
-        clientId: row.client_id,
-        clientName: row.client?.name || client?.name || "",
-        date: row.issue_date,
-        dueDate: row.due_date,
-        amount: Number(row.amount),
-         paid: Number(row.paid) || 0,
-         status: row.status,
-         items,
-         notes: Forms.val("f_notes") || "",
-         invoicePhotoNames,
-         invoicePhotoUrls
+          id: row.invoice_number,
+          dbId: row.id,
+          clientId: row.client_id,
+          clientName: row.client?.name || client?.name || "",
+          date: row.issue_date,
+          dueDate: row.due_date,
+          amount: Number(row.amount),
+          paid: Number(row.paid) || 0,
+          status: row.status,
+          items,
+          description,
+          notes,
+          shipping: draft.shipping,
+          poNumber: draft.po,
+          termsLabel: draft.terms,
+          subtotal: draft.subtotal,
+          lines: savedLines,
+          invoicePhotoNames,
+          invoicePhotoUrls
         });
         if (client) client.outstanding += amount;
         closeModal();
-        showToast(`✓ Invoice ${row.invoice_number} saved`);
+        showToast(photoFailures.length
+          ? `Invoice ${row.invoice_number} saved, but a photo was not saved: ${photoFailures.join(", ")}`
+          : `✓ Invoice ${row.invoice_number} created successfully`);
         AppState.refresh();
-      } catch (e) { showToast("✗ " + e.message); }
+        if (createdInvoiceId) {
+          setTimeout(() => Finance.viewInvoice(createdInvoiceId), 250);
+        }
+      } catch (e) {
+        showToast("✗ " + e.message);
+      }
       return;
     }
 
+    const invoicePhotoNames = invoiceFiles.map(file => file.name);
+    const invoicePhotoUrls = await Promise.all(invoiceFiles.map(file => Forms._imageToDataUrl(file)));
+    const localImages = [];
+    for (const line of draft.lines) localImages.push(await Forms._lineImageForPrint(line));
+    const savedLines = Forms._savedInvoiceLines(draft.lines, localImages);
+
     const nextNum = String(DATA.invoices.length + 40).padStart(4, "0");
+    createdInvoiceId = "INV-2026-" + nextNum;
     const inv = {
-  id: "INV-2026-" + nextNum,
-  clientId,
-  clientName: client?.name || "",
-  date: Forms.val("f_date"),
-  dueDate: Forms.val("f_due"),
-  amount,
-  paid: 0,
-  status: "unpaid",
-  items,
-  notes: Forms.val("f_notes") || "",
-  invoicePhotoNames,
-  invoicePhotoUrls
-};
+      id: createdInvoiceId,
+      clientId,
+      clientName: client?.name || "",
+      date: draft.date,
+      dueDate: draft.dueDate,
+      amount,
+      paid: 0,
+      status: "unpaid",
+      items,
+      description,
+      notes,
+      shipping: draft.shipping,
+      poNumber: draft.po,
+      termsLabel: draft.terms,
+      subtotal: draft.subtotal,
+      lines: savedLines,
+      invoicePhotoNames,
+      invoicePhotoUrls
+    };
     DATA.invoices.push(inv);
     if (client) client.outstanding += amount;
     closeModal();
-    showToast(`✓ Invoice ${inv.id} created`);
+    showToast(`✓ Invoice ${inv.id} created successfully`);
     AppState.refresh();
+    setTimeout(() => Finance.viewInvoice(createdInvoiceId), 250);
   },
   // Downscale to max 1200px and re-encode as JPEG so several designs fit in memory.
   _imageToDataUrl(file, max = 1200) {
@@ -2737,90 +3452,163 @@ shareInvoicePreview() {
 },
 
   // ---------- Record Payment ----------
-  newPayment() {
-    const unpaidInvs = DATA.invoices.filter(i => i.paid < i.amount);
+  _paymentProofFiles: [],
+
+  _handlePaymentFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    const newFiles = Array.from(fileList).filter(f => f.type.startsWith("image/") || f.type === "application/pdf" || f.name.endsWith(".pdf"));
+    if (!newFiles.length) {
+      showToast("Please select valid image or PDF files");
+      return;
+    }
+    Forms._paymentProofFiles = (Forms._paymentProofFiles || []).concat(newFiles);
+    Forms._renderPaymentPreviews();
+  },
+
+  _removePaymentFile(index) {
+    if (!Forms._paymentProofFiles) return;
+    Forms._paymentProofFiles.splice(index, 1);
+    Forms._renderPaymentPreviews();
+  },
+
+  _renderPaymentPreviews() {
+    const container = document.getElementById("payment-preview-container");
+    if (!container) return;
+    const files = Forms._paymentProofFiles || [];
+    if (!files.length) {
+      container.innerHTML = "";
+      container.style.display = "none";
+      return;
+    }
+    container.style.display = "grid";
+    container.innerHTML = files.map((file, idx) => {
+      const isPdf = file.type === "application/pdf" || file.name.endsWith(".pdf");
+      const url = isPdf ? "" : URL.createObjectURL(file);
+      const sizeStr = file.size > 1024 * 1024
+        ? (file.size / (1024 * 1024)).toFixed(1) + " MB"
+        : (file.size / 1024).toFixed(0) + " KB";
+      return `
+        <div class="aurum-preview-card">
+          ${isPdf ? `<div style="height:85px;display:flex;align-items:center;justify-content:center;background:#f8fafc;font-size:28px;">📄</div>` : `<img src="${url}" class="aurum-preview-thumb" alt="${esc(file.name)}" />`}
+          <button type="button" class="aurum-preview-remove" title="Remove attachment" onclick="Forms._removePaymentFile(${idx})">×</button>
+          <div class="aurum-preview-info">
+            <div class="aurum-preview-name" title="${esc(file.name)}">${esc(file.name)}</div>
+            <div class="aurum-preview-size">${sizeStr}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  },
+
+  _onPaymentInvoiceChange(invId) {
+    const sel = DATA.invoices.find(i => i.id === invId);
+    if (sel) {
+      const bal = Math.max(0, (sel.amount || 0) - (sel.paid || 0));
+      const amtEl = document.getElementById("f_amount");
+      if (amtEl) amtEl.value = bal;
+      const balChip = document.getElementById("f_balance_info");
+      if (balChip) balChip.innerHTML = `Balance due: <strong>${inr(bal)}</strong> (Total: ${inr(sel.amount)})`;
+    }
+  },
+
+  newPayment(presetInvoiceId = null) {
+    Forms._paymentProofFiles = [];
+    const unpaidInvs = DATA.invoices.filter(i => (i.amount || 0) > (i.paid || 0));
+    const targetInv = presetInvoiceId ? DATA.invoices.find(i => i.id === presetInvoiceId) : unpaidInvs[0];
+    const initialBal = targetInv ? Math.max(0, (targetInv.amount || 0) - (targetInv.paid || 0)) : "";
+    const todayStr = new Date().toISOString().slice(0, 10);
     const invOpts = unpaidInvs.map(i =>
-      `<option value="${i.id}">${i.id} — ${i.clientName} — Balance ${inr(i.amount - i.paid)}</option>`
+      `<option value="${i.id}" ${presetInvoiceId && i.id === presetInvoiceId ? "selected" : ""}>${i.id} - ${i.clientName} - Balance ${inr(i.amount - i.paid)}</option>`
     ).join("");
+
     Forms.open(
       "Record Payment",
       "Log a payment received against an invoice",
       `
         <div class="form-grid">
           <div class="form-field full">
-            <label>Invoice *</label>
-            <select id="f_invoice" required>${invOpts}</select>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <label style="margin:0;">Invoice *</label>
+              <span id="f_balance_info" style="font-size:11.5px;color:var(--color-primary);">
+                ${targetInv ? `Balance due: <strong>${inr(initialBal)}</strong> (Total: ${inr(targetInv.amount)})` : ""}
+              </span>
+            </div>
+            <select id="f_invoice" required onchange="Forms._onPaymentInvoiceChange(this.value)">${invOpts}</select>
           </div>
+
           <div class="form-field">
-            <label>Date</label>
-            <input id="f_date" type="date" value="2026-05-15" />
+            <label>Payment Date *</label>
+            <input id="f_date" type="date" value="${todayStr}" required />
           </div>
+
           <div class="form-field">
-            <label>Mode</label>
+            <label>Payment Mode *</label>
             <select id="f_mode">
-              <option>Bank Transfer</option>
-              <option>UPI</option>
-              <option>Cash</option>
-              <option>Cheque</option>
-              <option>Online Gateway</option>
-              <option>Card</option>
+              <option value="Bank Transfer">🏦 Bank Transfer</option>
+              <option value="UPI">📱 UPI</option>
+              <option value="Cash">💵 Cash</option>
+              <option value="Cheque">📝 Cheque</option>
+              <option value="Card">💳 Card</option>
+              <option value="Online Gateway">🌐 Online Gateway</option>
             </select>
           </div>
-          <div class="form-field full">
+
+          <div class="form-field">
             <label>Amount ($) *</label>
-            <input id="f_amount" type="number" placeholder="50000" required />
+            <input id="f_amount" type="number" value="${initialBal}" placeholder="e.g. 50000" required />
+          </div>
+
+          <div class="form-field">
+            <label>Reference / UTR / Cheque No.</label>
+            <input id="f_reference" type="text" placeholder="e.g. UTR-98234123" />
+          </div>
+
+          <div class="form-field full">
+            <label>Payment Proof / Receipt Screenshot</label>
+            <div class="aurum-dropzone" id="paymentDropzone" onclick="document.getElementById('paymentProof').click()">
+              <div class="aurum-dropzone-icon">🧾</div>
+              <div class="aurum-dropzone-title">Click to upload or drag &amp; drop payment screenshot / receipt</div>
+              <div class="aurum-dropzone-sub">Supports JPG, PNG, WEBP, PDF (Up to 10MB)</div>
+              <input type="file" id="paymentProof" multiple accept="image/*,.pdf" style="display:none;" onchange="Forms._handlePaymentFiles(this.files)" />
+            </div>
+            <div id="payment-preview-container" class="aurum-preview-grid" style="display:none;"></div>
+          </div>
+
+          <div class="form-field full">
+            <label>Notes &amp; Remarks</label>
+            <textarea id="paymentNotes" rows="3" placeholder="Add notes about this payment..."></textarea>
           </div>
         </div>
-        <div class="field" style="margin-top:16px;">
-  <label class="field-label">Notes</label>
-  <textarea
-    id="paymentNotes"
-    rows="4"
-    placeholder="Add notes about this payment..."
-    style="
-      width:100%;
-      min-height:110px;
-      padding:14px 16px;
-      border:1px solid var(--color-border);
-      border-radius:16px;
-      background:var(--color-surface);
-      color:var(--color-text);
-      font:inherit;
-      resize:vertical;
-      box-sizing:border-box;
-      outline:none;
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.35);
-    "
-  ></textarea>
-</div>
- <div class="field" style="margin-top:16px;">
-  <label class="field-label">Upload Payment Screenshot</label>
-  <input
-    type="file"
-    id="paymentProof"
-    accept="image/*,.pdf" multiple
-    style="
-      width:100%;
-      padding:14px 16px;
-      border:1px solid var(--color-border);
-      border-radius:16px;
-      background:var(--color-surface);
-      color:var(--color-text);
-      font:inherit;
-      box-sizing:border-box;
-      cursor:pointer;
-    "
-  />
-  <div style="font-size:12px;color:var(--color-text-muted);margin-top:8px;">
-    Upload screenshot / receipt / payment proof
-  </div>
-</div>
-
-        
       `,
       "Record Payment",
       "Forms.submitPayment"
     );
+
+    // Setup drag and drop events on dropzone
+    setTimeout(() => {
+      const dropzone = document.getElementById("paymentDropzone");
+      if (dropzone) {
+        ["dragenter", "dragover"].forEach(evt => {
+          dropzone.addEventListener(evt, e => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropzone.classList.add("dragover");
+          });
+        });
+        ["dragleave", "drop"].forEach(evt => {
+          dropzone.addEventListener(evt, e => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropzone.classList.remove("dragover");
+          });
+        });
+        dropzone.addEventListener("drop", e => {
+          if (e.dataTransfer && e.dataTransfer.files) {
+            Forms._handlePaymentFiles(e.dataTransfer.files);
+          }
+        });
+      }
+    }, 50);
   },
 
   async submitPayment() {
@@ -2828,12 +3616,12 @@ shareInvoicePreview() {
     const inv = DATA.invoices.find(i => i.id === invId);
     const amount = parseFloat(Forms.val("f_amount"));
     const notes = document.getElementById("paymentNotes")?.value?.trim() || "";
-    const paymentProofFile = document.getElementById("paymentProof")?.files?.[0] || null;
+    const reference = Forms.val("f_reference")?.trim() || "";
     if (!inv) { closeModal(); return; }
-    // Image proofs → resized data URLs so they can be shown inside the invoice PDF
-    const proofImages = Array.from(document.getElementById("paymentProof")?.files || [])
-      .filter(f => f.type.startsWith("image/"));
-    const proofUrls = await Promise.all(proofImages.map(f => Forms._imageToDataUrl(f)));
+
+    const paymentFiles = Forms._paymentProofFiles || [];
+    const imageFiles = paymentFiles.filter(f => f.type.startsWith("image/"));
+    const proofUrls = await Promise.all(imageFiles.map(f => Forms._imageToDataUrl(f)));
 
     const modeMap = {
       "Cash": "cash", "Bank Transfer": "bank_transfer", "UPI": "upi",
@@ -2851,7 +3639,7 @@ shareInvoicePreview() {
         DATA.payments.push({
           id: res.payment?.receipt_number || res.payment?.id?.slice(0, 8) || "PAY-NEW",
           date: Forms.val("f_date"), clientId: inv.clientId, clientName: inv.clientName,
-          amount, mode: modeLabel, invoice: invId, screenshots: proofUrls,
+          amount, mode: modeLabel, invoice: invId, reference, notes, screenshots: proofUrls,
         });
         inv.paid = res.newPaid;
         inv.status = res.newStatus;
@@ -2861,7 +3649,7 @@ shareInvoicePreview() {
           if (cl.status === "credit-hold" && cl.outstanding <= cl.creditLimit) cl.status = "active";
         }
         closeModal();
-        showToast(`✓ Payment ${DATA.payments[DATA.payments.length-1].id} saved`);
+        showToast(`✓ Payment of ${inr(amount)} recorded successfully`);
         AppState.refresh();
       } catch (e) { showToast("✗ " + e.message); }
       return;
@@ -2875,70 +3663,20 @@ shareInvoicePreview() {
       amount,
       mode: modeLabel,
       invoice: invId,
+      reference,
+      notes,
+      screenshots: proofUrls,
+      status: "Approved",
     };
-    p.status = "Pending";
-p.screenshots = proofUrls;
-p.screenshot =
-    document.getElementById("paymentProof")?.files?.[0] || null;
+    DATA.payments.push(p);
 
-DATA.payments.push(p);
-if (!DATA.notifications)
-    DATA.notifications = [];
+    inv.paid = (inv.paid || 0) + amount;
+    if (inv.paid >= inv.amount) {
+      inv.status = "paid";
+    } else if (inv.paid > 0) {
+      inv.status = "partial";
+    }
 
-DATA.notifications.unshift({
-
-    id: "NTF-" + Date.now(),
-
-    type: "payment",
-
-    paymentId: p.id,
-
-    invoiceId: invId,
-
-    clientId: inv.clientId,
-
-    title: "Payment Approval Required",
-
-    text: `${inv.clientName} submitted a payment of $${amount} for Invoice ${invId}.`,
-
-    unread: true,
-
-    status: "Pending",
-
-    createdAt: new Date().toISOString()
-
-});
-inv.status = "payment_pending";
-   if (!DATA.notifications)
-    DATA.notifications = [];
-
-DATA.notifications.unshift({
-
-    id: "NTF-" + Date.now(),
-
-    type: "payment",
-
-    invoiceId: invId,
-
-    paymentId: p.id,
-
-    clientId: inv.clientId,
-
-    title: "Payment Approval Required",
-
-    text:
-        `${inv.clientName} submitted a payment of $${amount} for Invoice ${invId}.`,
-
-    unread: true,
-
-    status: "Pending",
-
-    createdAt: new Date().toISOString()
-
-});
-p.status = "Pending";
-
-inv.status = "payment_pending";
     const cl = clientById(inv.clientId);
     if (cl) {
       cl.outstanding = Math.max(0, cl.outstanding - amount);
@@ -2949,7 +3687,7 @@ inv.status = "payment_pending";
     }
 
     closeModal();
-    showToast(`✓ Payment ${p.id} recorded`);
+    showToast(`✓ Payment ${p.id} of ${inr(amount)} recorded`);
     AppState.refresh();
   },
 
@@ -2958,7 +3696,7 @@ inv.status = "payment_pending";
   newMember() {
     const roleOpts = (DATA.roles || []).filter(r => r.id !== "client").map(r =>
       `<option value="${r.id}">${r.icon} ${r.name}</option>`).join("");
-    const deptOpts = `<option value="">— None —</option>` + (DATA.departments || []).map(d =>
+    const deptOpts = `<option value="">- None -</option>` + (DATA.departments || []).map(d =>
       `<option value="${d.id}">${d.icon} ${d.name}</option>`).join("");
     Forms.open(
       "Invite Team Member",
@@ -2989,9 +3727,13 @@ inv.status = "payment_pending";
             <label>Specialty (comma separated)</label>
             <input id="f_specialty" placeholder="rings, bridal" />
           </div>
-        </div>
-        <div style="background:var(--color-primary-soft);padding:10px 12px;border-radius:8px;font-size:12px;margin-top:10px;">
-          📧 An invitation email will be sent. They'll set their own password on first login.
+          <div class="form-field full">
+            <label>Password *</label>
+            <input id="f_password" type="text" value="Aurum@2026" minlength="6" autocomplete="new-password" placeholder="Type the password they will use" required />
+          </div>
+          <div class="form-field full" style="font-size:12.5px;color:var(--color-text-soft);line-height:1.45;">
+            Replace the suggested password with any password you want (at least 6 characters). They sign in with this email and that password.
+          </div>
         </div>
       `,
       "Send Invitation",
@@ -3000,9 +3742,15 @@ inv.status = "payment_pending";
   },
 
   async submitMember() {
+    const password = (Forms.val("f_password") || "").trim();
+    if (password.length < 6) {
+      showToast("Password must be at least 6 characters");
+      return;
+    }
     const fields = {
       name:         Forms.val("f_name"),
       email:        Forms.val("f_email"),
+      password,
       roleId:       Forms.val("f_role"),
       departmentId: Forms.val("f_dept") || undefined,
       hourlyCost:   parseFloat(Forms.val("f_rate")) || 0,
@@ -3029,7 +3777,7 @@ inv.status = "payment_pending";
           specialty:    profile.specialty ?? [],
         });
         closeModal();
-        showToast(`✓ ${profile.name} invited — saved to Supabase`);
+        showToast(`✓ ${profile.name} invited`);
         AppState.refresh();
       } catch (err) {
         showToast(`✗ Could not invite: ${err.message}`);
@@ -3058,7 +3806,7 @@ inv.status = "payment_pending";
   newSubUser() {
     Forms.open(
       "Add Team Member",
-      "Create a login for your employee — you choose what they can access",
+      "Create a login for your employee - you choose what they can access",
       `
         <div class="form-grid">
           <div class="form-field full">
@@ -3087,7 +3835,7 @@ inv.status = "payment_pending";
         </div>
         <div style="background:var(--color-success-soft);padding:10px 12px;border-radius:8px;font-size:12px;margin-top:10px;color:var(--color-success);">
           🔒 They'll sign in with this email + password from the "Sign in as a team member" link on the login page.
-          They'll only ever see their own permissions here — never anyone else's, and never Aurum's internal factory cost or margin data.
+          They'll only ever see their own permissions here - never anyone else's, and never Aurum's internal factory cost or margin data.
         </div>
       `,
       "Create Login",
@@ -3095,7 +3843,7 @@ inv.status = "payment_pending";
     );
   },
 
-  submitSubUser() {
+  async submitSubUser() {
     const cl = ClientPortal.getClient();
     if (!cl) return;
     const name = Forms.val("f_name");
@@ -3111,8 +3859,24 @@ inv.status = "payment_pending";
       return;
     }
     const perm = id => document.getElementById(id)?.checked || false;
+    let backendSubUserId = null;
+
+    if (window.__AURUM_LIVE__ && window.API && API.clients?.subUsers?.add) {
+      try {
+        const created = await API.clients.subUsers.add(cl.id, {
+          name,
+          email,
+          password,
+          role: perm("perm_view") ? "full_access" : "view_only"
+        });
+        if (created?.id) backendSubUserId = created.id;
+      } catch (err) {
+        console.warn("[Forms.submitSubUser] backend add failed, saving locally:", err);
+      }
+    }
+
     cl.subUsers.push({
-      id: "su_" + Date.now(),
+      id: backendSubUserId || ("su_" + Date.now()),
       name, email, password,
       permissions: {
         view:    perm("perm_view"),
@@ -3142,7 +3906,7 @@ inv.status = "payment_pending";
     }
     Forms.open(
       "Assign Task",
-      "Give a team member something to do — they'll see it on their dashboard",
+      "Give a team member something to do - they'll see it on their dashboard",
       `
         <div class="form-grid">
           <div class="form-field full">
@@ -3176,7 +3940,7 @@ inv.status = "payment_pending";
           </div>
         </div>
         <div style="background:var(--color-warning-soft);padding:10px 12px;border-radius:8px;font-size:12px;margin-top:10px;color:var(--color-warning);">
-          ⚠ The assignee must already have the selected permission — grant it on the Team page first if needed.
+          ⚠ The assignee must already have the selected permission - grant it on the Team page first if needed.
         </div>
       `,
       "Assign Task",
@@ -3204,29 +3968,180 @@ inv.status = "payment_pending";
     AppState.refresh();
   },
   payInvoice(invoiceId) {
-
-    const invoice = DATA.invoices.find(i => i.id === invoiceId);
-
+    const invoice = (DATA.invoices || []).find(i => i.id === invoiceId || i.dbId === invoiceId);
     if (!invoice) {
-        showToast("Invoice not found");
-        return;
+      showToast("Invoice not found");
+      return;
+    }
+    const bal = Math.max(0, (invoice.amount || 0) - (invoice.paid || 0));
+    if (bal <= 0) {
+      showToast("This invoice is already paid");
+      return;
+    }
+    Forms._cashInvoiceId = invoice.id;
+    Forms._cashReceiptFile = null;
+    Forms.open(
+      "Pay now",
+      `${invoice.id} · Balance ${inr(bal)}`,
+      `
+        <div class="pay-method-choice">
+          <button type="button" class="btn" id="payChoiceBank" onclick="Forms.choosePayMethod('bank')">🏦 Bank transfer</button>
+          <button type="button" class="btn" id="payChoiceCash" onclick="Forms.choosePayMethod('cash')">💵 Cash</button>
+        </div>
+        <div id="cashPayBox" hidden>
+          <div class="form-grid" style="margin-top:16px;">
+            <div class="form-field full">
+              <label>Cash amount ($) *</label>
+              <input id="f_cash_amount" type="number" min="0.01" step="0.01" value="${bal}" />
+            </div>
+            <div class="form-field full">
+              <label>Cash receipt *</label>
+              <input id="f_cash_receipt" type="file" accept="image/*"
+                onchange="Forms._cashReceiptFile = this.files && this.files[0]" />
+              <div style="font-size:13px;color:var(--color-text-soft);margin-top:6px;">Add a photo of the receipt when the customer paid cash.</div>
+            </div>
+          </div>
+        </div>
+      `,
+      "Record cash",
+      "Forms.submitCashPayment"
+    );
+    const submitBtn = document.getElementById("modalSubmitBtn");
+    if (submitBtn) submitBtn.hidden = true;
+  },
+
+  choosePayMethod(mode) {
+    if (mode === "bank") {
+      Forms.payInvoiceOnline(Forms._cashInvoiceId);
+      return;
+    }
+    const box = document.getElementById("cashPayBox");
+    const btn = document.getElementById("modalSubmitBtn");
+    const cashBtn = document.getElementById("payChoiceCash");
+    const bankBtn = document.getElementById("payChoiceBank");
+    if (box) box.hidden = false;
+    if (btn) btn.hidden = false;
+    if (cashBtn) cashBtn.classList.add("btn-primary");
+    if (bankBtn) bankBtn.classList.remove("btn-primary");
+  },
+
+  async submitCashPayment() {
+    const invoice = (DATA.invoices || []).find(i => i.id === Forms._cashInvoiceId);
+    const amount = parseFloat(Forms.val("f_cash_amount"));
+    const file = Forms._cashReceiptFile || document.getElementById("f_cash_receipt")?.files?.[0];
+    if (!invoice) { closeModal(); return; }
+    const bal = Math.max(0, (invoice.amount || 0) - (invoice.paid || 0));
+    if (!amount || amount <= 0) { showToast("Enter the cash amount"); return; }
+    if (amount > bal + 0.009) { showToast("Amount is more than the balance"); return; }
+    if (!file || !(file.type || "").startsWith("image/")) {
+      showToast("Add a photo of the cash receipt");
+      return;
     }
 
-    this.newPayment();
+    const applyLocal = (paymentId, proofUrl) => {
+      DATA.payments = DATA.payments || [];
+      DATA.payments.push({
+        id: paymentId,
+        date: new Date().toISOString().slice(0, 10),
+        clientId: invoice.clientId,
+        clientName: invoice.clientName,
+        amount,
+        mode: "Cash",
+        invoice: invoice.id,
+        notes: proofUrl,
+        screenshots: proofUrl ? [proofUrl] : [],
+        status: "Approved",
+      });
+      invoice.paid = (invoice.paid || 0) + amount;
+      invoice.status = invoice.paid >= invoice.amount - 0.009 ? "paid" : "partial";
+      const cl = typeof clientById === "function" ? clientById(invoice.clientId) : null;
+      if (cl) cl.outstanding = Math.max(0, (cl.outstanding || 0) - amount);
+    };
 
-    setTimeout(() => {
+    try {
+      if (window.__AURUM_LIVE__ && window.API && invoice.dbId) {
+        const uploaded = await API.files.upload({
+          file, ownerType: "invoice", ownerId: invoice.dbId, visibility: "private",
+        });
+        const proofUrl = uploaded.url || "";
+        if (!proofUrl) throw new Error("Receipt photo did not upload");
+        const res = await API.invoices.cash(invoice.dbId, { amount, receipt_url: proofUrl });
+        invoice.paid = res.newPaid;
+        invoice.status = res.newStatus;
+        const cl = typeof clientById === "function" ? clientById(invoice.clientId) : null;
+        if (cl) cl.outstanding = Math.max(0, (cl.outstanding || 0) - amount);
+        DATA.payments = DATA.payments || [];
+        DATA.payments.push({
+          id: res.payment?.receipt_number || res.payment?.id?.slice(0, 8) || "PAY-NEW",
+          date: new Date().toISOString().slice(0, 10),
+          clientId: invoice.clientId,
+          clientName: invoice.clientName,
+          amount,
+          mode: "Cash",
+          invoice: invoice.id,
+          notes: `Cash receipt: ${proofUrl}`,
+          screenshots: [proofUrl],
+          status: "Approved",
+        });
+      } else {
+        const proofUrl = await Forms._imageToDataUrl(file);
+        applyLocal("PAY-" + String((DATA.payments || []).length + 1).padStart(3, "0"), proofUrl);
+      }
+      closeModal();
+      showToast(`✓ Cash payment of ${inr(amount)} recorded with receipt`);
+      AppState.refresh();
+    } catch (err) {
+      showToast(err.message || "Cash payment could not be saved");
+    }
+  },
 
-        document.getElementById("f_invoice").value = invoice.id;
-
-        document.getElementById("f_invoice").disabled = true;
-
-        document.getElementById("f_amount").value =
-            invoice.amount - invoice.paid;
-
-    },100);
-    
-
-},
+  async payInvoiceOnline(invoiceId) {
+    const invoice = (DATA.invoices || []).find(i => i.id === invoiceId || i.dbId === invoiceId);
+    if (!invoice) {
+      showToast("Invoice not found");
+      return;
+    }
+    const id = invoice.dbId || invoiceId;
+    closeModal();
+    try {
+      showToast("Opening Razorpay…");
+      const order = await API.commerce.checkout(id);
+      await loadRazorpayCheckout();
+      const rzp = new Razorpay({
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency || "USD",
+        name: order.company || "Aurum",
+        description: order.description || invoice.id,
+        order_id: order.orderId,
+        prefill: {
+          name: order.customerName || "",
+          email: order.email || "",
+          contact: order.phone || "",
+        },
+        theme: { color: "#111827" },
+        handler: async (response) => {
+          try {
+            const res = await API.commerce.confirmRazorpay(id, response);
+            if (res.newPaid != null) {
+              invoice.paid = res.newPaid;
+              invoice.status = res.newStatus;
+            }
+            showToast(res.duplicate ? "Payment was already recorded" : "Payment recorded");
+            AppState.refresh();
+          } catch (err) {
+            showToast(err.message || "Payment could not be recorded");
+          }
+        },
+      });
+      rzp.on("payment.failed", (resp) => {
+        showToast(resp?.error?.description || "Payment failed");
+      });
+      rzp.open();
+    } catch (err) {
+      showToast(err.message || "Razorpay could not start");
+    }
+  },
 approvePayment(paymentId) {
 
     const payment = DATA.payments.find(p => p.id === paymentId);
@@ -3318,4 +4233,15 @@ rejectPayment(paymentId) {
     AppState.refresh();
 
 },
-};// TEST 12345
+};
+
+function loadRazorpayCheckout() {
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://checkout.razorpay.com/v1/checkout.js";
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Razorpay checkout could not load. Check the network and try again."));
+    document.head.appendChild(s);
+  });
+}

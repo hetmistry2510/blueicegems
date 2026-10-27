@@ -3,7 +3,7 @@
 // =============================================================
 import { z } from "zod";
 import { serviceClient } from "../supabase.js";
-import { notFound, audit } from "../helpers.js";
+import { notFound, badRequest, audit } from "../helpers.js";
 import { emailMemberInvite } from "../email.js";
 
 export default async function teamRoutes(fastify) {
@@ -21,7 +21,7 @@ export default async function teamRoutes(fastify) {
         id, code, name, email, phone, role_id, department_id,
         hourly_cost, specialty, avatar_color, initials, is_active,
         role:roles(name, icon, color),
-        department:departments(name, icon, color)
+        department:departments!profiles_department_id_fkey(name, icon, color)
       `).eq("is_active", true).order("name");
     if (error) throw error;
     return { members: data };
@@ -37,12 +37,15 @@ export default async function teamRoutes(fastify) {
       departmentId: z.string().nullable().optional(),
       hourlyCost: z.number().nonnegative().nullable().optional(),
       specialty: z.array(z.string()).optional(),
+      password: z.string().min(6).optional(),
     }).parse(req.body);
 
-    // Create a Supabase auth user; profile is auto-created by trigger.
+    const initialPassword = body.password || "Aurum@2026";
+    // Create a Supabase auth user with confirmed status and initial password so they can log in
     const { data: created, error } = await serviceClient.auth.admin.createUser({
       email: body.email,
-      email_confirm: false,
+      password: initialPassword,
+      email_confirm: true,
       user_metadata: { name: body.name, role_id: body.roleId },
     });
     if (error) throw error;
@@ -91,12 +94,45 @@ export default async function teamRoutes(fastify) {
       department_id: z.string().optional().nullable(),
       hourly_cost: z.number().nonnegative().optional(),
       specialty: z.array(z.string()).optional(),
+      password: z.string().min(6, "Password must be at least 6 characters").max(72).optional(),
       is_active: z.boolean().optional(),
     }).strict().parse(req.body);
-    const { data, error } = await serviceClient.from("profiles")
-      .update(patch).eq("id", req.params.id).select().single();
-    if (error) throw error;
-    await audit({ actorId: user.id, action: "member_updated", entityType: "profile", entityId: data.id, meta: patch });
+
+    const password = patch.password;
+    delete patch.password;
+
+    const authPatch = {};
+    if (password) authPatch.password = password;
+    if (patch.email) {
+      const { data: before } = await serviceClient.from("profiles").select("email").eq("id", req.params.id).maybeSingle();
+      if ((before?.email || "").toLowerCase() !== patch.email.toLowerCase()) {
+        authPatch.email = patch.email;
+        authPatch.email_confirm = true;
+      }
+    }
+    if (Object.keys(authPatch).length) {
+      const { error: authErr } = await serviceClient.auth.admin.updateUserById(req.params.id, authPatch);
+      if (authErr) throw badRequest(authErr.message || "Could not update the login password.");
+    }
+
+    let data = null;
+    if (Object.keys(patch).length) {
+      const updated = await serviceClient.from("profiles")
+        .update(patch).eq("id", req.params.id).select().single();
+      if (updated.error) throw updated.error;
+      data = updated.data;
+    } else {
+      const existing = await serviceClient.from("profiles").select("*").eq("id", req.params.id).single();
+      if (existing.error) throw existing.error;
+      data = existing.data;
+    }
+    await audit({
+      actorId: user.id,
+      action: "member_updated",
+      entityType: "profile",
+      entityId: data.id,
+      meta: { ...patch, password: password ? "changed" : undefined },
+    });
     return data;
   });
 
@@ -299,7 +335,7 @@ async function nextEmpCode() {
   return `EMP-${String(lastNum + 1).padStart(3, "0")}`;
 }
 
-// Permission catalog — static list mirrored from team-data.js so the frontend
+// Permission catalog - static list mirrored from team-data.js so the frontend
 // can render the matrix without hard-coding it.
 const PERMISSION_CATALOG = [
   { category: "Workspace & Boards", icon: "📋", items: [
@@ -341,7 +377,7 @@ const PERMISSION_CATALOG = [
   { category: "Reports", icon: "📊", items: [
     { key: "view_reports", label: "Access reports" },
     { key: "view_pnl",     label: "View P&L", sensitive: true },
-    { key: "view_gst",     label: "View GST / tax reports" },
+    { key: "view_gst",     label: "View sales tax reports" },
     { key: "export_data",  label: "Export reports" },
   ]},
   { category: "Team Management", icon: "👥", items: [

@@ -1,5 +1,5 @@
 // =============================================================
-// DigitalOcean Spaces — S3-compatible object storage
+// DigitalOcean Spaces - S3-compatible object storage
 // Used for: catalog images, card cover art, attachments, voice notes, invoice PDFs
 // =============================================================
 import {
@@ -11,6 +11,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import config from "./config.js";
 
@@ -33,7 +34,7 @@ const ALLOWED_MIME = new Set([
   // Documents
   "application/pdf",
   // CAD / 3D
-  "application/octet-stream", // .stl, .obj, etc. — also covers many CAD exports
+  "application/octet-stream", // .stl, .obj, etc. - also covers many CAD exports
   "model/stl",
   // Audio (voice notes)
   "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/webm", "audio/m4a", "audio/x-m4a",
@@ -101,10 +102,59 @@ export function publicUrlFor(key) {
   return `https://${config.spaces.bucket}.${host}/${key}`;
 }
 
-/** Get a time-limited signed URL for downloading a private object. */
-export async function getSignedDownloadUrl(key, { expiresInSeconds = 900 } = {}) {
+const LOCAL_KEY_PREFIX = "local:";
+
+/** Object key for a file kept on this server when Spaces is unavailable. */
+export function localObjectKey(relativePath) {
+  return LOCAL_KEY_PREFIX + String(relativePath || "").replace(/^\/+/, "");
+}
+
+export function isLocalObjectKey(key) {
+  return typeof key === "string" && key.startsWith(LOCAL_KEY_PREFIX);
+}
+
+/** Bytes for a stored object. Local uploads are read from disk; Spaces objects are read with our own key. */
+export async function readObjectBuffer(key) {
+  if (!key) return null;
+  if (isLocalObjectKey(key)) {
+    const rel = key.slice(LOCAL_KEY_PREFIX.length).replace(/^\/+/, "");
+    const root = path.resolve(process.cwd(), "uploads");
+    const full = path.resolve(root, rel);
+    const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
+    if (full !== root && !full.startsWith(rootWithSep)) return null;
+    try {
+      return fs.readFileSync(full);
+    } catch {
+      return null;
+    }
+  }
+  const res = await spaces.send(new GetObjectCommand({ Bucket: config.spaces.bucket, Key: key }));
+  const bytes = await res.Body.transformToByteArray();
+  return Buffer.from(bytes);
+}
+
+/** Absolute URL for a locally stored file. Null when the key lives in Spaces. */
+export function localFileUrl(key, origin) {
+  if (!isLocalObjectKey(key)) return null;
+  const rel = key.slice(LOCAL_KEY_PREFIX.length).replace(/^\/+/, "");
+  const base = String(origin || "").replace(/\/$/, "");
+  return `${base}/uploads/${rel}`;
+}
+
+// Cache signed URLs in memory so repeated requests don't regenerate HMAC signatures
+const SIGNED_URL_CACHE = new Map();
+
+/** Get a time-limited signed URL for downloading a private object (defaults to 24h validity). */
+export async function getSignedDownloadUrl(key, { expiresInSeconds = 86400 } = {}) {
+  const now = Date.now();
+  const cached = SIGNED_URL_CACHE.get(key);
+  if (cached && cached.expiresAt > now + 3600000) {
+    return cached.url;
+  }
   const cmd = new GetObjectCommand({ Bucket: config.spaces.bucket, Key: key });
-  return getSignedUrl(spaces, cmd, { expiresIn: expiresInSeconds });
+  const url = await getSignedUrl(spaces, cmd, { expiresIn: expiresInSeconds });
+  SIGNED_URL_CACHE.set(key, { url, expiresAt: now + expiresInSeconds * 1000 });
+  return url;
 }
 
 /** Get a time-limited signed URL for direct browser uploads (bypasses backend). */

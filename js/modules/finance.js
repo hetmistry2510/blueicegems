@@ -1,5 +1,5 @@
 /* ===========================================
-   Finance Module — Invoices, Payments, Credit
+   Finance Module - Invoices, Payments, Credit
    =========================================== */
 
 const Finance = {
@@ -12,6 +12,8 @@ const Finance = {
     Finance.view = sub;
     if (sub === "invoices") return Finance.renderInvoices(role);
     if (sub === "payments") return Finance.renderPayments(role);
+    if (sub === "memos") return Commerce.renderMemos();
+    if (sub === "statements") return Commerce.renderStatements();
     if (sub === "credit")   return Finance.renderCredit(role);
     return Finance.renderOverview(role);
   },
@@ -62,7 +64,7 @@ const Finance = {
 
   _avgCollectionDays() {
     const paidInvs = DATA.invoices.filter(i => i.paid >= i.amount && i.date && i.dueDate);
-    if (paidInvs.length === 0) return "—";
+    if (paidInvs.length === 0) return "-";
     const avgDays = paidInvs.reduce((s, i) => {
       const issue = new Date(i.date);
       const paid = new Date(i.updatedAt || i.dueDate);
@@ -77,8 +79,7 @@ const Finance = {
     );
   },
 
-  // ── GST rate (configurable) ──
-  _gstRate: 0.03,
+  // Sales tax is calculated on the server (state + local). This is not a GST rate.
 
   filteredInvoices() {
     let list = DATA.invoices.slice();
@@ -87,6 +88,7 @@ const Finance = {
       list = list.filter(i =>
         (i.id || "").toLowerCase().includes(q) ||
         (i.clientName || "").toLowerCase().includes(q) ||
+        (i.description || "").toLowerCase().includes(q) ||
         (i.notes || "").toLowerCase().includes(q)
       );
     }
@@ -182,10 +184,13 @@ const Finance = {
           <div class="detail-row"><span class="label">Client</span><span class="value">${esc(clientLabel(i.clientId) || i.clientName || "")}</span></div>
           <div class="detail-row"><span class="label">Issue date</span><span class="value">${fmtDate(i.date)}</span></div>
           <div class="detail-row"><span class="label">Due date</span><span class="value">${fmtDate(i.dueDate)}${isOverdue ? ' <span style="color:var(--color-danger);font-size:11px;">OVERDUE</span>' : ''}</span></div>
-          ${cl ? `<div class="detail-row"><span class="label">Terms</span><span class="value">${esc(cl.terms || "—")}</span></div>` : ""}
+          ${cl ? `<div class="detail-row"><span class="label">Terms</span><span class="value">${esc(cl.terms || "-")}</span></div>` : ""}
+          ${i.description ? `<div class="detail-row"><span class="label">Description</span><span class="value">${esc(i.description)}</span></div>` : ""}
           ${i.items ? `<div class="detail-row"><span class="label">Items</span><span class="value">${i.items}</span></div>` : ""}
           ${i.notes ? `<div class="detail-row"><span class="label">Notes</span><span class="value">${esc(i.notes)}</span></div>` : ""}
         </div>
+
+        ${Finance._productTable(i)}
 
         ${(i.invoicePhotoUrls || []).length ? `
         <div class="detail-section">
@@ -197,53 +202,98 @@ const Finance = {
         </div>` : ""}
 
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn" onclick="Finance.invoicePDF('${esc(i.id)}')">📄 PDF</button>
+          <button class="btn" onclick="Finance.invoicePDF('${esc(i.id)}')">📄 PDF / Print</button>
           ${bal > 0 ? `<button class="btn btn-primary" onclick="Finance.recordPayFor('${esc(i.id)}')">💳 Record Payment</button>` : ""}
           <button class="btn" onclick="Finance.emailInvoice('${esc(i.id)}')">📧 Email to Client</button>
+          <button class="btn" onclick="Finance.shareInvoice('${esc(i.id)}')">🔗 Share Invoice</button>
         </div>
       </div>`;
     document.getElementById("modalBackdrop").hidden = false;
   },
 
-  // ── Printable invoice (browser Save-as-PDF) ──
+  _productTable(i) {
+    const model = Exporter.invoiceFromRecord(i);
+    if (!model.items.length) return "";
+    const plain = n => Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `
+      <div class="detail-section">
+        <h4>Products</h4>
+        <div style="overflow-x:auto;">
+          <table class="table">
+            <thead><tr><th>#</th><th>Item &amp; Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>
+            <tbody>
+              ${model.items.map((line, n) => `
+                <tr>
+                  <td>${n + 1}</td>
+                  <td>
+                    <div style="display:flex;gap:8px;align-items:flex-start;">
+                      ${line.image ? `<img src="${esc(line.image)}" alt="" title="Product photo" onclick="Exporter.viewImage(this.src)" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--color-border);cursor:zoom-in;" />` : ""}
+                      <div><strong>${esc(line.item)}</strong>${line.description ? `<div style="font-size:12px;color:var(--color-text-soft);">${esc(line.description)}</div>` : ""}</div>
+                    </div>
+                  </td>
+                  <td>${esc(String(line.quantity))} ${esc(line.unit || "pcs")}</td>
+                  <td>${plain(line.rate)}</td>
+                  <td>${plain(line.amount)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="inv-totals">
+          <div><span>Sub Total</span><span>${plain(model.subtotal)}</span></div>
+          <div><span>Shipping charge</span><span>${plain(model.shipping)}</span></div>
+          <div class="grand"><span>Total</span><span>${inr(model.total)}</span></div>
+          <div class="grand"><span>Balance Due</span><span>${inr(model.balance)}</span></div>
+        </div>
+      </div>`;
+  },
+
+  // Print-ready invoice. Save as PDF from the print dialog and send that file.
   invoicePDF(invoiceId) {
+    const i = DATA.invoices.find(x => x.id === invoiceId);
+    if (!i) return;
+    const model = Exporter.invoiceFromRecord(i);
+    Exporter.print(i.id, Exporter.invoiceHtml(model), { bare: true });
+  },
+
+  async emailInvoice(invoiceId) {
+    const i = DATA.invoices.find(x => x.id === invoiceId);
+    if (!i) return;
+    if (!(window.__AURUM_LIVE__ && i.dbId && window.API?.invoices?.send)) {
+      showToast("Sign in so the invoice PDF can be emailed");
+      return;
+    }
+    try {
+      await API.invoices.send(i.dbId);
+      showToast(`Invoice ${i.id} emailed with PDF`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  },
+
+  // ── Share invoice summary ──
+  shareInvoice(invoiceId) {
     const i = DATA.invoices.find(x => x.id === invoiceId);
     if (!i) return;
     const cl = clientById(i.clientId);
     const bal = Math.max(0, (i.amount || 0) - (i.paid || 0));
-    Exporter.print(i.id, `
-      <h1>Tax Invoice <span class="pill">${i.status.toUpperCase()}</span></h1>
-      <div class="muted">${i.id} · Issued ${fmtDate(i.date)} · Due ${fmtDate(i.dueDate)}</div>
-      <h2>Bill To</h2>
-      <div>${cl?.name || i.clientName || ""}<br>${cl?.contact || ""}<br>${cl?.email || ""} ${cl?.phone ? "· " + cl.phone : ""}<br>${cl?.city || ""}</div>
-      <table>
-        <tr><th>Description</th><th class="right">Amount</th><th>Design</th></tr>
-        <tr><td>Jewelry order — as per agreed quotation</td><td class="right">${inr(i.amount)}</td><td rowspan="4" style="vertical-align:top;">${Exporter.designCell(i.invoicePhotoUrls)}</td></tr>
-        <tr><td class="total">Total</td><td class="right total">${inr(i.amount)}</td></tr>
-        <tr><td>Paid</td><td class="right">${inr(i.paid)}</td></tr>
-        <tr><td class="total">Balance Due</td><td class="right total">${inr(bal)}</td></tr>
-      </table>
-      ${Exporter.paymentProofHtml(i.id)}
-      <div class="muted">Payment terms: ${cl?.terms || "—"} · This is a computer-generated invoice.</div>
-    `);
-  },
-
-  // ── Email invoice stub ──
-  emailInvoice(invoiceId) {
-    const i = DATA.invoices.find(x => x.id === invoiceId);
-    if (!i) return;
-    const cl = clientById(i.clientId);
-    showToast(`📧 Invoice ${invoiceId} sent to ${cl?.email || "client"}`);
-    // TODO: API call to send email with PDF attachment
+    const text = `Aurum ERP Invoice: ${i.id}\nClient: ${cl?.name || i.clientName || ""}\nTotal: ${inr(i.amount)}\nBalance Due: ${inr(bal)}\nDue Date: ${fmtDate(i.dueDate)}`;
+    if (navigator.share) {
+      navigator.share({
+        title: `Invoice ${i.id}`,
+        text: text,
+      }).catch(() => {});
+    } else {
+      navigator.clipboard.writeText(text).then(() => {
+        showToast("✓ Invoice summary copied to clipboard");
+      }).catch(() => {
+        showToast("✓ Invoice: " + i.id);
+      });
+    }
   },
 
   // ── Record payment with invoice preselected ──
   recordPayFor(invoiceId) {
-    Forms.newPayment();
-    setTimeout(() => {
-      const sel = document.getElementById("f_invoice");
-      if (sel) sel.value = invoiceId;
-    }, 50);
+    Forms.newPayment(invoiceId);
   },
 
   // ============================================================
@@ -415,7 +465,7 @@ const Finance = {
 
       ${list.length === 0
         ? '<div class="empty"><div class="empty-icon">🔍</div>No invoices match your filters</div>'
-        : `<div class="scroll-list">${Finance.invoiceTable(list, role, true)}</div>`}
+        : `<div class="finance-invoice-wrap">${Finance.invoiceTable(list, role, true)}</div>`}
     `;
     document.getElementById("content").innerHTML = html;
   },
@@ -508,10 +558,13 @@ const Finance = {
               <td><strong style="color:var(--color-primary);">${esc(p.id)}</strong></td>
               <td data-label="Date">${fmtDate(p.date)}</td>
               <td data-label="Client">${esc(clientLabel(p.clientId) || p.clientName || "")}</td>
-              <td data-label="Invoice">${esc(p.invoice || "—")}</td>
-              <td data-label="Mode">${esc(p.mode || "—")}</td>
+              <td data-label="Invoice">${esc(p.invoice || "-")}</td>
+              <td data-label="Mode">${esc(p.mode || "-")}</td>
               <td data-label="Amount"><strong>${inr(p.amount)}</strong></td>
-              <td class="actions-cell"><button class="btn btn-sm" onclick="Finance.receiptPDF('${esc(p.id)}')">📄 Receipt</button></td>
+              <td class="actions-cell">
+                ${Finance._proofLink(p)}
+                <button class="btn btn-sm" onclick="Finance.receiptPDF('${esc(p.id)}')">📄 Receipt</button>
+              </td>
             </tr>
           `).join("")}
         </tbody>
@@ -519,6 +572,13 @@ const Finance = {
       </div>`}
     `;
     document.getElementById("content").innerHTML = html;
+  },
+
+  _proofLink(p) {
+    const fromNotes = (String(p.notes || "").match(/https?:\/\/\S+/) || [])[0] || "";
+    const url = (p.screenshots && p.screenshots[0]) || fromNotes;
+    if (!url) return "";
+    return `<a class="btn btn-sm" href="${esc(url)}" target="_blank" rel="noopener">🧾 Receipt photo</a>`;
   },
 
   // ── Printable payment receipt ──
@@ -533,9 +593,9 @@ const Finance = {
       <h1>Payment Receipt <span class="pill">${p.id}</span></h1>
       <div class="muted">Date: ${fmtDate(p.date)}</div>
       <table>
-        <tr><th>Received from</th><td>${cl?.name || p.clientName || "—"}</td></tr>
-        <tr><th>Against invoice</th><td>${p.invoice || "—"}${inv ? ` · ${inr(inv.amount)}` : ""}</td></tr>
-        <tr><th>Payment mode</th><td>${p.mode || "—"}</td></tr>
+        <tr><th>Received from</th><td>${cl?.name || p.clientName || "-"}</td></tr>
+        <tr><th>Against invoice</th><td>${p.invoice || "-"}${inv ? ` · ${inr(inv.amount)}` : ""}</td></tr>
+        <tr><th>Payment mode</th><td>${p.mode || "-"}</td></tr>
         <tr><th class="total">Amount received</th><td class="total">${inr(p.amount)}</td></tr>
         ${invBal != null ? `<tr><th>Invoice balance after payment</th><td>${inr(invBal)}</td></tr>` : ""}
       </table>
@@ -586,7 +646,7 @@ const Finance = {
           <h4>⚠ Unmatched payments</h4>
           ${unmatchedPayments.map(p => `
             <div style="padding:8px 0;border-bottom:1px solid var(--color-border);font-size:13px;">
-              <strong>${esc(p.id)}</strong> · ${inr(p.amount)} · ${esc(p.mode || "")} — no invoice "${esc(p.invoice || "")}" found
+              <strong>${esc(p.id)}</strong> · ${inr(p.amount)} · ${esc(p.mode || "")} - no invoice "${esc(p.invoice || "")}" found
             </div>`).join("")}
         </div>` : ""}
 
@@ -642,7 +702,7 @@ const Finance = {
     if (!cl) return;
     const reason = prompt(
       `Approve orders for ${cl.name} despite exceeding the credit limit?\nEnter a reason (logged in the audit trail):`,
-      "Long-standing client — payment expected this week"
+      "Long-standing client - payment expected this week"
     );
     if (reason === null || !reason.trim()) return;
     cl.status = "active";
@@ -700,7 +760,7 @@ const Finance = {
             const cls = pct >= 95 ? "danger" : (pct >= 80 ? "warn" : "");
             return `<tr>
               <td><strong>${esc(cl.name)}</strong><div style="font-size:11px;color:var(--color-text-muted);">${esc(cl.code || "")}</div></td>
-              <td data-label="Tier"><span class="label-pill">${esc(cl.tier || "—")}</span></td>
+              <td data-label="Tier"><span class="label-pill">${esc(cl.tier || "-")}</span></td>
               <td data-label="Credit Limit">${inr(cl.creditLimit)}</td>
               <td data-label="Outstanding">${inr(cl.outstanding)}</td>
               <td data-label="Available"><strong style="color:${available > 0 ? 'var(--color-success)' : 'var(--color-danger)'};">${inr(available)}</strong></td>
@@ -710,7 +770,7 @@ const Finance = {
                   <span style="font-size:11px;font-weight:600;">${pct}%</span>
                 </div>
               </td>
-              <td data-label="Terms">${esc(cl.terms || "—")}</td>
+              <td data-label="Terms">${esc(cl.terms || "-")}</td>
               <td data-label="Status">${
                 cl.status === 'credit-hold'
                   ? '<span class="status-pill status-hold">CREDIT HOLD</span>'
@@ -725,7 +785,7 @@ const Finance = {
       </table>
 
       <div class="card" style="margin-top:18px;">
-        <div class="card-title">Credit Hold — Active Orders Blocked (${held.length})</div>
+        <div class="card-title">Credit Hold - Active Orders Blocked (${held.length})</div>
         ${held.length === 0
           ? '<div class="empty"><div class="empty-icon">✓</div>No clients on credit hold</div>'
           : held.map(cl => {
@@ -734,8 +794,8 @@ const Finance = {
             <div class="notif">
               <span style="font-size:18px;">🚫</span>
               <div style="flex:1;">
-                <div><strong>${esc(clientLabel(cl.id))}</strong> — new orders are blocked (credit hold)</div>
-                <div class="notif-time">Outstanding ${inr(cl.outstanding)} of ${inr(cl.creditLimit)} limit${over > 0 ? ` · Needs to pay at least ${inr(over)}` : ""} — or Owner can override</div>
+                <div><strong>${esc(clientLabel(cl.id))}</strong> - new orders are blocked (credit hold)</div>
+                <div class="notif-time">Outstanding ${inr(cl.outstanding)} of ${inr(cl.creditLimit)} limit${over > 0 ? ` · Needs to pay at least ${inr(over)}` : ""} - or Owner can override</div>
                 <div style="margin-top:6px;display:flex;gap:6px;">
                   <button class="btn btn-sm btn-primary" onclick="Finance.approveException('${esc(cl.id)}')">Approve as exception</button>
                   <button class="btn btn-sm" onclick="Forms.editClient('${esc(cl.id)}')">Update limit</button>

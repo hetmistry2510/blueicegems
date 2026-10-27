@@ -1,7 +1,13 @@
 // =============================================================
 // Centralized config loader. Validates required env vars at boot.
 // =============================================================
-import "dotenv/config";
+import dotenv from "dotenv";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const srcDir = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(srcDir, "../.env") });
+dotenv.config({ path: path.join(srcDir, "../../.env") });
 
 function required(name) {
   const v = process.env[name];
@@ -41,6 +47,31 @@ export const config = {
     apiKey: required("RESEND_API_KEY"),
     from: required("EMAIL_FROM"),
     replyTo: optional("EMAIL_REPLY_TO", ""),
+  },
+
+  publicAppUrl: optional("PUBLIC_APP_URL", ""),
+
+  razorpay: {
+    keyId: optional("RAZORPAY_KEY_ID", optional("NEXT_PUBLIC_RAZORPAY_KEY_ID", "")).trim(),
+    keySecret: optional("RAZORPAY_KEY_SECRET", "").trim(),
+  },
+
+  goldapi: {
+    key: optional("GOLDAPI_API_KEY", "").trim(),
+  },
+
+  company: {
+    name: optional("COMPANY_NAME", "Aurum"),
+    address: optional("COMPANY_ADDRESS", ""),
+    phone: optional("COMPANY_PHONE", ""),
+    email: optional("COMPANY_EMAIL", ""),
+    bankName: optional("COMPANY_BANK_NAME", ""),
+    accountName: optional("COMPANY_ACCOUNT_NAME", ""),
+    accountNumber: optional("COMPANY_ACCOUNT_NUMBER", ""),
+    zelle: optional("COMPANY_ZELLE", ""),
+    achRouting: optional("COMPANY_ACH_ROUTING", ""),
+    wireRouting: optional("COMPANY_WIRE_ROUTING", ""),
+    terms: optional("COMPANY_INVOICE_TERMS", ""),
   },
 
   isProd: optional("NODE_ENV") === "production",

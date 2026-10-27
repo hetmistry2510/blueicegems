@@ -1,5 +1,5 @@
 // =============================================================
-// Automation rules — Owner only
+// Automation rules - Owner only
 // =============================================================
 import { z } from "zod";
 import { serviceClient } from "../supabase.js";

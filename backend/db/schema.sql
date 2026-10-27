@@ -1,5 +1,5 @@
 -- =====================================================================
--- Aurum ERP — Supabase Postgres schema
+-- Aurum ERP - Supabase Postgres schema
 --   Run in: Supabase Studio → SQL Editor → New query → paste → run
 --   Idempotent: safe to re-run during development.
 -- =====================================================================
@@ -15,7 +15,7 @@ create extension if not exists "pgcrypto";
 -- =====================================================================
 
 -- =====================================================================
--- 1. ROLES + PERMISSIONS (dynamic — managed in Team & Permissions UI)
+-- 1. ROLES + PERMISSIONS (dynamic - managed in Team & Permissions UI)
 -- =====================================================================
 create table if not exists public.roles (
   id          text primary key,           -- "owner","sales","junior_designer"
@@ -408,7 +408,7 @@ create table if not exists public.notifications (
 create index if not exists notifications_user_idx on public.notifications(user_id, read, created_at desc);
 
 -- =====================================================================
--- 10. AUDIT LOG (immutable — no UPDATE/DELETE policy)
+-- 10. AUDIT LOG (immutable - no UPDATE/DELETE policy)
 -- =====================================================================
 create table if not exists public.audit_log (
   id          bigserial primary key,

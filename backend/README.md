@@ -27,6 +27,7 @@ npm run dev                # http://localhost:8080/health
 2. Settings → API → copy `URL`, `anon key`, `service_role key` into `.env`
 3. SQL editor → run, **in this order**:
    - `db/schema.sql`
+   - `db/us-commerce.sql` (Stripe, sales tax, quotes, floor)
    - `db/rls.sql`
    - `db/seed.sql`
 4. Auth → Providers → enable Email (and optionally Google / Magic Link / SSO)
@@ -241,6 +242,7 @@ backend/
       clients.js          list, get, create, update (Owner-only writes)
   db/
     schema.sql            tables, triggers, sequences
+    us-commerce.sql       US sales tax, Stripe, quotes, shipping, floor
     rls.sql               Row Level Security policies
     seed.sql              roles, permissions, tiers, categories, automations
 ```

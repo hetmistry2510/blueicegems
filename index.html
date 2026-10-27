@@ -1,14 +1,16 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Aurum ERP — Jewelry Design & Manufacturing Management System" />
+  <meta name="description" content="Aurum ERP - Jewelry Design & Manufacturing Management System" />
   <meta name="theme-color" content="#1a1a2e" />
-  <title>Aurum ERP — Jewelry Design & Manufacturing</title>
+  <title>Aurum ERP - Jewelry Design & Manufacturing</title>
 
   <!-- Favicon: simple SVG diamond icon -->
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💎</text></svg>" />
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💎</text></svg>" />
 
   <!-- Preconnect for API (production) -->
   <link rel="preconnect" href="/" />
@@ -16,52 +18,90 @@
   <!-- Stylesheet (cache-busted by JS below) -->
   <link rel="stylesheet" href="css/styles.css" id="mainStylesheet" />
 </head>
+
 <body>
   <div id="app">
 
     <!-- ========== Top Bar ========== -->
     <header class="topbar" role="banner">
-      <button class="menu-toggle" id="menuToggle" aria-label="Toggle sidebar menu" aria-expanded="false" aria-controls="sidebar">☰</button>
-
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">A</div>
-        <div class="brand-text">
-          <div class="brand-name">Aurum ERP</div>
-          <div class="brand-sub">Jewelry Design &amp; Manufacturing</div>
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">A</div>
+          <div class="brand-text">
+            <div class="brand-name">Aurum ERP</div>
+            <div class="brand-sub">Jewelry Design &amp; Manufacturing</div>
+          </div>
         </div>
       </div>
 
       <div class="topbar-search" role="search">
-        <input type="text" id="globalSearch" placeholder="Search cards, clients, invoices..." aria-label="Search cards, clients, invoices" />
+        <div class="search-field">
+          <input type="text" id="globalSearch" placeholder="Search boards, cards, clients, invoices, files"
+            aria-label="Search boards, cards, clients, invoices, files" />
+          <button type="button" class="search-close" aria-label="Close search" onclick="SearchUI.close()">×</button>
+        </div>
       </div>
 
       <div class="topbar-right">
-        <div class="role-switcher">
-          <label for="roleSelect" class="role-label">View as</label>
-          <select id="roleSelect" aria-label="Switch role perspective">
+        <button class="icon-btn search-toggle" title="Search" aria-label="Search" onclick="SearchUI.toggle()">🔍</button>
+
+        <button class="btn btn-sm topbar-boards-btn" title="Open Boards" aria-label="Open Boards"
+          onclick="navigate(AppState.role === 'client' ? 'client-boards' : 'kanban')">
+          <span>📋</span> <span class="boards-btn-text">Boards</span>
+        </button>
+
+        <div class="role-switcher" style="display:none;">
+          <label for="roleSelect" class="role-label">Department</label>
+          <select id="roleSelect" aria-label="Open a department">
             <option value="owner">Owner</option>
-            <option value="sales">Sales</option>
-            <option value="Production">Production</option>
-            <option value="designer">Designer</option>
+            <option value="sales">Sales &amp; CRM</option>
+            <option value="hod">Design Studio</option>
+            <option value="production">Production</option>
+            <option value="accountant">Finance &amp; Admin</option>
             <option value="client">Client</option>
           </select>
         </div>
 
-        <!-- FIX #1: Single button with badge inside — no nested <button> -->
-        <button class="icon-btn notification-btn" title="Notifications" aria-label="Notifications — 4 unread" onclick="showNotifications()">
-          🔔
-          <span class="badge" id="notifCount">4</span>
-        </button>
+        <!-- Notification Bell & Dropdown Popover -->
+        <div style="position:relative;display:inline-flex;align-items:center;" id="notifWrapper">
+          <button class="icon-btn notification-btn" id="notifBellBtn" title="Notifications" aria-label="Notifications"
+            onclick="Notifications.togglePopover(event)">
+            🔔
+            <span class="badge" id="notifCount" style="display:none;">0</span>
+          </button>
+          <div id="notificationsPopover" class="notifications-popover" style="display:none;" role="dialog" aria-label="Notifications"></div>
+        </div>
 
-        <button class="icon-btn" title="Change background" aria-label="Change background" onclick="Background.openPicker()">
+        <button class="icon-btn" title="Change background" aria-label="Change background"
+          onclick="Background.openPicker()">
           🖼️
         </button>
 
-        <div class="user-chip" id="userChip" role="button" tabindex="0" aria-label="User menu">
-          <div class="avatar" aria-hidden="true">OW</div>
-          <div>
-            <div class="user-name">Aarav Mehta</div>
-            <div class="user-role">Owner</div>
+        <button class="menu-toggle" id="menuToggle" aria-label="Toggle navigation menu" aria-expanded="false"
+          aria-controls="sidebar">☰</button>
+
+        <div class="user-menu" id="userMenu">
+          <div class="user-chip" id="userChip" role="button" tabindex="0" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false" aria-controls="userMenuPopover">
+            <div class="avatar" aria-hidden="true">OW</div>
+            <div>
+              <div class="user-name">Aarav Mehta</div>
+              <div class="user-role">Owner</div>
+            </div>
+            <span class="user-menu-caret" aria-hidden="true">▾</span>
+          </div>
+          <div class="user-menu-popover" id="userMenuPopover" hidden role="menu" aria-label="Account">
+            <button type="button" class="user-menu-item" role="menuitem" onclick="UserMenu.seeProfile()">
+              <span class="user-menu-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19.2c.8-2.8 3.2-4.2 6.5-4.2s5.7 1.4 6.5 4.2"/></svg>
+              </span>
+              See profile
+            </button>
+            <button type="button" class="user-menu-item user-menu-item-danger" role="menuitem" onclick="UserMenu.logout()">
+              <span class="user-menu-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 7V5.5A1.5 1.5 0 0 1 11.5 4h7A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 10 18.5V17"/><path d="M4 12h10"/><path d="M11.5 8.5 15 12l-3.5 3.5"/></svg>
+              </span>
+              Log out
+            </button>
           </div>
         </div>
       </div>
@@ -74,6 +114,7 @@
 
       <!-- ========== Sidebar ========== -->
       <aside class="sidebar" id="sidebar" role="navigation" aria-label="Main navigation">
+        <div class="sidebar-user-box" id="sidebarUserBox"></div>
         <nav id="nav"></nav>
       </aside>
 
@@ -87,7 +128,8 @@
     <div class="modal-backdrop" id="modalBackdrop" hidden>
       <div class="modal" id="modal" role="dialog" aria-modal="true" aria-label="Detail panel">
         <div class="modal-content">
-          <button class="modal-close" aria-label="Close" onclick="document.getElementById('modalBackdrop').hidden = true">×</button>
+          <button class="modal-close" aria-label="Close"
+            onclick="document.getElementById('modalBackdrop').hidden = true">×</button>
           <header id="modalHeader" class="modal-header" aria-hidden="true"></header>
           <div id="modalBody" class="modal-body"></div>
 
@@ -116,7 +158,8 @@
 
   <!-- No-JS fallback -->
   <noscript>
-    <div style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:system-ui,sans-serif;color:#333;text-align:center;padding:2rem;">
+    <div
+      style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:system-ui,sans-serif;color:#333;text-align:center;padding:2rem;">
       <div>
         <h1 style="font-size:1.5rem;margin-bottom:0.5rem;">Aurum ERP requires JavaScript</h1>
         <p>Please enable JavaScript in your browser settings to use this application.</p>
@@ -133,15 +176,14 @@
     // talk to the backend directly on :8080.
     var __devPorts = ["8123", "5500", "5173"];
     window.__AURUM_API_BASE__ =
-      ((location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
-        __devPorts.indexOf(location.port) !== -1)
-        ? "http://localhost:8080"
+      __devPorts.indexOf(location.port) !== -1
+        ? (location.protocol + "//" + location.hostname + ":8080")
         : location.origin;
   </script>
 
   <!-- ========== Cache-busted Script & CSS Loader ========== -->
   <script>
-    (function() {
+    (function () {
       var V = Date.now();
 
       // Bust CSS cache
@@ -171,7 +213,9 @@
         'js/modules/client-portal.js',
         'js/modules/attachments-renderer.js',
         'js/modules/voice-order.js',
+        'js/modules/commerce.js',
         'js/modules/forms.js',
+        'js/modules/calendar.js',
         'js/form.js',
         'js/app.js',
         'js/bootstrap.js'
@@ -183,8 +227,8 @@
         var s = document.createElement('script');
         s.src = files[i] + '?v=' + V;
         s.async = false;
-        s.onload = function() { loadNext(i + 1); };
-        s.onerror = function() {
+        s.onload = function () { loadNext(i + 1); };
+        s.onerror = function () {
           console.error('[Aurum] Failed to load: ' + files[i]);
           loadNext(i + 1); // Continue loading remaining scripts
         };
@@ -198,10 +242,10 @@
   <!-- ========== Keyboard & Accessibility Helpers ========== -->
   <script>
     // Close modal on Escape key
-    document.addEventListener('keydown', function(e) {
+    document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
         var backdrops = document.querySelectorAll('.modal-backdrop:not([hidden])');
-        backdrops.forEach(function(bd) {
+        backdrops.forEach(function (bd) {
           bd.hidden = true;
         });
       }
@@ -209,18 +253,18 @@
 
     // NOTE: mobile sidebar open/close (menuToggle click, backdrop click,
     // aria-expanded, Escape-to-close, body-scroll-lock, auto-close on nav
-    // tap) is handled entirely by app.js's openSidebar()/closeSidebar() —
+    // tap) is handled entirely by app.js's openSidebar()/closeSidebar() -
     // see _initApp() there. This file used to also attach its own click
     // listener here, which toggled a `visible` class that styles.css never
     // actually defines (only `.sidebar-backdrop.active` has a rule) and
     // raced against app.js's listener on every click, each one immediately
-    // undoing the other's toggle — the net effect was that the hamburger
+    // undoing the other's toggle - the net effect was that the hamburger
     // button did nothing. Do not re-add a second handler here; extend
     // app.js's version instead.
 
     // Trap focus inside modal when open (basic a11y)
-    document.querySelectorAll('.modal-backdrop').forEach(function(backdrop) {
-      backdrop.addEventListener('keydown', function(e) {
+    document.querySelectorAll('.modal-backdrop').forEach(function (backdrop) {
+      backdrop.addEventListener('keydown', function (e) {
         if (e.key !== 'Tab') return;
         var focusable = backdrop.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
         if (focusable.length === 0) return;
@@ -237,4 +281,5 @@
     });
   </script>
 </body>
+
 </html>

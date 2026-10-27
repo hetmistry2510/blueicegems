@@ -13,6 +13,8 @@ import {
   getSignedUploadUrl,
   deleteObject,
   publicUrlFor,
+  localObjectKey,
+  localFileUrl,
 } from "../spaces.js";
 import { serviceClient } from "../supabase.js";
 
@@ -34,7 +36,7 @@ export default async function filesRoutes(fastify) {
     // IMPORTANT: req.file() only populates `data.fields` with parts that
     // arrived BEFORE the file in the multipart stream. Our frontend sends
     // `file` first and ownerType/ownerId/visibility after it, so those
-    // fields were silently missing when read this way — that's exactly
+    // fields were silently missing when read this way - that's exactly
     // why uploads were landing under /uploads/card/undefined/... (ownerId
     // was genuinely undefined at this point, not just falsy).
     //
@@ -65,7 +67,7 @@ export default async function filesRoutes(fastify) {
     const ownerId    = values.ownerId;
     const visibility = values.visibility ?? "private";
 
-    const ALLOWED_OWNERS = ["card", "catalog", "client", "invoice", "user", "comment"];
+    const ALLOWED_OWNERS = ["card", "catalog", "client", "invoice", "user", "comment", "quote", "appraisal", "repair"];
     if (!ALLOWED_OWNERS.includes(ownerType)) {
       // In development, default to 'card' so file uploads from the demo UI
       // continue to work even if caller omitted ownerType. In production
@@ -132,53 +134,56 @@ export default async function filesRoutes(fastify) {
         url,
       };
     } catch (uploadErr) {
-      // If the error indicates the bucket doesn't exist, fallback to local storage.
+      // Spaces is optional in local dev. Persist the bytes on disk AND a files
+      // row, or the photo only exists in the browser that just uploaded it.
       const msg = String(uploadErr?.message || uploadErr);
-      if (msg.includes("The specified bucket does not exist") || msg.includes("NoSuchBucket")) {
+      const code = String(uploadErr?.code || "");
+      const isDbError = /^(23|22|PGRST)/.test(code);
+      const bucketMissing = msg.includes("The specified bucket does not exist") || msg.includes("NoSuchBucket");
+      if (!isDbError && (bucketMissing || config.env !== "production")) {
         const uploadsRoot = path.join(process.cwd(), "uploads");
         const ownerDir = path.join(uploadsRoot, ownerType || "unknown", String(ownerId || "_"));
         fs.mkdirSync(ownerDir, { recursive: true });
-        const safeName = `${Date.now()}-${filePart.filename.replace(/[^a-z0-9_.-]/gi, "_")}`;
+        const safeName = `${Date.now()}-${(filePart.filename || "file").replace(/[^a-z0-9_.-]/gi, "_")}`;
+        const relative = `${ownerType}/${ownerId}/${safeName}`;
         const outPath = path.join(ownerDir, safeName);
         fs.writeFileSync(outPath, buffer);
-        // Build an ABSOLUTE url (protocol + host), not a bare "/uploads/..." path.
-        // A relative path resolves against whatever origin loaded the PAGE, which
-        // in dev is often a different port/host than this API server (e.g. a
-        // static file server or Live Server). Images kept working because the
-        // frontend also keeps a local base64 preview independent of this url —
-        // but voice notes rely entirely on this url to play, so a relative path
-        // silently 404'd against the wrong origin.
+        // Absolute URL: a bare "/uploads/..." path resolves against the page
+        // origin, which in dev is often a different host than this API.
         const origin = `${req.protocol}://${req.headers.host}`;
-        url = `${origin}/uploads/${ownerType}/${ownerId}/${safeName}`;
+        url = `${origin}/uploads/${relative}`;
+        const storedKey = localObjectKey(relative);
 
-        // Try to record metadata in Supabase, but if that fails, return local info
-        try {
-          const { data: row, error } = await serviceClient
-            .from("files")
-            .insert({
-              owner_type: ownerType,
-              owner_id: ownerId,
-              filename: filePart.filename,
-              content_type: filePart.mimetype,
-              size_bytes: buffer.length,
-              spaces_key: null,
-              visibility,
-              uploaded_by: user.id,
-              // store local path in metadata column if available
-            })
-            .select()
-            .single();
-          if (!error) {
-            return { id: row.id, key: null, filename: filePart.filename, contentType: filePart.mimetype, size: buffer.length, visibility, url };
-          }
-        } catch (dbErr) {
-          // ignore DB write errors for local fallback — still return file info
-          console.warn('[files] local fallback saved but DB insert failed', dbErr);
+        const rowBase = {
+          owner_type: ownerType,
+          owner_id: String(ownerId),
+          filename: filePart.filename,
+          content_type: filePart.mimetype,
+          size_bytes: buffer.length,
+          spaces_key: storedKey,
+          visibility,
+        };
+        let inserted = await serviceClient.from("files").insert({
+          ...rowBase,
+          uploaded_by: user.isDev ? null : user.id,
+        }).select().single();
+        if (inserted.error && !user.isDev) {
+          inserted = await serviceClient.from("files").insert(rowBase).select().single();
         }
-
-        return { id: null, key: null, filename: filePart.filename, contentType: filePart.mimetype, size: buffer.length, visibility, url };
+        if (inserted.error) {
+          fastify.log.warn({ err: inserted.error.message }, "local file saved but metadata insert failed");
+          return { id: null, key: storedKey, filename: filePart.filename, contentType: filePart.mimetype, size: buffer.length, visibility, url };
+        }
+        return {
+          id: inserted.data.id,
+          key: storedKey,
+          filename: filePart.filename,
+          contentType: filePart.mimetype,
+          size: buffer.length,
+          visibility,
+          url,
+        };
       }
-      // Not a bucket-missing error — rethrow for the framework to handle
       throw uploadErr;
     }
   });
@@ -186,7 +191,7 @@ export default async function filesRoutes(fastify) {
   /**
    * POST /api/files/presign
    * Get a presigned PUT URL so the browser uploads DIRECTLY to DO Spaces
-   * (bypasses our server — best for large files like CAD/voice notes).
+   * (bypasses our server - best for large files like CAD/voice notes).
    *
    * After the browser uploads, it must call POST /api/files/confirm to
    * persist the metadata row.
@@ -194,7 +199,7 @@ export default async function filesRoutes(fastify) {
   fastify.post("/presign", async (req) => {
     const user = req.requireAuth();
     const schema = z.object({
-      ownerType:   z.enum(["card", "catalog", "client", "invoice", "user", "comment"]),
+      ownerType:   z.enum(["card", "catalog", "client", "invoice", "user", "comment", "quote", "appraisal", "repair"]),
       ownerId:     z.string().min(1),
       filename:    z.string().min(1),
       contentType: z.string().min(1),
@@ -214,7 +219,7 @@ export default async function filesRoutes(fastify) {
     const user = req.requireAuth();
     const schema = z.object({
       key:         z.string().min(1),
-      ownerType:   z.enum(["card", "catalog", "client", "invoice", "user", "comment"]),
+      ownerType:   z.enum(["card", "catalog", "client", "invoice", "user", "comment", "quote", "appraisal", "repair"]),
       ownerId:     z.string().min(1),
       filename:    z.string().min(1),
       contentType: z.string().min(1),
@@ -256,15 +261,19 @@ export default async function filesRoutes(fastify) {
       e.statusCode = 404;
       throw e;
     }
-    const url = row.visibility === "public"
-      ? publicUrlFor(row.spaces_key)
-      : await getSignedDownloadUrl(row.spaces_key);
+    const origin = `${req.protocol}://${req.headers.host}`;
+    const url = localFileUrl(row.spaces_key, origin)
+      || (row.visibility === "public"
+        ? publicUrlFor(row.spaces_key)
+        : await getSignedDownloadUrl(row.spaces_key));
     return { id: row.id, filename: row.filename, url };
   });
 
   /**
    * DELETE /api/files/:id
    * Removes object from Spaces + row from DB.
+   * The row must go even if the object is already missing — otherwise the
+   * card keeps showing the attachment after every refresh.
    */
   fastify.delete("/:id", async (req, reply) => {
     const user = req.requireAuth();
@@ -275,15 +284,50 @@ export default async function filesRoutes(fastify) {
       .single();
     if (error || !row) {
       reply.code(404);
-      return { error: "not_found" };
+      return { error: "not_found", message: "File not found" };
     }
-    // Permission: uploader or owner can delete.
-    if (row.uploaded_by !== user.id && user.roleId !== "owner") {
+    if (!(await canDeleteFile(user, row))) {
       reply.code(403);
-      return { error: "forbidden" };
+      return { error: "forbidden", message: "You can't remove this file" };
     }
-    await deleteObject(row.spaces_key);
-    await serviceClient.from("files").delete().eq("id", row.id);
+    if (row.spaces_key) {
+      try {
+        await deleteObject(row.spaces_key);
+      } catch (err) {
+        req.log.warn({ err, key: row.spaces_key }, "storage delete failed; removing file record anyway");
+      }
+    }
+    const { error: delErr } = await serviceClient.from("files").delete().eq("id", row.id);
+    if (delErr) throw delErr;
     return { ok: true };
   });
+}
+
+// Owner, the uploader, any staff member on a job file, or the client
+// who owns the card. A designer removing a client's photo has to work —
+// limiting this to the uploader made the attachment come back on refresh
+// whenever someone else had uploaded it.
+async function canDeleteFile(user, row) {
+  if (!user) return false;
+  if (user.roleId === "owner" || user.isDev) return true;
+  if (row.uploaded_by && row.uploaded_by === user.id) return true;
+  const onJob = ["card", "comment", "quote", "appraisal", "repair"].includes(row.owner_type);
+  if (user.roleId && user.roleId !== "client" && onJob) return true;
+  if (user.roleId === "client" && row.owner_type === "card" && row.owner_id) {
+    const { data: link } = await serviceClient
+      .from("client_sub_users")
+      .select("client_id")
+      .eq("auth_user_id", user.id)
+      .eq("is_active", true)
+      .limit(1)
+      .maybeSingle();
+    if (!link?.client_id) return false;
+    const { data: card } = await serviceClient
+      .from("cards")
+      .select("client_id")
+      .eq("id", row.owner_id)
+      .maybeSingle();
+    return !!card && card.client_id === link.client_id;
+  }
+  return false;
 }

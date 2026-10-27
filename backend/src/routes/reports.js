@@ -1,7 +1,9 @@
 // =============================================================
-// Reports — aggregations. Some are Owner-only (P&L, margin).
+// Reports - aggregations. Some are Owner-only (P&L, margin).
 // =============================================================
 import { serviceClient } from "../supabase.js";
+import { isMissingSchema } from "../services/db.js";
+import { round2 } from "../services/ledger.js";
 
 export default async function reportsRoutes(fastify) {
   /** Sales by client (Owner gets names, others get codes via client) */
@@ -25,7 +27,7 @@ export default async function reportsRoutes(fastify) {
     return { rows: data };
   });
 
-  /** Aging receivables — buckets 0-30 / 31-60 / 61-90 / 90+ days past due */
+  /** Aging receivables - buckets 0-30 / 31-60 / 61-90 / 90+ days past due */
   fastify.get("/aging-receivables", async (req) => {
     req.requirePermission("view_reports");
     const { data: invs, error } = await serviceClient.from("invoices")
@@ -46,28 +48,11 @@ export default async function reportsRoutes(fastify) {
     return { buckets };
   });
 
-  /** GST report — month-by-month aggregate (last 12 months) */
-  fastify.get("/gst", async (req) => {
-    req.requirePermission("view_gst");
-    const { data, error } = await serviceClient.from("invoices")
-      .select("issue_date, amount, cgst, sgst, igst, tax_amount").order("issue_date", { ascending: false }).limit(2000);
-    if (error) throw error;
-    const months = new Map();
-    for (const i of data ?? []) {
-      const ym = i.issue_date?.slice(0, 7);
-      if (!ym) continue;
-      const cur = months.get(ym) ?? { period: ym, taxable: 0, cgst: 0, sgst: 0, igst: 0, total_tax: 0 };
-      cur.taxable += Number(i.amount);
-      cur.cgst    += Number(i.cgst);
-      cur.sgst    += Number(i.sgst);
-      cur.igst    += Number(i.igst);
-      cur.total_tax += Number(i.tax_amount);
-      months.set(ym, cur);
-    }
-    return { rows: [...months.values()].sort((a,b) => b.period.localeCompare(a.period)) };
-  });
+  /** Sales tax report. /gst remains as an alias so older clients keep working. */
+  fastify.get("/gst", async (req) => salesTaxReport(req));
+  fastify.get("/sales-tax", async (req) => salesTaxReport(req));
 
-  /** Profit & Loss — Owner only */
+  /** Profit & Loss - Owner only */
   fastify.get("/pnl", async (req) => {
     req.requirePermission("view_pnl");
     const { data: invs } = await serviceClient.from("invoices").select("amount, paid, status");
@@ -75,7 +60,7 @@ export default async function reportsRoutes(fastify) {
     const revenue = (invs ?? []).reduce((s, i) => s + Number(i.paid), 0);
     const invoiced = (invs ?? []).reduce((s, i) => s + Number(i.amount), 0);
     const salaryCost = (logs ?? []).reduce((s, l) => s + Number(l.hours) * Number(l.user?.hourly_cost ?? 0), 0);
-    // Simple material & overhead ratios — refine in production
+    // Simple material & overhead ratios - refine in production
     const materialCost = revenue * 0.38;
     const overhead     = revenue * 0.08;
     const totalCost    = salaryCost + materialCost + overhead;
@@ -84,7 +69,7 @@ export default async function reportsRoutes(fastify) {
     return { revenue, invoiced, salaryCost, materialCost, overhead, totalCost, grossProfit, marginPct };
   });
 
-  /** Credit utilization — list of clients sorted by % of limit used */
+  /** Credit utilization - list of clients sorted by % of limit used */
   fastify.get("/credit-utilization", async (req) => {
     req.requirePermission("view_reports");
     const { data, error } = await serviceClient.from("clients")
@@ -97,4 +82,51 @@ export default async function reportsRoutes(fastify) {
     })).sort((a,b) => b.utilization_pct - a.utilization_pct);
     return { rows };
   });
+}
+
+async function salesTaxReport(req) {
+  req.requirePermission("view_gst");
+  let { data, error } = await serviceClient.from("invoices")
+    .select("issue_date, invoice_number, amount, subtotal, state_tax, local_tax, tax_amount, tax_jurisdiction, ship_state")
+    .order("issue_date", { ascending: false }).limit(2000);
+  if (error && isMissingSchema(error)) {
+    const fallback = await serviceClient.from("invoices")
+      .select("issue_date, invoice_number, amount, tax_amount").limit(2000);
+    data = (fallback.data || []).map(i => ({ ...i, subtotal: i.amount, state_tax: 0, local_tax: 0 }));
+    error = fallback.error;
+  }
+  if (error) throw error;
+  const months = new Map();
+  const jurisdictions = new Map();
+  for (const i of data || []) {
+    const ym = String(i.issue_date || "").slice(0, 7);
+    const stateTax = Number(i.state_tax) || 0;
+    const localTax = Number(i.local_tax) || 0;
+    const taxable = Number(i.subtotal) || Math.max(0, Number(i.amount) - stateTax - localTax);
+    if (ym) {
+      const cur = months.get(ym) || { period: ym, taxable: 0, state_tax: 0, local_tax: 0, total_tax: 0 };
+      cur.taxable += taxable;
+      cur.state_tax += stateTax;
+      cur.local_tax += localTax;
+      cur.total_tax += stateTax + localTax;
+      months.set(ym, cur);
+    }
+    const key = i.tax_jurisdiction || i.ship_state || "Unspecified";
+    const j = jurisdictions.get(key) || { jurisdiction: key, taxable: 0, state_tax: 0, local_tax: 0 };
+    j.taxable += taxable;
+    j.state_tax += stateTax;
+    j.local_tax += localTax;
+    jurisdictions.set(key, j);
+  }
+  const tidy = (rows) => rows.map(r => ({
+    ...r,
+    taxable: round2(r.taxable),
+    state_tax: round2(r.state_tax),
+    local_tax: round2(r.local_tax),
+    ...(r.total_tax != null ? { total_tax: round2(r.total_tax) } : {}),
+  }));
+  return {
+    rows: tidy([...months.values()]).sort((a, b) => b.period.localeCompare(a.period)),
+    jurisdictions: tidy([...jurisdictions.values()]).sort((a, b) => (b.state_tax + b.local_tax) - (a.state_tax + a.local_tax)),
+  };
 }

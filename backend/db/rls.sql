@@ -1,5 +1,5 @@
 -- =====================================================================
--- Aurum ERP — Row Level Security
+-- Aurum ERP - Row Level Security
 --   Run AFTER schema.sql.
 --   Run in: Supabase Studio → SQL Editor → New query → paste → run
 -- =====================================================================
@@ -93,7 +93,7 @@ alter table public.audit_log              enable row level security;
 alter table public.automation_rules       enable row level security;
 
 -- =====================================================================
--- PROFILES — everyone sees other internal profiles; clients see nobody
+-- PROFILES - everyone sees other internal profiles; clients see nobody
 -- =====================================================================
 drop policy if exists profiles_self_read on public.profiles;
 create policy profiles_self_read on public.profiles for select using (id = auth.uid());
@@ -111,7 +111,7 @@ create policy profiles_owner_all on public.profiles for all
   using (public.is_owner()) with check (public.is_owner());
 
 -- =====================================================================
--- ROLES / PERMISSIONS / DEPARTMENTS — readable to internal; mutable by owner
+-- ROLES / PERMISSIONS / DEPARTMENTS - readable to internal; mutable by owner
 -- =====================================================================
 drop policy if exists roles_internal_read on public.roles;
 create policy roles_internal_read on public.roles for select
@@ -138,7 +138,7 @@ create policy departments_owner_write on public.departments for all
   using (public.is_owner()) with check (public.is_owner());
 
 -- =====================================================================
--- CLIENTS — Owner: all rows. Sales/HOD/Designer/Accountant: rows visible
+-- CLIENTS - Owner: all rows. Sales/HOD/Designer/Accountant: rows visible
 --   (but the API redacts PII fields). Client users: only their own client row.
 -- =====================================================================
 drop policy if exists clients_owner_all on public.clients;
@@ -170,7 +170,7 @@ create policy pricing_tiers_owner_write on public.pricing_tiers for all
   using (public.is_owner()) with check (public.is_owner());
 
 -- =====================================================================
--- CATALOG — internal sees all; clients see only published, visible products
+-- CATALOG - internal sees all; clients see only published, visible products
 -- =====================================================================
 drop policy if exists catalog_categories_read on public.catalog_categories;
 create policy catalog_categories_read on public.catalog_categories for select using (true);
@@ -201,7 +201,7 @@ create policy boards_internal_read on public.boards for select
 
 drop policy if exists boards_client_read on public.boards;
 create policy boards_client_read on public.boards for select
-  using (public.is_client_user() and visibility = 'public');
+  using (public.is_client_user() and client_id = public.my_client_id());
 
 drop policy if exists boards_member_write on public.boards;
 create policy boards_member_write on public.boards for all
@@ -226,7 +226,7 @@ drop policy if exists board_members_write on public.board_members;
 create policy board_members_write on public.board_members for all
   using (public.is_owner()) with check (public.is_owner());
 
--- CARDS: complex — internal users see everything except other clients' cards
+-- CARDS: complex - internal users see everything except other clients' cards
 -- when the role is Designer (who only sees assigned cards on b1)
 drop policy if exists cards_internal_read on public.cards;
 create policy cards_internal_read on public.cards for select using (
@@ -291,7 +291,7 @@ create policy card_time_logs_own on public.card_time_logs for all
   with check (user_id = auth.uid() or public.is_owner());
 
 -- =====================================================================
--- INVOICES + PAYMENTS — staff see all; clients see only their own
+-- INVOICES + PAYMENTS - staff see all; clients see only their own
 -- =====================================================================
 drop policy if exists invoices_internal_read on public.invoices;
 create policy invoices_internal_read on public.invoices for select
@@ -325,7 +325,7 @@ create policy payments_write on public.payments for all
   with check (public.has_permission('record_payment') or public.is_owner());
 
 -- =====================================================================
--- FILES — owners see their entity files; clients only see their own owner_ids
+-- FILES - owners see their entity files; clients only see their own owner_ids
 -- =====================================================================
 drop policy if exists files_internal_read on public.files;
 create policy files_internal_read on public.files for select
@@ -354,14 +354,14 @@ create policy files_delete on public.files for delete using (
 );
 
 -- =====================================================================
--- PERSONAL TO-DOS — only the owner of the todo sees it
+-- PERSONAL TO-DOS - only the owner of the todo sees it
 -- =====================================================================
 drop policy if exists todos_owner on public.personal_todos;
 create policy todos_owner on public.personal_todos for all
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 -- =====================================================================
--- NOTIFICATIONS — only recipient sees them
+-- NOTIFICATIONS - only recipient sees them
 -- =====================================================================
 drop policy if exists notifications_self on public.notifications;
 create policy notifications_self on public.notifications for select
@@ -372,7 +372,7 @@ create policy notifications_self_update on public.notifications for update
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 -- =====================================================================
--- AUDIT LOG — immutable; readable by Owner only
+-- AUDIT LOG - immutable; readable by Owner only
 -- =====================================================================
 drop policy if exists audit_owner_read on public.audit_log;
 create policy audit_owner_read on public.audit_log for select using (public.is_owner());
@@ -382,7 +382,7 @@ create policy audit_insert on public.audit_log for insert with check (actor_id =
 -- intentionally no UPDATE or DELETE policy → rows are immutable
 
 -- =====================================================================
--- AUTOMATIONS — Owner only
+-- AUTOMATIONS - Owner only
 -- =====================================================================
 drop policy if exists automations_owner on public.automation_rules;
 create policy automations_owner on public.automation_rules for all

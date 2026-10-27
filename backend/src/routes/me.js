@@ -1,19 +1,64 @@
 // =============================================================
 // Identity endpoints
-//   GET /api/public-config — anon Supabase config (safe to expose)
-//   GET /api/me            — current user profile + role + permissions + client link
+//   GET /api/public-config - anon Supabase config (safe to expose)
+//   GET /api/me            - current user profile + role + permissions + client link
 // =============================================================
 import config from "../config.js";
 import { serviceClient } from "../supabase.js";
 
 export default async function meRoutes(fastify) {
-  // ---- Public config (no auth) — frontend needs anon key to run Supabase Auth ----
+  // ---- Public config (no auth) - frontend needs anon key to run Supabase Auth ----
   fastify.get("/public-config", async () => ({
     supabaseUrl: config.supabase.url,
     supabaseAnonKey: config.supabase.anonKey,
     devAllowUnauth: !config.isProd && config.devAllowUnauth,
     env: config.env,
+    tax: "builtin",
   }));
+
+  // Company name → login email. Password is checked by Supabase afterwards,
+  // so this never accepts or returns a password.
+  fastify.post("/auth/resolve-login", async (req, reply) => {
+    const identifier = String(req.body?.identifier || "").trim();
+    if (!identifier || identifier.length > 200) {
+      reply.code(400);
+      return { error: "bad_request", message: "Enter your company name or email." };
+    }
+    if (identifier.includes("@")) {
+      return { email: identifier.toLowerCase() };
+    }
+
+    const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const want = norm(identifier);
+    const { data, error } = await serviceClient.from("clients").select("id, name, email, code");
+    if (error) throw error;
+    const matches = (data || []).filter(c => norm(c.name) === want || norm(c.code) === want);
+    if (matches.length === 0) {
+      reply.code(404);
+      return { error: "not_found", message: "No client found with that company name. Try the email instead." };
+    }
+    if (matches.length > 1) {
+      reply.code(409);
+      return { error: "ambiguous", message: "More than one client uses that name. Sign in with the email instead." };
+    }
+
+    const client = matches[0];
+    const { data: links } = await serviceClient
+      .from("client_sub_users")
+      .select("email, role, auth_user_id")
+      .eq("client_id", client.id)
+      .eq("is_active", true)
+      .not("auth_user_id", "is", null);
+    const primary = (links || []).find(l => (l.email || "").toLowerCase() === (client.email || "").toLowerCase())
+      || (links || []).find(l => l.role === "full_access")
+      || (links || [])[0];
+    const email = (primary?.email || client.email || "").trim().toLowerCase();
+    if (!email || !primary) {
+      reply.code(404);
+      return { error: "not_found", message: "This client does not have a login yet. Ask the owner to set a password." };
+    }
+    return { email };
+  });
 
   // ---- Current user ----
   fastify.get("/me", async (req) => {

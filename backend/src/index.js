@@ -1,5 +1,5 @@
 // =============================================================
-// Aurum ERP — backend entrypoint
+// Aurum ERP - backend entrypoint
 // Fastify HTTP server with Supabase, DO Spaces, Resend wired in.
 // Deployed to DigitalOcean App Platform.
 // =============================================================
@@ -27,6 +27,9 @@ import reportsRoutes       from "./routes/reports.js";
 import activityRoutes      from "./routes/activity.js";
 import bootstrapRoutes     from "./routes/bootstrap.js";
 import meRoutes            from "./routes/me.js";
+import commerceRoutes      from "./routes/commerce.js";
+import floorRoutes         from "./routes/floor.js";
+import { startSchedulers } from "./services/scheduler.js";
 
 const fastify = Fastify({
   logger: config.isProd
@@ -60,6 +63,15 @@ try {
   fastify.log.warn('Could not register @fastify/static; uploaded local fallbacks may not be served:', e?.message ?? e);
 }
 
+// Keep the raw JSON body on the request for handlers that need the exact bytes.
+fastify.removeContentTypeParser("application/json");
+fastify.addContentTypeParser(/^application\/json($|;)/, { parseAs: "buffer" }, (req, body, done) => {
+  req.rawBody = body;
+  if (!body || body.length === 0) { done(null, {}); return; }
+  try { done(null, JSON.parse(body.toString("utf8"))); }
+  catch (err) { err.statusCode = 400; done(err); }
+});
+
 // Auth: every protected route uses `request.requireAuth()` from this plugin
 await fastify.register(authPlugin);
 
@@ -71,7 +83,7 @@ fastify.get("/", async () => ({
   version: "1.0.0",
 }));
 
-// Health check — used by DO App Platform's health probe
+// Health check - used by DO App Platform's health probe
 fastify.get("/health", async () => ({
   ok: true,
   uptime: process.uptime(),
@@ -93,6 +105,8 @@ await fastify.register(reportsRoutes,       { prefix: "/api/reports" });
 await fastify.register(activityRoutes,      { prefix: "/api/activity" });
 await fastify.register(bootstrapRoutes,     { prefix: "/api/bootstrap" });
 await fastify.register(meRoutes,            { prefix: "/api" });
+await fastify.register(commerceRoutes);
+await fastify.register(floorRoutes);
 
 // ---- Error handler ----
 fastify.setErrorHandler((err, req, reply) => {
@@ -109,6 +123,7 @@ fastify.setErrorHandler((err, req, reply) => {
 try {
   await fastify.listen({ port: config.port, host: "0.0.0.0" });
   fastify.log.info(`✓ Aurum ERP API listening on :${config.port}`);
+  startSchedulers(fastify.log);
 } catch (err) {
   fastify.log.error(err);
   process.exit(1);

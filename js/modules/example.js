@@ -1,5 +1,5 @@
 /* ===========================================
-   Report Generator — data-driven, multi-format
+   Report Generator - data-driven, multi-format
    =========================================== */
 
 const ReportGen = {
@@ -182,24 +182,24 @@ const ReportGen = {
 
   _csvExecutive(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Aurum ERP — Executive Summary"]);
+    csv += ReportGen._csvRow(["Aurum ERP - Executive Summary"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += ReportGen._csvRow(["Generated", new Date().toLocaleString()]);
     csv += "\n";
     csv += ReportGen._csvRow(["Metric", "Value", "Change"]);
-    csv += ReportGen._csvRow(["Revenue (MTD)", m.mtdRevenue, m.revenueDelta != null ? (m.revenueDelta >= 0 ? "+" : "") + m.revenueDelta + "% vs last month" : "—"]);
+    csv += ReportGen._csvRow(["Revenue (MTD)", m.mtdRevenue, m.revenueDelta != null ? (m.revenueDelta >= 0 ? "+" : "") + m.revenueDelta + "% vs last month" : "-"]);
     csv += ReportGen._csvRow(["Receivables", m.totalReceivables, m.overdueInvs.length + " overdue invoices"]);
-    csv += ReportGen._csvRow(["Pipeline Value (weighted)", m.pipelineValue, "—"]);
-    csv += ReportGen._csvRow(["Gross Margin", m.grossMargin + "%", "—"]);
+    csv += ReportGen._csvRow(["Pipeline Value (weighted)", m.pipelineValue, "-"]);
+    csv += ReportGen._csvRow(["Gross Margin", m.grossMargin + "%", "-"]);
     csv += ReportGen._csvRow(["Active Cards", m.activeCards, m.overdueCards + " overdue"]);
-    csv += ReportGen._csvRow(["Design Hours (MTD)", m.totalDesignHrs + "h", "—"]);
+    csv += ReportGen._csvRow(["Design Hours (MTD)", m.totalDesignHrs + "h", "-"]);
     csv += ReportGen._csvRow(["Clients", m.totalClients, m.clientsOnHold + " on credit hold"]);
     return { content: csv, filename: `Aurum_executive_${new Date().toISOString().slice(0,10)}.csv` };
   },
 
   _csvFinancial(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Aurum ERP — Financial Detail"]);
+    csv += ReportGen._csvRow(["Aurum ERP - Financial Detail"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Summary"]);
@@ -225,7 +225,7 @@ const ReportGen = {
 
   _csvPipeline(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Aurum ERP — Pipeline & Cards"]);
+    csv += ReportGen._csvRow(["Aurum ERP - Pipeline & Cards"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Pipeline Summary"]);
@@ -251,7 +251,7 @@ const ReportGen = {
 
   _csvClients(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Aurum ERP — Client Summary"]);
+    csv += ReportGen._csvRow(["Aurum ERP - Client Summary"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Client Detail"]);
@@ -282,7 +282,7 @@ const ReportGen = {
     const dline = "═".repeat(w);
     return `
 ${dline}
-  AURUM ERP — EXECUTIVE SUMMARY
+  AURUM ERP - EXECUTIVE SUMMARY
 ${dline}
 
   Period:      ${m.mtd.label}
@@ -316,7 +316,7 @@ ${dline}
     const line = "─".repeat(w);
     let text = `
 ${"═".repeat(w)}
-  AURUM ERP — FINANCIAL DETAIL
+  AURUM ERP - FINANCIAL DETAIL
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}
@@ -324,7 +324,7 @@ ${"═".repeat(w)}
 ${line}
   OVERDUE INVOICES (${m.overdueInvs.length})
 ${line}
-${m.overdueInvs.length === 0 ? "  None — all invoices are within terms.\n" :
+${m.overdueInvs.length === 0 ? "  None - all invoices are within terms.\n" :
   m.overdueInvs.map(i => `  ${i.id.padEnd(16)} ${String(i.clientName).padEnd(20)} ${inr(i.amount - i.paid).padStart(12)}  Due: ${i.dueDate}`).join("\n")}
 
 ${line}
@@ -351,7 +351,7 @@ ${DATA.payments.filter(p => ReportGen._inRange(p.date, m.mtd)).map(p =>
     const line = "─".repeat(w);
     return `
 ${"═".repeat(w)}
-  AURUM ERP — PIPELINE & CARDS
+  AURUM ERP - PIPELINE & CARDS
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}
@@ -381,7 +381,7 @@ ${DATA.cards.filter(c => !c.archived).map(c =>
     const line = "─".repeat(w);
     return `
 ${"═".repeat(w)}
-  AURUM ERP — CLIENT SUMMARY
+  AURUM ERP - CLIENT SUMMARY
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}

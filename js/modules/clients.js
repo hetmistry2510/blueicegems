@@ -165,11 +165,11 @@ const Clients = {
               </td>
               <td data-label="Code"><code style="font-size:11px;background:var(--color-surface-2);padding:2px 6px;border-radius:4px;">${esc(cl.code || "")}</code></td>
               <td data-label="Contact">
-                <div style="font-size:12px;">${esc(cl.email || "—")}</div>
+                <div style="font-size:12px;">${esc(cl.email || "-")}</div>
                 <div style="font-size:11px;color:var(--color-text-muted);">${esc(cl.phone || "")}</div>
               </td>
-              <td data-label="City">${esc(cl.city || "—")}</td>
-              <td data-label="Tier"><span class="label-pill">${esc(cl.tier || "—")}</span></td>
+              <td data-label="City">${esc(cl.city || "-")}</td>
+              <td data-label="Tier"><span class="label-pill">${esc(cl.tier || "-")}</span></td>
               <td data-label="Credit Limit">${inr(cl.creditLimit)}</td>
               <td data-label="Outstanding">
                 <strong style="${creditPct >= 80 ? 'color:var(--color-danger);' : creditPct >= 60 ? 'color:var(--color-warning);' : ''}">${inr(cl.outstanding)}</strong>
@@ -253,10 +253,10 @@ const Clients = {
 
         <div class="detail-section">
           <h4>Contact</h4>
-          <div class="detail-row"><span class="label">Email</span><span class="value">${esc(cl.email || "—")}</span></div>
-          <div class="detail-row"><span class="label">Phone</span><span class="value">${esc(cl.phone || "—")}</span></div>
-          <div class="detail-row"><span class="label">City</span><span class="value">${esc(cl.city || "—")}</span></div>
-          <div class="detail-row"><span class="label">Payment terms</span><span class="value">${esc(cl.terms || "—")}</span></div>
+          <div class="detail-row"><span class="label">Email</span><span class="value">${esc(cl.email || "-")}</span></div>
+          <div class="detail-row"><span class="label">Phone</span><span class="value">${esc(cl.phone || "-")}</span></div>
+          <div class="detail-row"><span class="label">City</span><span class="value">${esc(cl.city || "-")}</span></div>
+          <div class="detail-row"><span class="label">Payment terms</span><span class="value">${esc(cl.terms || "-")}</span></div>
           <div class="detail-row"><span class="label">Status</span><span class="value">${
             cl.status === 'credit-hold'
               ? '<span class="status-pill status-hold">CREDIT HOLD</span>'
@@ -270,9 +270,10 @@ const Clients = {
         <div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--color-border);">
           <button class="btn btn-sm btn-primary" onclick="Forms.editClient('${esc(cl.id)}')">✎ Edit Client</button>
           ${cl.status === 'credit-hold' ? `<button class="btn btn-sm" onclick="Clients.releaseHold('${esc(cl.id)}')">✅ Release from Hold</button>` : ""}
-          ${cl.status === 'active' ? `<button class="btn btn-sm btn-danger" onclick="Clients.placeOnHold('${esc(cl.id)}')">🔒 Place on Credit Hold</button>` : ""}
+          ${cl.status === 'active' ? `<button class="btn btn-sm btn-danger" style="background:#dc2626;color:#ffffff;border-color:#dc2626;font-weight:600;" onmouseover="this.style.background='#b91c1c';this.style.color='#ffffff';" onmouseout="this.style.background='#dc2626';this.style.color='#ffffff';" onclick="Clients.placeOnHold('${esc(cl.id)}')">🔒 Place on Credit Hold</button>` : ""}
           ${cl.status === 'suspended' ? `<button class="btn btn-sm" onclick="Clients.reactivate('${esc(cl.id)}')">✅ Reactivate</button>` : ""}
           <button class="btn btn-sm" onclick="navigate('client-portal')">👁 View as Client</button>
+          <button class="btn btn-sm btn-danger" style="margin-left:auto;background:#ef4444;color:#ffffff;border-color:#ef4444;font-weight:600;" onmouseover="this.style.background='#dc2626';this.style.color='#ffffff';" onmouseout="this.style.background='#ef4444';this.style.color='#ffffff';" onclick="Clients.removeClient('${esc(cl.id)}')">🗑️ Remove Client</button>
         </div>
         ` : ""}
 
@@ -300,12 +301,12 @@ const Clients = {
                 const col = (typeof getBoardColumn === "function" && getBoardColumn(c.boardId, c.status))
                          || (typeof statusMeta === "function" && statusMeta(c.status)) || null;
                 const color = col?.color || "#6b7280";
-                const name = col?.name || c.status || "—";
+                const name = col?.name || c.status || "-";
                 return `<tr style="cursor:pointer;" onclick="event.stopPropagation();Kanban.openCard('${esc(c.id)}','${esc(role)}')">
                   <td><strong>${esc(c.id)}</strong> · ${esc(c.title)}</td>
                   <td data-label="Status"><span class="status-pill" style="background:${color}33;color:${color};">${esc(name)}</span></td>
                   <td data-label="Budget">${inr(c.budget)}</td>
-                  <td data-label="Due">${fmtDate(c.dueDate) || "—"}</td>
+                  <td data-label="Due">${fmtDate(c.dueDate) || "-"}</td>
                 </tr>`;
               }).join("")}
             </tbody>
@@ -313,7 +314,10 @@ const Clients = {
         </div>
 
         <div class="detail-section">
-          <h4>Invoices (${invs.length})</h4>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <h4 style="margin:0;">Invoices (${invs.length})</h4>
+            <button class="btn btn-sm btn-primary" onclick="Forms.newInvoice('${esc(cl.id)}')">+ Invoice</button>
+          </div>
           ${invs.length === 0
             ? '<div style="font-size:12.5px;color:var(--color-text-muted);">No invoices for this client.</div>'
             : Clients._invoiceMiniTable(invs)}
@@ -330,8 +334,8 @@ const Clients = {
               ${pmts.map(p => `<tr>
                 <td><strong>${esc(p.id)}</strong></td>
                 <td>${fmtDate(p.date)}</td>
-                <td>${esc(p.invoice || "—")}</td>
-                <td>${esc(p.mode || "—")}</td>
+                <td>${esc(p.invoice || "-")}</td>
+                <td>${esc(p.mode || "-")}</td>
                 <td>${inr(p.amount)}</td>
               </tr>`).join("")}
             </tbody>
@@ -406,6 +410,37 @@ const Clients = {
       catch (e) { showToast("Saved locally (" + e.message + ")"); }
     }
     showToast(`✓ ${cl.name} reactivated`);
+    closeModal();
+    AppState.refresh();
+  },
+
+  async removeClient(clientId) {
+    const cl = clientById(clientId);
+    if (!cl) return;
+    if (!confirm(`Are you sure you want to remove ${cl.name}?`)) return;
+
+    if (window.__AURUM_LIVE__ && window.API && typeof API.clients.delete === "function" && isUuid(clientId)) {
+      try {
+        await API.clients.delete(clientId);
+      } catch (e) {
+        showToast("✗ Could not delete: " + e.message);
+        return;
+      }
+    }
+
+    const idx = DATA.clients.findIndex(c => c.id === clientId);
+    if (idx !== -1) DATA.clients.splice(idx, 1);
+
+    (DATA.cards || []).forEach(c => {
+      if (c.clientId === clientId) {
+        c.clientId = null;
+        c.clientName = "Internal";
+      }
+    });
+
+    closeModal();
+    showToast(`✓ Removed client "${cl.name}"`);
+    AppState.refresh();
     closeModal();
     AppState.refresh();
   },

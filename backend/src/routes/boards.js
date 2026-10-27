@@ -3,7 +3,7 @@
 // =============================================================
 import { z } from "zod";
 import { serviceClient, userClient } from "../supabase.js";
-import { notFound, audit } from "../helpers.js";
+import { notFound, audit, clientIdForUser } from "../helpers.js";
 
 export default async function boardsRoutes(fastify) {
   // -------- BOARDS --------
@@ -16,7 +16,10 @@ export default async function boardsRoutes(fastify) {
       .eq("archived", false)
       .order("created_at", { ascending: false });
     if (error) throw error;
-    const boards = (data ?? []).map(b => ({
+    const myClientId = user.roleId === "client" ? await clientIdForUser(user) : null;
+    const boards = (data ?? [])
+      .filter(b => user.roleId !== "client" || (myClientId && b.client_id === myClientId))
+      .map(b => ({
       ...b,
       members: (b.member_ids ?? []).map(m => m.user_id),
       starred: (b.starred_by ?? []).includes(user.id),
@@ -33,6 +36,10 @@ export default async function boardsRoutes(fastify) {
       .eq("id", req.params.id)
       .single();
     if (error || !data) throw notFound("Board not found");
+    if (user.roleId === "client") {
+      const myClientId = await clientIdForUser(user);
+      if (!myClientId || data.client_id !== myClientId) throw notFound("Board not found");
+    }
     data.starred = (data.starred_by ?? []).includes(user.id);
     return data;
   });
@@ -47,7 +54,7 @@ export default async function boardsRoutes(fastify) {
       color: z.string().optional(),
       visibility: z.enum(["private", "internal", "public"]).default("internal"),
       template: z.string().optional(),  // applied client-side via columns array
-      // Which client this board belongs to (client portal boards only —
+      // Which client this board belongs to (client portal boards only -
       // internal boards leave this null). Previously this had no backend
       // column at all, so bootstrap.js's mapBoards() could never resolve
       // board.clientId from the server; it was always undefined.

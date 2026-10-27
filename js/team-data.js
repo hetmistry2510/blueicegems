@@ -73,7 +73,7 @@ DATA.permissionCatalog = [
     items: [
       { key: "view_reports",        label: "Access reports",          sensitive: false },
       { key: "view_pnl",            label: "View P&L (sensitive)",    sensitive: true },
-      { key: "view_gst",            label: "View GST / tax reports",  sensitive: false },
+      { key: "view_gst",            label: "View sales tax reports", sensitive: false },
       { key: "export_data",         label: "Export reports",          sensitive: false },
     ]
   },
@@ -177,7 +177,7 @@ DATA.roles = [
     name: "Client",
     icon: "🙋",
     color: "#c9a86c",
-    description: "External customer — submits orders, tracks progress, pays online.",
+    description: "External customer - submits orders, tracks progress, pays online.",
     isSystem: true,
     permissions: [
       "view_catalog",
@@ -189,8 +189,8 @@ DATA.roles = [
 DATA.departments = [
   { id: "d1", name: "Executive",      icon: "👑", color: "#1e2a5e", description: "Business leadership & ownership", manager: "u1" },
   { id: "d2", name: "Sales & CRM",    icon: "💼", color: "#b46b00", description: "Client relationships, deals, follow-ups", manager: "u2" },
-  { id: "d3", name: "Design Studio",  icon: "🎨", color: "#6d28d9", description: "Creative design team — CAD, sketches, prototyping", manager: "u4" },
-  { id: "d4", name: "Production",     icon: "🏭", color: "#a87a1e", description: "Manufacturing — wax, casting, setting, polish, QC", manager: null },
+  { id: "d3", name: "Design Studio",  icon: "🎨", color: "#6d28d9", description: "Creative design team - CAD, sketches, prototyping", manager: "u4" },
+  { id: "d4", name: "Production",     icon: "🏭", color: "#a87a1e", description: "Manufacturing - wax, casting, setting, polish, QC", manager: null },
   { id: "d5", name: "Finance & Admin",icon: "📊", color: "#1a5fb4", description: "Accounts, tax, invoicing, operations", manager: "u9" },
 ];
 
@@ -263,21 +263,21 @@ function isClientView() {
 // Returns the client display name for the current viewer
 function clientLabel(clientId) {
   const cl = clientById(clientId);
-  if (!cl) return "—";
+  if (!cl) return "-";
   if (isPrivilegedForClientData()) return cl.name;
-  if (isClientView()) return cl.name; // viewing themselves — fine
+  if (isClientView()) return cl.name; // viewing themselves - fine
   return cl.code; // Sales / HOD / Designer / Accountant see code only
 }
 
 // Returns the employee display name for the current viewer
 function userLabel(userId) {
   const u = userById(userId);
-  if (!u) return "—";
+  if (!u) return "-";
   if (isClientView()) return u.code || "EMP-?"; // Client sees employee code
   return u.name;
 }
 
-// Initials/avatar text — for client viewers, show code-style chars
+// Initials/avatar text - for client viewers, show code-style chars
 function userInitialsForView(userId) {
   const u = userById(userId);
   if (!u) return "?";
@@ -288,7 +288,7 @@ function userInitialsForView(userId) {
   return u.initials;
 }
 
-// Avatar color — keep consistent across views but neutralize for client
+// Avatar color - keep consistent across views but neutralize for client
 function userColorForView(userId) {
   const u = userById(userId);
   if (!u) return "#888";

@@ -1,9 +1,9 @@
 -- =====================================================================
--- Aurum ERP — DEMO DATA loader
+-- Aurum ERP - DEMO DATA loader
 --   Run AFTER schema.sql + rls.sql + seed.sql.
 --   Safe to re-run (idempotent: uses ON CONFLICT DO NOTHING).
 --   Fills clients, catalog products, boards, columns, cards, invoices,
---   payments — so the API has real data to return.
+--   payments - so the API has real data to return.
 --
 --   Note: profiles/users are NOT seeded here. Create your first user
 --   via Supabase Studio → Authentication → Users → Add user (set
@@ -28,7 +28,7 @@ on conflict (code) do nothing;
 -- =====================================================================
 insert into public.catalog_products (sku, name, category_id, metal, icon, base_price, stones, description, weight, hallmark, tags, inventory, status, client_visible, featured) values
   ('AUR-R-001', 'Solitaire Halo Ring',     'cat_ring',     'yellow',  '💍',  85000, 'Natural Diamond 0.75ct',
-    'A timeless solitaire halo ring — the perfect engagement piece. Center stone surrounded by a halo of brilliant-cut accent diamonds.',
+    'A timeless solitaire halo ring - the perfect engagement piece. Center stone surrounded by a halo of brilliant-cut accent diamonds.',
     '3.8g',  'BIS 916 / IGI Cert',   ARRAY['bridal','engagement','solitaire'],  8, 'active', true, true),
 
   ('AUR-R-002', 'Eternity Band',           'cat_ring',     'white',   '💍',  62000, 'Lab Diamond 1.2ct total',
@@ -36,7 +36,7 @@ insert into public.catalog_products (sku, name, category_id, metal, icon, base_p
     '4.2g',  'BIS 14k',              ARRAY['band','eternity'],                  12, 'active', true, false),
 
   ('AUR-N-001', 'Riviera Necklace',        'cat_necklace', 'yellow',  '📿', 245000, 'Natural Diamonds 3.5ct',
-    'Riviera necklace — a continuous line of graduated round-brilliant diamonds. Statement piece for special occasions.',
+    'Riviera necklace - a continuous line of graduated round-brilliant diamonds. Statement piece for special occasions.',
     '18.6g', 'BIS 18k / IGI',        ARRAY['bridal','statement'],               3, 'active', true, true),
 
   ('AUR-N-002', 'Polki Choker Set',        'cat_necklace', 'yellow',  '📿', 385000, 'Polki, Uncut',
@@ -48,47 +48,47 @@ insert into public.catalog_products (sku, name, category_id, metal, icon, base_p
     '8.4g (pair)', 'BIS 18k',        ARRAY['bridal','statement','gemstone'],    4, 'active', true, false),
 
   ('AUR-E-002', 'Pearl Drop Earrings',     'cat_earring',  'white',   '👂',  38000, 'South Sea Pearl',
-    'Classic pearl drop earrings — South Sea pearls with a discreet diamond cap. Timeless and elegant.',
+    'Classic pearl drop earrings - South Sea pearls with a discreet diamond cap. Timeless and elegant.',
     '4.6g (pair)', 'BIS 14k',        ARRAY['pearl','everyday'],                 15, 'active', true, false),
 
   ('AUR-P-001', 'Solitaire Pendant',       'cat_pendant',  'white',   '📍',  52000, 'Lab Diamond 0.5ct',
-    'Solitaire pendant — lab-grown diamond in a four-prong setting on a 18-inch chain.',
+    'Solitaire pendant - lab-grown diamond in a four-prong setting on a 18-inch chain.',
     '1.8g (with chain)', 'BIS 14k / IGI', ARRAY['everyday','solitaire'],        20, 'active', true, false),
 
   ('AUR-B-001', 'Tennis Bracelet',         'cat_bracelet', 'white',   '💎', 198000, 'Diamonds 2.0ct',
-    'Tennis bracelet — round-brilliant diamonds set in a continuous line. 7-inch length with safety clasp.',
+    'Tennis bracelet - round-brilliant diamonds set in a continuous line. 7-inch length with safety clasp.',
     '9.2g',  'BIS 18k / IGI',        ARRAY['statement','everyday'],             6, 'active', true, true),
 
   ('AUR-B-002', 'Bangle Pair (22k)',       'cat_bracelet', 'yellow',  '💎', 125000, 'Plain Gold',
-    'Plain gold bangle pair — 22k yellow gold, smooth finish, hinged opening. Sold as a pair.',
+    'Plain gold bangle pair - 22k yellow gold, smooth finish, hinged opening. Sold as a pair.',
     '50g (pair)', 'BIS 22k',         ARRAY['traditional','everyday'],          10, 'active', true, false),
 
   ('AUR-R-003', 'Cocktail Emerald Ring',   'cat_ring',     'yellow',  '💍', 178000, 'Emerald 2.4ct',
-    'Cocktail emerald ring — Zambian emerald centered with a halo of round-brilliant diamonds.',
+    'Cocktail emerald ring - Zambian emerald centered with a halo of round-brilliant diamonds.',
     '5.6g',  'BIS 18k / GIA',        ARRAY['statement','gemstone'],             2, 'active', true, false),
 
   ('AUR-N-003', 'Mangalsutra Modern',      'cat_necklace', 'yellow',  '📿',  78000, 'Black Beads + Diamond',
-    'Modern mangalsutra — black bead chain with diamond V-pendant. 18-inch length.',
+    'Modern mangalsutra - black bead chain with diamond V-pendant. 18-inch length.',
     '6.8g',  'BIS 14k',              ARRAY['bridal','traditional'],            14, 'active', true, true),
 
   ('AUR-E-003', 'Stud Pair Classic',       'cat_earring',  'yellow',  '👂',  42000, 'Diamond 0.25ct each',
-    'Classic diamond stud earrings — 0.25ct each, 4-prong setting, screw-back closure.',
+    'Classic diamond stud earrings - 0.25ct each, 4-prong setting, screw-back closure.',
     '1.4g (pair)', 'BIS 14k / IGI',  ARRAY['everyday','gift'],                 25, 'active', true, false)
 on conflict (sku) do nothing;
 
 -- =====================================================================
--- BOARDS (5) — fixed UUIDs so cards can reference them
+-- BOARDS (5) - fixed UUIDs so cards can reference them
 -- =====================================================================
 insert into public.boards (id, name, description, icon, background, color, visibility) values
-  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01', 'Custom Design Pipeline', 'Main jewelry design workflow — from client request to shipping', '💎', 'navy',   '#1e2a5e', 'internal'),
-  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa02', 'Production Floor',       'Manufacturing tracking — CAD, wax, casting, polishing, QC',       '🏭', 'amber',  '#b46b00', 'internal'),
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01', 'Custom Design Pipeline', 'Main jewelry design workflow - from client request to shipping', '💎', 'navy',   '#1e2a5e', 'internal'),
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa02', 'Production Floor',       'Manufacturing tracking - CAD, wax, casting, polishing, QC',       '🏭', 'amber',  '#b46b00', 'internal'),
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa03', 'Marketing Campaigns',    'Photoshoots, social posts, exhibitions, ad creatives',            '📣', 'purple', '#6d28d9', 'internal'),
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa04', 'Trade Shows & Events',   'Exhibition planning, booth design, lead capture',                 '🎪', 'rose',   '#b3261e', 'internal'),
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa05', 'Repairs & After-Sales',  'Customer repair requests, sizing, polishing services',            '🔧', 'teal',   '#0f766e', 'internal')
 on conflict (id) do nothing;
 
 -- =====================================================================
--- BOARD COLUMNS — fixed UUIDs (board prefix + col index)
+-- BOARD COLUMNS - fixed UUIDs (board prefix + col index)
 -- =====================================================================
 insert into public.board_columns (id, board_id, name, color, wip_limit, sort_order) values
   -- Board 1: Custom Design Pipeline
@@ -127,7 +127,7 @@ insert into public.board_columns (id, board_id, name, color, wip_limit, sort_ord
 on conflict (id) do nothing;
 
 -- =====================================================================
--- CARDS — 14 on Board 1 (Custom Design Pipeline)
+-- CARDS - 14 on Board 1 (Custom Design Pipeline)
 -- =====================================================================
 insert into public.cards (code, board_id, column_id, title, description, client_id, priority, metal, icon, labels, opportunity_pct, budget, due_date, diamond_type, gemstone, size, estimate_hours)
 select
@@ -152,7 +152,7 @@ from (values
   ('DES-101', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01'::uuid, 'cccccccc-0001-0001-0001-cccccccccc01'::uuid, 'Indi Bridal Necklace Set',           'Bridal necklace with matching earrings. Heavy polki work, traditional design with modern touch.', 'CL-001'::text, 'high'::text,    'yellow'::text, '📿'::text, ARRAY['Bridal','Necklace'],     35::int, 450000::numeric, '2026-06-15'::date, 'Natural'::text,   'Emerald'::text,    'Standard'::text, 18::numeric),
   ('DES-102', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01'::uuid, 'cccccccc-0001-0001-0001-cccccccccc01'::uuid, 'Tanvi Solitaire Engagement Ring',    '1.5ct solitaire engagement ring with halo, six prong setting.',                                   'CL-002',       'urgent',        'white',        '💍',       ARRAY['Ring','Bridal'],         50,      195000,          '2026-05-30',       'Lab-grown',       'None',             'US 6.5',         12),
   ('DES-103', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01'::uuid, 'cccccccc-0001-0001-0001-cccccccccc02'::uuid, 'Pearl & Stone Riviera Chain',        'Classic riviera diamond chain, 18 inches.',                                                       'CL-003',       'medium',        'yellow',       '📿',       ARRAY['Necklace'],              30,      280000,          '2026-07-01',       'Natural',         'None',             '18"',            20),
-  ('DES-104', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01'::uuid, 'cccccccc-0001-0001-0001-cccccccccc02'::uuid, 'Heritage Polki Set',                 'Full polki bridal set — necklace, earrings, maang tikka, nath.',                                  'CL-004',       'high',          'yellow',       '📿',       ARRAY['Bridal','Necklace'],     60,      850000,          '2026-08-20',       'Polki',           'Pearl, Ruby',      'Standard',       48),
+  ('DES-104', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01'::uuid, 'cccccccc-0001-0001-0001-cccccccccc02'::uuid, 'Heritage Polki Set',                 'Full polki bridal set - necklace, earrings, maang tikka, nath.',                                  'CL-004',       'high',          'yellow',       '📿',       ARRAY['Bridal','Necklace'],     60,      850000,          '2026-08-20',       'Polki',           'Pearl, Ruby',      'Standard',       48),
   ('DES-105', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01'::uuid, 'cccccccc-0001-0001-0001-cccccccccc03'::uuid, 'Lotus Bridal Choker',                'Statement choker with detachable pendant, kundan with pearl accents.',                            'CL-005',       'high',          'yellow',       '📿',       ARRAY['Bridal','Necklace'],     80,      380000,          '2026-06-25',       'Polki',           'Pearl',            'Standard',       28),
   ('DES-106', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01'::uuid, 'cccccccc-0001-0001-0001-cccccccccc03'::uuid, 'Indi Diamond Studs Pair',            'Diamond stud earrings, 0.5ct each, pressure-set.',                                                'CL-001',       'medium',        'white',        '👂',       ARRAY['Earring'],               75,       85000,          '2026-06-10',       'Natural',         'None',             'Standard',        8),
   ('DES-107', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01'::uuid, 'cccccccc-0001-0001-0001-cccccccccc03'::uuid, 'Royal Gold Tennis Bracelet',         'Tennis bracelet, 7 inches, channel-set diamonds, 2.5ct total.',                                   'CL-007',       'medium',        'white',        '💎',       ARRAY['Bracelet'],              65,      220000,          '2026-06-05',       'Lab-grown',       'None',             '7"',             16),
@@ -189,7 +189,7 @@ join public.clients c on c.code = x.client_code
 on conflict (invoice_number) do nothing;
 
 -- =====================================================================
--- PAYMENTS (6) — receipt_number is auto-generated by trigger
+-- PAYMENTS (6) - receipt_number is auto-generated by trigger
 -- =====================================================================
 insert into public.payments (invoice_id, client_id, amount, mode, paid_at)
 select i.id, c.id, x.amount, x.mode, x.paid_at::timestamptz
@@ -205,7 +205,7 @@ join public.invoices i on i.invoice_number = x.invoice_number
 join public.clients  c on c.code           = x.client_code;
 
 -- =====================================================================
--- DONE — summary
+-- DONE - summary
 -- =====================================================================
 do $$
 declare

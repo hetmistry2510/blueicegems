@@ -1,5 +1,5 @@
 /* ===========================================
-   Aurum ERP — Static Mock Data
+   Aurum ERP - Static Mock Data
    =========================================== */
 
 const DATA = { 
@@ -127,7 +127,7 @@ const DATA = {
       description: "Bridal necklace with matching earrings. Heavy polki work, traditional design with modern touch.",
       diamondType: "Natural", gemstone: "Emerald", size: "Standard", estimateHrs: 18,
       hasVoiceNote: true,
-      approvalStatus: "pending", // pending | approved | rejected — set on client-submitted requests
+      approvalStatus: "pending", // pending | approved | rejected - set on client-submitted requests
       clientCode: "CL-001",
       comments: [
         { author: "Rakesh Indi", time: "2 days ago", text: "Please ensure the chandbalis match the necklace pattern." },
@@ -144,7 +144,7 @@ const DATA = {
       description: "1.5ct solitaire engagement ring with halo, six prong setting.",
       diamondType: "Lab-grown", gemstone: "None", size: "US 6.5", estimateHrs: 12,
       hasVoiceNote: true,
-      approvalStatus: "pending", // pending | approved | rejected — set on client-submitted requests
+      approvalStatus: "pending", // pending | approved | rejected - set on client-submitted requests
       clientCode: "CL-002",
       comments: [],
       activity: [{ time: "1 day ago", text: "Card created" }],
@@ -156,7 +156,7 @@ const DATA = {
       budget: 280000, dueDate: "2026-07-01", createdAt: "2026-05-10",
       description: "Classic riviera diamond chain, 18 inches.",
       diamondType: "Natural", gemstone: "None", size: "18\"", estimateHrs: 20,
-      approvalStatus: "pending", // pending | approved | rejected — set on client-submitted requests
+      approvalStatus: "pending", // pending | approved | rejected - set on client-submitted requests
       clientCode: "CL-003",
       comments: [
         { author: "Priya Shah", time: "1 day ago", text: "Awaiting client confirmation on diamond clarity grade." },
@@ -171,9 +171,9 @@ const DATA = {
       status: "sales", priority: "high", metal: "yellow", icon: "📿",
       labels: ["Bridal", "Necklace"], assignees: ["u3"], opportunity: 60,
       budget: 850000, dueDate: "2026-08-20", createdAt: "2026-05-08",
-      description: "Full polki bridal set — necklace, earrings, maang tikka, nath.",
+      description: "Full polki bridal set - necklace, earrings, maang tikka, nath.",
       diamondType: "Polki", gemstone: "Pearl, Ruby", size: "Standard", estimateHrs: 48,
-      approvalStatus: "pending", // pending | approved | rejected — set on client-submitted requests
+      approvalStatus: "pending", // pending | approved | rejected - set on client-submitted requests
       clientCode: "CL-004",
       comments: [],
       activity: [
@@ -276,7 +276,7 @@ const DATA = {
       actualHrs: 8,
       changeNotes: "Switch emerald to cabochon cut. Reduce halo diamonds from 16 to 12.",
       comments: [
-        { author: "Priya Shah", time: "yesterday", text: "Riya, please prioritize this revision — client wants by Friday." },
+        { author: "Priya Shah", time: "yesterday", text: "Riya, please prioritize this revision - client wants by Friday." },
       ],
       activity: [
         { time: "yesterday", text: "Tanvi Mehra requested changes" },
@@ -401,9 +401,11 @@ const STATUS_COLUMNS = [
 
 // Helpers
 function inr(n) {
-  if (n == null) return "—";
-  return "$" + Number(n).toLocaleString("en-IN");
+  if (n == null) return "-";
+  return "$" + Number(n).toLocaleString("en-US");
 }
+const usd = inr;
+const fmtCurrency = inr;
 function userById(id) { return DATA.users.find(u => u.id === id); }
 function clientById(id) { return DATA.clients.find(c => c.id === id); }
 function statusMeta(id) { return STATUS_COLUMNS.find(s => s.id === id); }

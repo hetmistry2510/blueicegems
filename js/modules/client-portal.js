@@ -4,7 +4,7 @@
    =========================================== */
 
 // ============================================================
-// Persistence — sub-users & client tasks are prototype-only data
+// Persistence - sub-users & client tasks are prototype-only data
 // (not stored on the backend), so we keep them in localStorage.
 // Without this, both would vanish on every page refresh, AND
 // every time bootstrap.js re-fetches clients from the live API
@@ -66,7 +66,7 @@ function _clearAllCardMedia() {
   } catch (e) {
     console.warn("[persist] failed to clear card media", e);
   }
-  if (removed) console.info(`[persist] storage still full — cleared all ${removed} cached card-media entries to make room`);
+  if (removed) console.info(`[persist] storage still full - cleared all ${removed} cached card-media entries to make room`);
   return removed;
 }
 
@@ -76,7 +76,7 @@ function _saveJSON(key, value) {
     if (e && e.name === "QuotaExceededError") {
       if (_pruneStaleCardMedia() > 0) {
         try { localStorage.setItem(key, JSON.stringify(value)); return; }
-        catch (e2) { /* still full — fall through to the harder clear below */ }
+        catch (e2) { /* still full - fall through to the harder clear below */ }
       }
       if (_clearAllCardMedia() > 0) {
         try { localStorage.setItem(key, JSON.stringify(value)); return; }
@@ -88,10 +88,10 @@ function _saveJSON(key, value) {
 }
 
 // One localStorage key PER CARD (instead of one shared key holding every
-// card's media together) — so one card's photo/voice data can never cause
+// card's media together) - so one card's photo/voice data can never cause
 // another card's save to fail, and a single "too big" card is easy to trim
 // on its own instead of risking the whole combined blob.
-const LEGACY_CLIENT_CARD_MEDIA_KEY = "aurum_client_card_media_v1"; // legacy — migrated away from below
+const LEGACY_CLIENT_CARD_MEDIA_KEY = "aurum_client_card_media_v1"; // legacy - migrated away from below
 const CLIENT_CARD_MEDIA_PREFIX = "aurum_client_card_media_v2:";
 
 function _cardMediaKey(cardId) {
@@ -112,13 +112,13 @@ function _readCardMediaEntry(cardId) {
 // voice note, attachments, comment attachments) straight into localStorage.
 // A single photo/recording can be several MB as base64, localStorage's
 // total quota is only ~5-10MB, and every card wrote its media TWICE (once
-// under card.id, once under card.dbId) — so a handful of cards could fill
+// under card.id, once under card.dbId) - so a handful of cards could fill
 // the quota outright. Once full, writes for OTHER cards' media silently
 // failed/got trimmed (see _saveCardMediaEntry's fallback chain below),
 // which is what made cover photos/voice notes "disappear after refresh."
 //
 // The fix: localStorage may only ever cache a real, already-uploaded
-// backend URL (a short string) — never a data: URI. Base64 is still fine
+// backend URL (a short string) - never a data: URI. Base64 is still fine
 // to hold in the in-memory DATA.cards object for an instant local preview
 // during the current session; it just never gets written to disk here.
 // Once the real upload confirms and the card is patched with its
@@ -137,11 +137,11 @@ function _persistableAttachments(list) {
 }
 function _persistableComments(list) {
   if (!Array.isArray(list)) return [];
-  // Only attachment URLs are worth caching here — comment text/author/time
+  // Only attachment URLs are worth caching here - comment text/author/time
   // are already the backend's own data (card_comments), sourced fresh via
   // mapCards() on every load. Caching the full comment objects duplicated
   // them forever with no way to shrink as a card accumulated more comments
-  // over its lifetime — a slow leak that eventually refills localStorage
+  // over its lifetime - a slow leak that eventually refills localStorage
   // even after the base64 fix. rehydrateClientCardMedia() below only reads
   // `.attachments` back out, matched by array position, so trimming every
   // other field is safe as long as the array length/order is preserved.
@@ -156,11 +156,18 @@ function persistClientCardMedia(card) {
     attachments: _persistableAttachments(card.attachments),
     comments: _persistableComments(card.comments),
   };
-  // One write per card, not two — prefer the stable backend id so the
+  // One write per card, not two - prefer the stable backend id so the
   // same real card (e.g. client card + its Designer Board mirror, which
   // share a dbId) converges on a single cache entry instead of drifting.
   const id = card.dbId || card.id;
   if (id) _saveCardMediaEntry(id, entry);
+  // The display code (DES-101) used to keep its own copy. A delete writes
+  // the updated list under dbId, but a refresh used to read the code key
+  // first and put the removed image back. Drop that extra copy on every save.
+  const otherId = card.dbId && card.id && card.dbId !== card.id ? card.id : null;
+  if (otherId) {
+    try { localStorage.removeItem(_cardMediaKey(otherId)); } catch (e) {}
+  }
 }
 
 // Try to save; if it still doesn't fit (huge recording + image together),
@@ -196,10 +203,10 @@ function rehydrateClientCardMedia() {
   // runs BEFORE rehydrateDesignerBoardLinks() has reconstructed the
   // Designer Board's synthetic "-DES" card copy. At that point the designer
   // card doesn't exist in DATA.cards yet, so pruning treated its saved
-  // media as orphaned and deleted it — wiping the cover photo/voice note
+  // media as orphaned and deleted it - wiping the cover photo/voice note
   // right before rehydrateDesignerBoardLinks() needed to read it back.
-  // Pruning now happens once, later, from bootstrap.js — after BOTH this
-  // function and rehydrateDesignerBoardLinks() have run — see there.
+  // Pruning now happens once, later, from bootstrap.js - after BOTH this
+  // function and rehydrateDesignerBoardLinks() have run - see there.
 
   // Migrate any old shared-blob entries (from before the per-card key
   // change above) so cards created before this fix aren't silently dropped.
@@ -210,7 +217,10 @@ function rehydrateClientCardMedia() {
   }
 
   (DATA.cards || []).forEach(c => {
-    const saved = _readCardMediaEntry(c.id) || (c.dbId && _readCardMediaEntry(c.dbId));
+    // Prefer the dbId entry. That is the key persistClientCardMedia writes,
+    // so it is the list after a delete. The display-code key is only a
+    // leftover and must not put a removed image back.
+    const saved = (c.dbId && _readCardMediaEntry(c.dbId)) || _readCardMediaEntry(c.id);
     if (!saved) return;
     // Remember what the backend ALREADY supplied before merging, so we know
     // afterward which parts of `saved` were actually needed vs. dead weight.
@@ -220,7 +230,7 @@ function rehydrateClientCardMedia() {
 
     // Only fill in what the backend didn't already provide (via mapCards()).
     // Local storage is a fallback for older/demo data, not a source of
-    // truth to override with — overwriting unconditionally here used to
+    // truth to override with - overwriting unconditionally here used to
     // stomp correctly-fetched cover photos/voice notes/attachments with
     // whatever a stale local cache happened to hold, making it look like
     // persistence was still broken even after the backend fix.
@@ -229,7 +239,7 @@ function rehydrateClientCardMedia() {
     if ((!Array.isArray(c.attachments) || c.attachments.length === 0) && typeof saved.attachments !== "undefined") {
       c.attachments = Array.isArray(saved.attachments) ? saved.attachments : [];
     }
-    // Comment attachments aren't stored by the backend yet — merge them
+    // Comment attachments aren't stored by the backend yet - merge them
     // back onto the backend's own comment list by position, only when the
     // counts still match (avoids misattaching if another session/browser
     // added comments in between).
@@ -240,11 +250,11 @@ function rehydrateClientCardMedia() {
     }
 
     // SELF-PRUNING CACHE: anything the backend already resolved is now dead
-    // weight — keeping it in localStorage forever is exactly how the quota
+    // weight - keeping it in localStorage forever is exactly how the quota
     // slowly refills over a card's lifetime, even with the smaller
     // (URL-only) payloads from the base64 fix. Rewrite the entry to hold
     // ONLY what the backend still can't supply on its own (comment
-    // attachment URLs — the one thing with no backend column yet), and
+    // attachment URLs - the one thing with no backend column yet), and
     // drop the entry entirely once there's nothing left to keep. This also
     // cleans up the old duplicate id-keyed entry from before this fix.
     const stillNeeded = {
@@ -269,7 +279,7 @@ function rehydrateClientCardMedia() {
 }
 
 // ============================================================
-// Production Floor hand-off — once a design reaches "Order Confirmed", it's
+// Production Floor hand-off - once a design reaches "Order Confirmed", it's
 // handed off to Production Floor's own "Order Confirmed" column as a fresh,
 // client-side-only card (handOffToProductionFloor in boards-data.js). Same
 // problem as the Designer Board link above: the backend doesn't know this
@@ -308,12 +318,12 @@ function persistProductionHandoff(sourceCard, productionCard) {
 // ROOT-CAUSE FIX: persistProductionHandoff() above is only ever called ONCE,
 // at the moment of the initial Client → Production hand-off, and it snapshots
 // productionStatus as whatever column the card started in ("Order Confirmed").
-// Nothing ever called it again after that — so every subsequent move the HOD/
+// Nothing ever called it again after that - so every subsequent move the HOD/
 // production team made on this card (CAD, Wax Model, Casting, ...) updated
 // c.status in memory only. The next page refresh wipes DATA.cards and rebuilds
 // this synthetic card from the ORIGINAL stale snapshot via
 // rehydrateProductionHandoffs(), silently resetting it back to "Order
-// Confirmed" — undoing all production progress. This is called from every
+// Confirmed" - undoing all production progress. This is called from every
 // move path (cardDrop/doMoveCard in kanban.js, and the reverse Client→
 // Production sync below) to keep the persisted snapshot's phase current.
 // It's a no-op if no hand-off record exists yet for this card (e.g. any
@@ -334,7 +344,7 @@ function persistProductionCardStatus(productionCard) {
 
 // Rebuild every Production Floor hand-off card from the saved links. Must
 // run both at startup and after every live-data refresh (see bootstrap.js),
-// same reasoning as rehydrateDesignerBoardLinks — this synthetic card only
+// same reasoning as rehydrateDesignerBoardLinks - this synthetic card only
 // ever exists in DATA.cards, so a fresh server fetch wipes it otherwise.
 function rehydrateProductionHandoffs(productionBoard) {
   if (!DATA.cards) DATA.cards = [];
@@ -361,10 +371,11 @@ function rehydrateProductionHandoffs(productionBoard) {
     const key = `${sourceCardId || ""}:${sourceDbId || ""}:${productionCardId}`;
     if (seen.has(key)) return;
     seen.add(key);
+    if (_skipForeignClientRecord(record)) return;
 
     const sourceCard = (DATA.cards || []).find(c => c.id === sourceCardId || (sourceDbId && c.dbId === sourceDbId));
     const productionBoardId = record.productionBoardId || board?.id || null;
-    // Same "do not match on dbId" caution as the Designer link rehydrate —
+    // Same "do not match on dbId" caution as the Designer link rehydrate -
     // the production card shares the source card's dbId, so matching on
     // dbId here would find and overwrite the client's own real card.
     //
@@ -372,7 +383,7 @@ function rehydrateProductionHandoffs(productionBoard) {
     // Designer Board's "-DES" card ALSO carries sourceCardId === this
     // source card's id. The old lookup matched on sourceCardId alone, so on
     // every refresh it found the -DES card first, then Object.assign()ed the
-    // production data over it — moving it onto Production Floor, flagging it
+    // production data over it - moving it onto Production Floor, flagging it
     // hiddenFromDesigner, and never creating the real "-PROD" card. Match the
     // exact production card id first, and only fall back to a card that is
     // actually ON the production board.
@@ -420,7 +431,7 @@ function rehydrateProductionHandoffs(productionBoard) {
     if (!productionBoardId) return;
 
     if (!existingProduction) {
-      productionData.activity = [{ time: "just now", text: `Order ${sourceCardId || ""} confirmed — handed off to Production Floor` }];
+      productionData.activity = [{ time: "just now", text: `Order ${sourceCardId || ""} confirmed - handed off to Production Floor` }];
       DATA.cards.push(productionData);
     } else {
       Object.assign(existingProduction, productionData, { id: existingProduction.id });
@@ -437,7 +448,7 @@ function persistClientSubUsers(clientId) {
   _saveJSON(CLIENT_SUBUSERS_KEY, map);
 }
 
-// Re-apply persisted sub-users onto DATA.clients. Safe to call any time —
+// Re-apply persisted sub-users onto DATA.clients. Safe to call any time -
 // on first load, and again after bootstrap.js re-fetches clients from the
 // live API (which would otherwise wipe them back to []).
 function rehydrateClientSubUsers() {
@@ -454,7 +465,19 @@ function persistClientTasks() {
 
 // Re-apply persisted tasks onto DATA.clientTasks
 function rehydrateClientTasks() {
-  DATA.clientTasks = _loadJSON(CLIENT_TASKS_KEY, []);
+  let tasks = _loadJSON(CLIENT_TASKS_KEY, []);
+  if (typeof Session !== "undefined" && Session.user && Session.user.roleId === "client") {
+    const mine = Session.user.clientId;
+    tasks = mine ? tasks.filter(t => t.clientId === mine) : [];
+  }
+  DATA.clientTasks = tasks;
+}
+
+function _skipForeignClientRecord(record) {
+  if (typeof Session === "undefined" || !Session.user || Session.user.roleId !== "client") return false;
+  const mine = Session.user.clientId || null;
+  if (!mine) return true;
+  return record?.clientId !== mine;
 }
 
 // Save which client a board belongs to (call right after any client board is created)
@@ -467,7 +490,7 @@ function persistClientBoardLink(boardId, clientId) {
 }
 
 // Re-apply persisted board→client links onto DATA.boards. The backend may not
-// return/store client_id on boards yet — without this, a client's own board
+// return/store client_id on boards yet - without this, a client's own board
 // loses its link (and therefore disappears from "My Boards") every time
 // bootstrap.js re-fetches boards from the live API.
 function rehydrateClientBoardLinks() {
@@ -479,7 +502,7 @@ function rehydrateClientBoardLinks() {
 
 // Save/re-apply the Owner/Sales approve-or-reject decision for a client-submitted
 // design request. Without this, DES-* cards created from a voice order / client
-// order are plain in-memory objects — a page refresh reloads data.js (demo mode)
+// order are plain in-memory objects - a page refresh reloads data.js (demo mode)
 // or re-fetches from the API (live mode, which doesn't persist approvalStatus /
 // rejectionReason yet), so an already-approved or already-rejected request would
 // otherwise show back up as "pending" again on the Owner/Sales dashboard.
@@ -516,12 +539,12 @@ function _persistClientOrderDecisionForCard(card) {
 }
 
 // ============================================================
-// Designer Board card link — the Designer Board's copy of an approved
+// Designer Board card link - the Designer Board's copy of an approved
 // client card is created entirely client-side (ensureDesignerBoardCard in
 // boards-data.js); the backend doesn't know it exists. Without saving a
 // record of this link, that card (and its photo/voice note) would vanish
 // every time the page reloads fresh data from the server. Only lightweight
-// identifying/status info is stored here — NOT the photo/voice/attachments
+// identifying/status info is stored here - NOT the photo/voice/attachments
 // themselves, which are already saved separately by persistClientCardMedia()
 // (one small key per card) to avoid one big blob that can outgrow storage.
 // ============================================================
@@ -560,13 +583,13 @@ function persistDesignerBoardLink(sourceCard, designerCard) {
 
 // Rebuild the Designer Board's copy of every approved card from the saved
 // links. Must be called both at startup AND after every live-data refresh
-// (see bootstrap.js) — the synthetic "-DES" card only ever exists in
+// (see bootstrap.js) - the synthetic "-DES" card only ever exists in
 // DATA.cards, so a fresh fetch from the server wipes it unless this rebuilds
 // it again immediately after.
 function rehydrateDesignerBoardLinks(designerBoard) {
   if (!DATA.cards) DATA.cards = [];
 
-  // Resolve the board once, up front — never call getDesignerBoard() from
+  // Resolve the board once, up front - never call getDesignerBoard() from
   // inside this function again. getDesignerBoard() calls this function, so
   // re-calling it here caused infinite mutual recursion (stack overflow).
   const board = designerBoard || (typeof _ensureDesignerBoardExists === "function" ? _ensureDesignerBoardExists() : null);
@@ -592,19 +615,20 @@ function rehydrateDesignerBoardLinks(designerBoard) {
     const key = `${sourceCardId || ""}:${sourceDbId || ""}:${designerCardId}`;
     if (seen.has(key)) return;
     seen.add(key);
+    if (_skipForeignClientRecord(record)) return;
 
     const sourceCard = (DATA.cards || []).find(c => c.id === sourceCardId || (sourceDbId && c.dbId === sourceDbId));
     const designerBoardId = record.designerBoardId || board?.id || null;
     // IMPORTANT: do not match on dbId here. The mirror/designer card is
     // created by spreading the source card, so it shares the exact same
-    // dbId as the client's real card — matching on dbId caused this lookup
+    // dbId as the client's real card - matching on dbId caused this lookup
     // to find (and then Object.assign-overwrite) the client's own real card
     // instead of the separate mirror card, making it vanish from the
     // client's board on every refresh. c.id / c.sourceCardId are unique to
     // the mirror card and never collide with the source card.
     // Same guard in the other direction: the Production Floor "-PROD" card
     // also has sourceCardId set (and hiddenFromDesigner), so never let this
-    // fallback match it — exact id first, then only non-production cards.
+    // fallback match it - exact id first, then only non-production cards.
     let existingDesigner = (DATA.cards || []).find(c => c !== sourceCard && c.id === designerCardId)
       || (DATA.cards || []).find(c =>
         c !== sourceCard &&
@@ -614,7 +638,7 @@ function rehydrateDesignerBoardLinks(designerBoard) {
 
     // Media (photo/voice/attachments) is restored independently by
     // rehydrateClientCardMedia() via the per-card media cache, keyed by the
-    // designer card's own id — not stored in this link record.
+    // designer card's own id - not stored in this link record.
     const designerMedia = (typeof _readCardMediaEntry === "function") ? (_readCardMediaEntry(designerCardId) || {}) : {};
 
     if (sourceCard) {
@@ -642,21 +666,21 @@ function rehydrateDesignerBoardLinks(designerBoard) {
       approvalStatus: "approved",
       accepted: true,
       archived: false,
-      // sourceCard is authoritative here — by this point in the hydrate
+      // sourceCard is authoritative here - by this point in the hydrate
       // sequence it already holds the correctly-resolved backend media
       // (mapCards()) with any local gaps filled by rehydrateClientCardMedia().
       // designerMedia is only a last-resort fallback for a demo-only
       // designer card with no source (should not normally happen), NOT a
-      // way to override otherwise-correct data — checking it first here
+      // way to override otherwise-correct data - checking it first here
       // used to let a stale/empty local cache entry silently overwrite the
       // correct cover photo/voice note/attachments on every refresh.
-      coverImage: sourceCard?.coverImage ?? designerMedia.coverImage ?? null,
-      voiceNote: sourceCard?.voiceNote ?? designerMedia.voiceNote ?? null,
-      attachments: (sourceCard?.attachments && sourceCard.attachments.length)
-        ? sourceCard.attachments
-        : (designerMedia.attachments || []),
+      // An empty list is a real result (the last photo was removed). Falling
+      // through to designerMedia put that deleted image back on every refresh.
+      coverImage: sourceCard ? (sourceCard.coverImage || null) : (designerMedia.coverImage || null),
+      voiceNote: sourceCard ? (sourceCard.voiceNote || null) : (designerMedia.voiceNote || null),
+      attachments: sourceCard ? (sourceCard.attachments || []) : (designerMedia.attachments || []),
       // ROOT-CAUSE FIX: comments were never copied onto the Designer Board
-      // mirror card at all — every rehydrate rebuilt this card from scratch
+      // mirror card at all - every rehydrate rebuilt this card from scratch
       // without a comments field, so anyone viewing the design via the
       // Designer Board saw an empty thread even though the backend already
       // has the full shared history under the same dbId. Same
@@ -666,7 +690,7 @@ function rehydrateDesignerBoardLinks(designerBoard) {
       orderDetails: record.orderDetails || sourceCard?.orderDetails || null,
     };
 
-    if (!designerBoardId) return; // Designer Board not available yet — nothing to attach it to
+    if (!designerBoardId) return; // Designer Board not available yet - nothing to attach it to
 
     if (!existingDesigner) {
       DATA.cards.push(designerData);
@@ -677,7 +701,7 @@ function rehydrateDesignerBoardLinks(designerBoard) {
 }
 
 // Re-apply any persisted approve/reject decisions onto DATA.cards. Safe to call
-// any time — on first load, and again after bootstrap.js re-fetches cards from
+// any time - on first load, and again after bootstrap.js re-fetches cards from
 // the live API (see bootstrap.js).
 function rehydrateClientOrderDecisions() {
   const map = _loadJSON(CLIENT_ORDERS_KEY, {});
@@ -701,7 +725,7 @@ rehydrateClientCardMedia();
 rehydrateDesignerBoardLinks();
 rehydrateProductionHandoffs();
 // Prune only now that both the client card and the reconstructed designer
-// card exist in DATA.cards — pruning any earlier would delete the designer
+// card exist in DATA.cards - pruning any earlier would delete the designer
 // card's saved media before it's ever used (see rehydrateClientCardMedia).
 if (typeof _pruneStaleCardMedia === "function") _pruneStaleCardMedia();
 
@@ -730,6 +754,8 @@ const ClientPortal = {
     if (typeof Session !== "undefined") {
       const cl = Session.client && Session.client();
       if (cl) return cl;
+      // Signed-in client: never fall back to another client's demo record.
+      if (Session.user && Session.user.roleId === "client") return null;
     }
     return (DATA.clients || []).find(c => c.code === "CL-001")
         || clientById("c1")
@@ -740,10 +766,11 @@ const ClientPortal = {
   // ── The client-facing board id ──
   boardId() {
     const cl = ClientPortal.getClient();
-    return (typeof Session !== "undefined" && Session.designBoardId && Session.designBoardId())
-        || (DATA.boards || []).find(b => cl && b.clientId === cl.id)?.id
-        || (DATA.boards || []).find(b => b.name === "Custom Design Pipeline")?.id
-        || "b1";
+    const own = (typeof Session !== "undefined" && Session.designBoardId && Session.designBoardId())
+        || (DATA.boards || []).find(b => cl && b.clientId === cl.id)?.id;
+    if (own) return own;
+    if (typeof Session !== "undefined" && Session.user && Session.user.roleId === "client") return null;
+    return (DATA.boards || []).find(b => b.name === "Custom Design Pipeline")?.id || "b1";
   },
 
   // ── Safe credit percentage (avoids division by zero) ──
@@ -761,8 +788,325 @@ const ClientPortal = {
   // ============================================================
   // Dashboard
   // ============================================================
+  // Sales chart window (14 days, 30 days, or 12 months) and whether the
+  // bars show order value or order count. Kept on the module so the range
+  // and metric buttons can redraw just the chart.
+  _salesChartDays: 365,
+  _salesChartMetric: "sales",
+
+  _canSeeSalesMoney() {
+    const isSub = typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser();
+    if (!isSub) return true;
+    const perms = Session.clientPerms ? Session.clientPerms() : {};
+    return !!perms.invoice;
+  },
+
+  _orderSaleValue(c) {
+    const price = Number(c && c.finalPrice);
+    if (price > 0) return price;
+    const budget = Number(c && c.budget);
+    return budget > 0 ? budget : 0;
+  },
+
+  _isCancelledSale(c) {
+    const phase = ClientPortal._phaseNameOf(c) || "";
+    if (/cancel/i.test(phase)) return true;
+    return (c.activity || []).some(a => /cancell?ed/i.test(String(a.text || "")));
+  },
+
+  // Orders that count as this client's sales. Limited to their own board so
+  // a Designer or Production copy of the same order is not added again.
+  // Archived (completed) orders stay in, because those sales already happened.
+  // Rejected and cancelled requests do not.
+  _clientSalesOrders(cl) {
+    if (!cl) return [];
+    const boardId = ClientPortal.boardId();
+    return (DATA.cards || []).filter(c => {
+      if (!c || c.clientId !== cl.id || c.boardId !== boardId) return false;
+      if (c.approvalStatus === "rejected") return false;
+      if (ClientPortal._isCancelledSale(c)) return false;
+      return true;
+    });
+  },
+
+  setSalesChartDays(days) {
+    ClientPortal._salesChartDays = days === 14 || days === 30 ? days : 365;
+    ClientPortal._closeChartAmount();
+    const el = document.getElementById("clientSalesChartContainer");
+    if (el) el.outerHTML = ClientPortal.renderSalesChart();
+    ClientPortal._bindSalesChart();
+  },
+
+  setSalesChartMetric(metric) {
+    ClientPortal._salesChartMetric = metric === "orders" ? "orders" : "sales";
+    ClientPortal._closeChartAmount();
+    const el = document.getElementById("clientSalesChartContainer");
+    if (el) el.outerHTML = ClientPortal.renderSalesChart();
+    ClientPortal._bindSalesChart();
+  },
+
+  _closeChartAmount() {
+    document.getElementById("chartAmountPop")?.remove();
+    ClientPortal._chartPopCol = null;
+    document.querySelectorAll(".chart-bar-col.is-selected").forEach(el => el.classList.remove("is-selected"));
+    document.querySelectorAll(".chart-amount-readout").forEach(el => {
+      el.textContent = "Click a bar to see the full amount";
+      el.classList.add("is-hint");
+    });
+  },
+
+  // Keeps the amount bubble inside the chart card, on its own bar.
+  // A fixed bubble was landing on the range buttons and staying on screen
+  // after the page scrolled, so it covered the lists underneath.
+  _positionChartAmount(pop, col) {
+    const card = col.closest(".chart-card") || col.closest(".card");
+    if (!card) return;
+    if (pop.parentElement !== card) card.appendChild(pop);
+    const plot = col.closest(".chart-plot") || card;
+    const fill = col.querySelector(".chart-bar-fill") || col;
+    const cardBox = card.getBoundingClientRect();
+    const plotBox = plot.getBoundingClientRect();
+    const anchor = fill.getBoundingClientRect();
+    const box = pop.getBoundingClientRect();
+    const cs = getComputedStyle(card);
+    const originX = cardBox.left + (parseFloat(cs.borderLeftWidth) || 0);
+    const originY = cardBox.top + (parseFloat(cs.borderTopWidth) || 0);
+    const gap = 12;
+
+    let left = anchor.left + anchor.width / 2 - box.width / 2 - originX;
+    const minLeft = 8;
+    const maxLeft = Math.max(minLeft, card.clientWidth - box.width - 8);
+    left = Math.max(minLeft, Math.min(left, maxLeft));
+
+    const plotTop = plotBox.top - originY + 4;
+    const plotBottom = plotBox.bottom - originY - 4;
+    let top = anchor.top - gap - box.height - originY;
+    let place = "above";
+    if (top < plotTop) {
+      const below = anchor.bottom + gap - originY;
+      if (below + box.height <= plotBottom - 2) {
+        top = below;
+        place = "below";
+      } else {
+        top = plotTop;
+        place = "over";
+      }
+    }
+    const maxTop = plotBottom - box.height;
+    if (top > maxTop) top = Math.max(plotTop, maxTop);
+
+    pop.style.left = Math.round(left) + "px";
+    pop.style.top = Math.round(top) + "px";
+    pop.dataset.place = place;
+    const arrowX = anchor.left + anchor.width / 2 - originX - left;
+    pop.style.setProperty("--arrow-x", Math.round(Math.max(16, Math.min(arrowX, box.width - 16))) + "px");
+  },
+
+  _armChartDismiss(col) {
+    const scroller = col && col.closest(".client-sales-chart, .daily-sales-chart-wrapper");
+    if (scroller && !scroller.dataset.chartPopScroll) {
+      scroller.dataset.chartPopScroll = "1";
+      scroller.addEventListener("scroll", () => ClientPortal._closeChartAmount(), { passive: true });
+    }
+    if (!ClientPortal._chartAmountDismiss) {
+      ClientPortal._chartAmountDismiss = (e) => {
+        if (e.target.closest && e.target.closest(".chart-bar-col")) return;
+        ClientPortal._closeChartAmount();
+      };
+      document.addEventListener("click", ClientPortal._chartAmountDismiss);
+    }
+    if (!ClientPortal._chartPopResize) {
+      ClientPortal._chartPopResize = () => {
+        const open = document.getElementById("chartAmountPop");
+        const current = ClientPortal._chartPopCol;
+        if (ClientPortal._phoneChart()) {
+          if (open) open.remove();
+          return;
+        }
+        if (!open || !current || !current.isConnected) return;
+        ClientPortal._positionChartAmount(open, current);
+      };
+      window.addEventListener("resize", ClientPortal._chartPopResize);
+    }
+  },
+
+  // Phone layout already shows the full amount in the line under the chart.
+  // The floating bubble covers the bar on that narrow width.
+  _phoneChart() {
+    return window.matchMedia("(max-width: 640px)").matches;
+  },
+
+  _setChartReadout(col, text, isHint) {
+    const card = col && col.closest ? col.closest(".card") : null;
+    const readout = card && card.querySelector(".chart-amount-readout");
+    if (!readout) return;
+    readout.textContent = text;
+    readout.classList.toggle("is-hint", !!isHint);
+  },
+
+  // The bar keeps the short label ($11k). A click shows the full amount
+  // in the line under the chart. Wider screens also get a bubble on the bar.
+  toggleChartAmount(col) {
+    if (!col) return;
+    const wasOpen = col.classList.contains("is-selected");
+    ClientPortal._closeChartAmount();
+    if (wasOpen) {
+      ClientPortal._setChartReadout(col, "Click a bar to see the full amount", true);
+      return;
+    }
+    col.classList.add("is-selected");
+    const label = col.dataset.label || "";
+    const exact = col.dataset.exact || "";
+    ClientPortal._setChartReadout(col, label ? `${label} · ${exact}` : exact, false);
+    ClientPortal._armChartDismiss(col);
+    if (ClientPortal._phoneChart()) return;
+    const pop = document.createElement("div");
+    pop.id = "chartAmountPop";
+    pop.className = "chart-amount-pop";
+    const date = document.createElement("div");
+    date.className = "chart-amount-pop-date";
+    date.textContent = label;
+    const value = document.createElement("div");
+    value.className = "chart-amount-pop-value";
+    value.textContent = exact;
+    pop.append(date, value);
+    const card = col.closest(".chart-card") || col.closest(".card") || document.body;
+    card.appendChild(pop);
+    ClientPortal._chartPopCol = col;
+    ClientPortal._positionChartAmount(pop, col);
+  },
+
+  _bindSalesChart() {
+    const scroller = document.getElementById("clientSalesChartScroller");
+    if (!scroller) return;
+    const showLatest = () => { scroller.scrollLeft = scroller.scrollWidth; };
+    showLatest();
+    requestAnimationFrame(showLatest);
+    scroller.onscroll = () => ClientPortal._closeChartAmount();
+    const col = scroller.querySelector(".chart-bar-col");
+    if (col) ClientPortal._armChartDismiss(col);
+  },
+
+  _shortMoney(val) {
+    const n = Number(val) || 0;
+    if (n >= 1000000) return "$" + (n / 1000000).toFixed(1) + "M";
+    if (n >= 1000) return "$" + (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k";
+    if (n > 0) return "$" + Math.round(n).toLocaleString("en-US");
+    return "0";
+  },
+
+  renderSalesChart() {
+    const cl = ClientPortal.getClient();
+    if (!cl) return "";
+    const showMoney = ClientPortal._canSeeSalesMoney();
+    const isSales = showMoney && (ClientPortal._salesChartMetric || "sales") !== "orders";
+    const numDays = ClientPortal._salesChartDays || 365;
+    const isYearly = numDays === 365;
+    const orders = ClientPortal._clientSalesOrders(cl);
+
+    const buckets = [];
+    const now = new Date();
+    if (isYearly) {
+      for (let i = 11; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        buckets.push({
+          key: localYMD(d).slice(0, 7),
+          label: d.toLocaleDateString("en-US", { month: "short", year: "2-digit" }),
+          value: 0,
+          orders: 0,
+        });
+      }
+    } else {
+      for (let i = numDays - 1; i >= 0; i--) {
+        const d = new Date(now);
+        d.setDate(d.getDate() - i);
+        buckets.push({
+          key: localYMD(d),
+          label: d.toLocaleDateString("en-US", { day: "numeric", month: "short" }),
+          value: 0,
+          orders: 0,
+        });
+      }
+    }
+
+    const byKey = new Map(buckets.map(b => [b.key, b]));
+    orders.forEach(c => {
+      const raw = String(c.createdAt || "").slice(0, 10);
+      if (!raw) return;
+      const bucket = byKey.get(isYearly ? raw.slice(0, 7) : raw);
+      if (!bucket) return;
+      bucket.orders += 1;
+      bucket.value += ClientPortal._orderSaleValue(c);
+    });
+
+    const windowValue = buckets.reduce((sum, b) => sum + b.value, 0);
+    const windowOrders = buckets.reduce((sum, b) => sum + b.orders, 0);
+    const maxVal = Math.max(1, ...buckets.map(b => (isSales ? b.value : b.orders)));
+    const divisor = isYearly ? 12 : numDays;
+    const periodLabel = isYearly ? "Last 12 months" : `Last ${numDays} days`;
+    const avgLabel = isYearly ? "Monthly avg" : "Daily avg";
+    const detail = isSales
+      ? `${periodLabel}: <strong>${inr(windowValue)}</strong> · ${avgLabel}: <strong>${inr(Math.round(windowValue / divisor))}</strong>`
+      : `${periodLabel}: <strong>${windowOrders}</strong> order${windowOrders === 1 ? "" : "s"} · ${avgLabel}: <strong>${(windowOrders / divisor).toFixed(1)}</strong>`;
+
+    const colWidth = isYearly ? 64 : (numDays === 30 ? 40 : 48);
+    const titleText = isYearly ? "📊 Your Sales (Last 12 Months)" : `📊 Your Sales (Last ${numDays} Days)`;
+    return `
+      <div id="clientSalesChartContainer" class="card chart-card" style="margin-bottom:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+          <div>
+            <div class="card-title" style="margin:0; font-size:16px; font-weight:700;">${titleText}</div>
+            <div style="font-size:12px; color:var(--color-text-muted); margin-top:2px;">${detail}${showMoney ? "" : " · amounts hidden"}</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <div style="display:inline-flex; background:var(--color-surface-2); border-radius:6px; padding:2px; border:1px solid var(--color-border);">
+              <button class="btn btn-sm ${numDays === 14 ? "btn-primary" : "btn-ghost"}" onclick="ClientPortal.setSalesChartDays(14)" style="font-size:11.5px; padding:3px 9px; border-radius:4px;">14D</button>
+              <button class="btn btn-sm ${numDays === 30 ? "btn-primary" : "btn-ghost"}" onclick="ClientPortal.setSalesChartDays(30)" style="font-size:11.5px; padding:3px 9px; border-radius:4px;">30D</button>
+              <button class="btn btn-sm ${numDays === 365 ? "btn-primary" : "btn-ghost"}" onclick="ClientPortal.setSalesChartDays(365)" style="font-size:11.5px; padding:3px 9px; border-radius:4px;">1Y</button>
+            </div>
+            ${showMoney ? `
+            <div style="display:inline-flex; gap:4px;">
+              <button class="btn btn-sm ${isSales ? "btn-primary" : "btn-ghost"}" onclick="ClientPortal.setSalesChartMetric('sales')" style="font-size:12px; padding:4px 10px;">💰 Sales</button>
+              <button class="btn btn-sm ${!isSales ? "btn-primary" : "btn-ghost"}" onclick="ClientPortal.setSalesChartMetric('orders')" style="font-size:12px; padding:4px 10px;">📦 Orders</button>
+            </div>` : ""}
+          </div>
+        </div>
+        <div id="clientSalesChartScroller" class="client-sales-chart">
+          <div class="client-sales-chart-track chart-plot" style="gap:8px;">
+            ${buckets.map(b => {
+              const val = isSales ? b.value : b.orders;
+              const barHeight = Math.max(4, Math.round((val / maxVal) * 130));
+              const displayVal = isSales ? ClientPortal._shortMoney(val) : String(val);
+              const exact = isSales
+                ? inr(val)
+                : `${val} order${val === 1 ? "" : "s"}`;
+              return `
+                <div class="chart-bar-col" data-label="${esc(b.label)}" data-exact="${esc(exact)}"
+                  onclick="event.stopPropagation(); ClientPortal.toggleChartAmount(this)"
+                  style="flex:0 0 ${colWidth}px; width:${colWidth}px; display:flex; flex-direction:column; align-items:center; height:100%; justify-content:flex-end;">
+                  <span class="chart-bar-label" style="font-size:10px; font-weight:600; color:var(--color-text-soft); margin-bottom:4px; opacity:${val > 0 ? "1" : "0.4"};">${displayVal}</span>
+                  <div class="chart-bar-fill" style="
+                    width:70%;
+                    max-width:36px;
+                    height:${barHeight}px;
+                    background:${val > 0 ? "linear-gradient(180deg, var(--color-primary) 0%, rgba(201,168,108,0.7) 100%)" : "var(--color-border)"};
+                    border-radius:4px 4px 0 0;
+                  "></div>
+                  <span class="chart-date-label" style="font-size:10px; color:var(--color-text-muted); margin-top:8px; white-space:nowrap;">${esc(b.label)}</span>
+                </div>`;
+            }).join("")}
+          </div>
+        </div>
+        <div class="chart-amount-readout is-hint">Click a bar to see the full amount</div>
+        <div style="display:flex; justify-content:space-between; margin-top:6px; font-size:11px; color:var(--color-text-muted); padding:0 8px;">
+            <span>${esc(buckets[0].label)}</span>
+            <span>${isYearly ? "This month (" + esc(buckets[buckets.length - 1].label) + ")" : "Today (" + esc(buckets[buckets.length - 1].label) + ")"}</span>
+          </div>
+      </div>`;
+  },
+
   // The client's cards on their own board. This is the ONE source of truth
-  // for "this client's cards" — used by renderDashboard (tile counts,
+  // for "this client's cards" - used by renderDashboard (tile counts,
   // Active Orders) AND showPhaseOrders (the click-through list). Previously
   // showPhaseOrders had its own separate filter that omitted boardId, so a
   // phase's displayed count and its clicked-through list could disagree.
@@ -820,7 +1164,7 @@ const ClientPortal = {
     const cl = ClientPortal.getClient();
     if (!cl) return ClientPortal._noClient();
 
-    // Clients only see their own cards from the client-facing board —
+    // Clients only see their own cards from the client-facing board -
     // same _myCards() helper used by showPhaseOrders, so tile counts and
     // the orders shown when a tile is clicked can never disagree.
     const myCards = ClientPortal._myCards(cl);
@@ -836,7 +1180,7 @@ const ClientPortal = {
     const perms = (typeof Session !== "undefined" && Session.clientPerms) ? Session.clientPerms() : { view:true, editor:true, delete:true, payment:true, invoice:true, archive:true };
     const welcomeName = isSub ? esc(Session.subUser.name.split(/\s+/)[0]) : firstName;
 
-    // A team member without View access gets a locked-down dashboard —
+    // A team member without View access gets a locked-down dashboard -
     // no order details, no financials, just their own access + a note.
     if (isSub && !perms.view) {
       document.getElementById("content").innerHTML = `
@@ -846,7 +1190,7 @@ const ClientPortal = {
         </div>
         <div class="card" style="margin-top:18px;border-left:3px solid var(--color-accent);">
           <div class="card-title">🔑 Your Access</div>
-          <div style="font-size:12px;color:var(--color-text-muted);margin-bottom:8px;">Set by your account owner. Only you can see this — not other team members' access.</div>
+          <div style="font-size:12px;color:var(--color-text-muted);margin-bottom:8px;">Set by your account owner. Only you can see this - not other team members' access.</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${["view","editor","delete","payment","invoice","archive"].map(k => `
               <span class="label-pill" style="background:${perms[k] ? 'var(--color-success-soft)' : 'var(--color-surface-2)'};color:${perms[k] ? 'var(--color-success)' : 'var(--color-text-muted)'};">
@@ -870,15 +1214,22 @@ const ClientPortal = {
     }
 
     const showFinancials = !isSub || perms.invoice;
+    const salesOrders = ClientPortal._clientSalesOrders(cl);
+    const salesTotal = salesOrders.reduce((sum, c) => sum + ClientPortal._orderSaleValue(c), 0);
+    const salesCount = salesOrders.length;
+    const salesAvg = salesCount ? Math.round(salesTotal / salesCount) : 0;
 
     const html = `
       <style>
         .client-dash-phase-tiles {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+          grid-template-columns: repeat(3, minmax(0, 1fr));
           gap: 12px;
           margin-top: 18px;
         }
+        .client-phase-tile { min-width: 0; }
+        .client-phase-count { font-size: 18px; font-weight: 600; line-height: 1.1; }
+        .client-phase-emoji { font-size: 24px; margin-bottom: 6px; line-height: 1; }
         .client-dash-cols {
           display: grid;
           grid-template-columns: 1.15fr 1fr;
@@ -888,10 +1239,69 @@ const ClientPortal = {
         }
         .client-dash-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
         .client-dash-scroll-list { max-height: 46vh; overflow-y: auto; }
+        .client-hero-head { position: relative; z-index: 1; }
+        .client-hero-metrics {
+          display: flex;
+          align-items: flex-end;
+          justify-content: space-between;
+          gap: 12px;
+          margin-top: 18px;
+          position: relative;
+          z-index: 1;
+        }
+        .client-hero-metrics .client-hero-stat {
+          flex: 1 1 0;
+          min-width: 0;
+          padding-left: 16px;
+          border-left: 1px solid rgba(255,255,255,0.22);
+        }
+        .client-hero-metrics .client-hero-stat:first-child {
+          padding-left: 0;
+          border-left: none;
+        }
+        .client-hero-metrics .value { font-size: 22px; letter-spacing: -0.4px; }
+        @media (max-width: 860px) {
+          .client-hero-metrics {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 14px 10px;
+          }
+          .client-hero-metrics .client-hero-stat {
+            padding-left: 0;
+            border-left: none;
+          }
+          .client-hero-metrics .value { font-size: 18px; }
+        }
+        @media (max-width: 720px) {
+          .client-dash-phase-tiles { grid-template-columns: 1fr 1fr; }
+          .client-phase-confirmed {
+            grid-column: 1 / -1;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 18px 18px;
+          }
+          .client-phase-confirmed .client-phase-body {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin: 0;
+            padding: 0;
+          }
+          .client-phase-confirmed .client-phase-emoji { margin-bottom: 0; font-size: 28px; }
+          .client-phase-confirmed .client-phase-body .card-title {
+            font-size: 17px;
+            margin: 0;
+          }
+          .client-phase-confirmed .client-phase-count {
+            font-size: 36px;
+          }
+        }
         @media (max-width: 960px) {
           .client-dash-cols { grid-template-columns: 1fr; }
           /* Was max-height: none, which canceled scrolling on every
-             phone/tablet — the list just grew the whole page instead,
+             phone/tablet - the list just grew the whole page instead,
              which is exactly the opposite of what this class name and
              overflow-y: auto are for. Keep it capped, just shorter to
              suit a narrower screen. */
@@ -900,9 +1310,11 @@ const ClientPortal = {
       </style>
 
       <div class="client-hero">
-        <h2>Welcome back, ${welcomeName} 👋</h2>
-        <p>${isSub ? `Here's what's happening with ${esc(cl.name)}'s jewelry orders.` : "Here's what's happening with your jewelry orders."}</p>
-        <div class="client-hero-stats">
+        <div class="client-hero-head">
+          <h2>Welcome back, ${welcomeName} 👋</h2>
+          <p>${isSub ? `Here's what's happening with ${esc(cl.name)}'s jewelry orders.` : "Here's what's happening with your jewelry orders."}</p>
+        </div>
+        <div class="client-hero-metrics">
           <div class="client-hero-stat">
             <div class="label">Active Orders</div>
             <div class="value">${active.length}</div>
@@ -915,8 +1327,29 @@ const ClientPortal = {
             <div class="label">Outstanding</div>
             <div class="value">${showFinancials ? inr(cl.outstanding) : "🔒"}</div>
           </div>
+          ${showFinancials ? `
+          <div class="client-hero-stat">
+            <div class="label">All-time Sales</div>
+            <div class="value">${inr(salesTotal)}</div>
+          </div>
+          <div class="client-hero-stat">
+            <div class="label">Avg Order</div>
+            <div class="value">${inr(salesAvg)}</div>
+          </div>` : ""}
+          <div class="client-hero-stat">
+            <div class="label">Orders Sold</div>
+            <div class="value">${salesCount}</div>
+          </div>
         </div>
       </div>
+
+      ${(() => {
+        try { return ClientPortal.renderSalesChart(); }
+        catch (err) {
+          console.error("[ClientPortal] sales chart failed:", err);
+          return `<div class="card"><div class="card-title">Your Sales</div><div style="font-size:13px;color:var(--color-text-muted);">${esc(err && err.message ? err.message : "Could not draw the sales chart")}</div></div>`;
+        }
+      })()}
 
       ${isSub ? `
       <div class="card" style="margin-top:18px;">
@@ -924,17 +1357,8 @@ const ClientPortal = {
         ${ClientPortal._renderTaskList(cl, { forOwner: false })}
       </div>` : ""}
 
-      <div class="row-2">
-          ${(() => {
-            const cls = creditPct >= 95 ? "danger" : creditPct >= 80 ? "warn" : "";
-            return `
-            `;
-          })()}
-        </div>
-      </div>
-
       ${(() => {
-        // card.status stores the COLUMN ID, not the plain phase name — so we
+        // card.status stores the COLUMN ID, not the plain phase name - so we
         // resolve each card's actual column name (stripping the emoji) before
         // comparing against a phase label. Comparing c.status directly against
         // "Sent to Customer" (as before) never matched anything, so these
@@ -942,26 +1366,26 @@ const ClientPortal = {
         const countInPhase = (label) => myCards.filter(c => ClientPortal._phaseNameOf(c) === label).length;
         return `
       <div class="client-dash-phase-tiles">
-        <div class="card" style="cursor:pointer;transition:all 0.2s;border-left:4px solid #0ea5e9;hover:{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,0.1);}" onclick="ClientPortal.showPhaseOrders('Sent to Customer')">
+        <div class="card client-phase-tile" style="cursor:pointer;border-left:4px solid #0ea5e9;" onclick="ClientPortal.showPhaseOrders('Sent to Customer')">
           <div style="padding:4px 0;margin-bottom:8px;">
             <div style="font-size:24px;margin-bottom:6px;">📤</div>
             <div class="card-title" style="margin:0;font-size:14px;">Sent to Customer</div>
           </div>
-          <div style="font-size:18px;font-weight:600;color:#0ea5e9;">${countInPhase("Sent to Customer")}</div>
+          <div class="client-phase-count" style="color:#0ea5e9;">${countInPhase("Sent to Customer")}</div>
         </div>
-        <div class="card" style="cursor:pointer;transition:all 0.2s;border-left:4px solid #eab308;hover:{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,0.1);}" onclick="ClientPortal.showPhaseOrders('Awaiting Confirmation')">
+        <div class="card client-phase-tile" style="cursor:pointer;border-left:4px solid #eab308;" onclick="ClientPortal.showPhaseOrders('Awaiting Confirmation')">
           <div style="padding:4px 0;margin-bottom:8px;">
             <div style="font-size:24px;margin-bottom:6px;">💳</div>
             <div class="card-title" style="margin:0;font-size:14px;">Awaiting Confirmation</div>
           </div>
-          <div style="font-size:18px;font-weight:600;color:#eab308;">${countInPhase("Awaiting Confirmation")}</div>
+          <div class="client-phase-count" style="color:#eab308;">${countInPhase("Awaiting Confirmation")}</div>
         </div>
-        <div class="card" style="cursor:pointer;transition:all 0.2s;border-left:4px solid #16a34a;hover:{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,0.1);}" onclick="ClientPortal.showPhaseOrders('Order Confirmed')">
-          <div style="padding:4px 0;margin-bottom:8px;">
-            <div style="font-size:24px;margin-bottom:6px;">🎉</div>
+        <div class="card client-phase-tile client-phase-confirmed" style="cursor:pointer;border-left:4px solid #16a34a;" onclick="ClientPortal.showPhaseOrders('Order Confirmed')">
+          <div class="client-phase-body" style="padding:4px 0;margin-bottom:8px;">
+            <div class="client-phase-emoji">🎉</div>
             <div class="card-title" style="margin:0;font-size:14px;">Order Confirmed</div>
           </div>
-          <div style="font-size:18px;font-weight:600;color:#16a34a;">${countInPhase("Order Confirmed")}</div>
+          <div class="client-phase-count" style="color:#16a34a;">${countInPhase("Order Confirmed")}</div>
         </div>
       </div>`;
       })()}
@@ -1028,13 +1452,14 @@ const ClientPortal = {
       </div>
     `;
     document.getElementById("content").innerHTML = html;
+    ClientPortal._bindSalesChart();
   },
 
   // ── Build dynamic notifications from data ──
   _buildNotifications(cl, cards, invoices) {
     const notifs = [];
 
-    // Rejected orders — shown with the reason so the client knows why
+    // Rejected orders - shown with the reason so the client knows why
     cards.filter(c => c.approvalStatus === "rejected").slice(0, 3).forEach(c => {
       notifs.push({
         icon: "❌", unread: true,
@@ -1111,7 +1536,7 @@ const ClientPortal = {
     if (notifs.length === 0) {
       notifs.push({
         icon: "✅", unread: false,
-        text: "Everything is up to date — no pending actions needed",
+        text: "Everything is up to date - no pending actions needed",
         time: "Now",
       });
     }
@@ -1127,7 +1552,7 @@ const ClientPortal = {
     `).join("");
   },
 
-  // ── Columns of a design board. Pass the CARD'S OWN boardId (c.boardId) —
+  // ── Columns of a design board. Pass the CARD'S OWN boardId (c.boardId) -
   // not every client card lives on the same board (IND-/BRI-/PRO- prefixes
   // are different boards, each with its own generated column ids), so
   // looking columns up on a single fixed board made lookups fail for cards
@@ -1215,7 +1640,7 @@ const ClientPortal = {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) { showToast("Could not find that order"); return; }
     if (typeof Forms === "undefined" || !Forms.editAndResubmitOrder) {
-      showToast("Edit form is unavailable — please reload the page");
+      showToast("Edit form is unavailable - please reload the page");
       return;
     }
     Forms.editAndResubmitOrder(cardId);
@@ -1233,7 +1658,7 @@ const ClientPortal = {
       <div class="page-header">
         <div>
           <h1 class="page-title">Watch Orders</h1>
-          <div class="page-sub">Track every order, custom and catalog — live status</div>
+          <div class="page-sub">Track every order, custom and catalog - live status</div>
         </div>
       </div>
 
@@ -1336,7 +1761,7 @@ const ClientPortal = {
   },
 
   // Shared helper: correctly land on a specific board's Kanban view.
-  // (navigate("kanban") is the real route id — "boards" does not exist and
+  // (navigate("kanban") is the real route id - "boards" does not exist and
   // silently falls back to the dashboard.)
   openBoardById(boardId) {
     navigate("kanban");
@@ -1397,10 +1822,10 @@ const ClientPortal = {
       return;
     }
 
-    // Demo / no-backend fallback — local only, won't survive a refresh.
+    // Demo / no-backend fallback - local only, won't survive a refresh.
     // IDs include a random component (not just Date.now()) so two boards
     // created in quick succession (e.g. an accidental double-click on
-    // "+ Create Board") can never collide and end up sharing the same id —
+    // "+ Create Board") can never collide and end up sharing the same id -
     // which would otherwise make the newer board silently resolve back to
     // the older one (and show its cards) since getBoard() returns the first
     // match for a given id.
@@ -1424,7 +1849,7 @@ const ClientPortal = {
   },
 
   openClientBoard() {
-    // Wired to the "+ Create Board" buttons — shows a details dialog so the
+    // Wired to the "+ Create Board" buttons - shows a details dialog so the
     // client can name/describe the board, then creates it on submit. This
     // lets the client create additional boards over time via the same flow.
     const cl = ClientPortal.getClient();
@@ -1472,37 +1897,19 @@ const ClientPortal = {
     if (!cl) return ClientPortal._noClient();
     const myInvoices = DATA.invoices.filter(i => i.clientId === cl.id);
     const myPayments = DATA.payments.filter(p => p.clientId === cl.id);
-    const creditPct = ClientPortal._creditPct(cl);
 
     const html = `
       <div class="page-header">
         <div>
           <h1 class="page-title">Finance &amp; Invoices</h1>
-          <div class="page-sub">Your invoices, payments, and credit summary</div>
+          <div class="page-sub">Your invoices and payments</div>
         </div>
       </div>
 
-      <div class="stats-grid">
-        <div class="stat">
-          <span class="stat-icon">💳</span>
-          <div class="stat-label">Credit Limit</div>
-          <div class="stat-value">${inr(cl.creditLimit)}</div>
-        </div>
-        <div class="stat">
-          <span class="stat-icon">📥</span>
-          <div class="stat-label">Outstanding</div>
-          <div class="stat-value">${inr(cl.outstanding)}</div>
-        </div>
-        <div class="stat">
-          <span class="stat-icon">✅</span>
-          <div class="stat-label">Available Credit</div>
-          <div class="stat-value" style="color:${creditPct >= 80 ? 'var(--color-danger)' : 'var(--color-success)'};">${inr(ClientPortal._availableCredit(cl))}</div>
-        </div>
-        <div class="stat">
-          <span class="stat-icon">📅</span>
-          <div class="stat-label">Payment Terms</div>
-          <div class="stat-value" style="font-size:18px;">${esc(cl.terms || "—")}</div>
-        </div>
+      <div class="client-outstanding">
+        <div class="client-outstanding-k">Outstanding</div>
+        <div class="client-outstanding-amt">${inr(cl.outstanding)}</div>
+        <div class="client-outstanding-sub">Amount still to pay</div>
       </div>
 
       <div class="card">
@@ -1553,7 +1960,10 @@ const ClientPortal = {
               <td>${esc(p.invoice)}</td>
               <td>${esc(p.mode)}</td>
               <td>${inr(p.amount)}</td>
-              <td><button class="btn btn-sm" onclick="ClientPortal.downloadReceipt('${esc(p.id)}')">📄 Receipt</button></td>
+              <td>
+                ${ClientPortal._proofLink(p)}
+                <button class="btn btn-sm" onclick="ClientPortal.downloadReceipt('${esc(p.id)}')">📄 Receipt</button>
+              </td>
             </tr>`).join("")}
           </tbody>
         </table>
@@ -1563,32 +1973,19 @@ const ClientPortal = {
     document.getElementById("content").innerHTML = html;
   },
 
-  // ── Download invoice as PDF (via Exporter.print — opens a print-ready window) ──
+  // ── Download invoice as PDF (print window — save as PDF and send it) ──
   downloadInvoice(invoiceId) {
     const inv = (DATA.invoices || []).find(i => i.id === invoiceId);
     if (!inv) { showToast("✗ Invoice not found"); return; }
-    const cl = ClientPortal.getClient();
-    const bal = inv.amount - inv.paid;
-    const bodyHtml = `
-      <h1>Invoice ${esc(inv.id)}</h1>
-      <div class="muted">Bill to: ${esc(cl?.name || "—")}</div>
-      <table>
-        <thead><tr><th>Date</th><th>Due Date</th><th class="right">Amount</th><th class="right">Paid</th><th class="right">Balance</th><th>Status</th><th>Design</th></tr></thead>
-        <tbody>
-          <tr>
-            <td>${esc(fmtDate(inv.date))}</td>
-            <td>${esc(fmtDate(inv.dueDate))}</td>
-            <td class="right">${esc(inr(inv.amount))}</td>
-            <td class="right">${esc(inr(inv.paid))}</td>
-            <td class="right total">${esc(inr(bal))}</td>
-            <td><span class="pill">${esc((inv.status || "").toUpperCase())}</span></td>
-            <td>${Exporter.designCell(inv.invoicePhotoUrls)}</td>
-          </tr>
-        </tbody>
-      </table>
-      ${Exporter.paymentProofHtml(inv.id)}
-    `;
-    Exporter.print(`Invoice ${inv.id}`, bodyHtml);
+    const model = Exporter.invoiceFromRecord(inv);
+    Exporter.print(inv.id, Exporter.invoiceHtml(model), { bare: true });
+  },
+
+  _proofLink(p) {
+    const fromNotes = (String(p.notes || "").match(/https?:\/\/\S+/) || [])[0] || "";
+    const url = (p.screenshots && p.screenshots[0]) || fromNotes;
+    if (!url) return "";
+    return `<a class="btn btn-sm" href="${esc(url)}" target="_blank" rel="noopener">🧾 Receipt photo</a>`;
   },
 
   // ── Download a payment receipt as PDF (via Exporter.print) ──
@@ -1598,7 +1995,7 @@ const ClientPortal = {
     const cl = ClientPortal.getClient();
     const bodyHtml = `
       <h1>Receipt ${esc(p.id)}</h1>
-      <div class="muted">Received from: ${esc(cl?.name || "—")}</div>
+      <div class="muted">Received from: ${esc(cl?.name || "-")}</div>
       <table>
         <thead><tr><th>Date</th><th>Invoice</th><th>Mode</th><th class="right">Amount</th></tr></thead>
         <tbody>
@@ -1641,7 +2038,7 @@ const ClientPortal = {
       <div class="page-header">
         <div>
           <h1 class="page-title">Team &amp; Permissions</h1>
-          <div class="page-sub">Add your employees, give each one their own login, and choose exactly what they can access — internal factory costs are never visible to anyone on your team.</div>
+          <div class="page-sub">Add your employees, give each one their own login, and choose exactly what they can access - internal factory costs are never visible to anyone on your team.</div>
         </div>
         <div class="page-actions">
           <button class="btn btn-primary" onclick="Forms.newSubUser()">+ Add Team Member</button>
@@ -1702,7 +2099,7 @@ const ClientPortal = {
           <span style="font-size:18px;">🔒</span>
           <div>
             <strong>Privacy guarantee</strong>
-            <div style="font-size:12px;">Only you (the account owner) can see this page and everyone's permissions here. Each team member, once signed in, only ever sees their own access — never anyone else's — and never Aurum's internal factory cost, designer salary, or margin information.</div>
+            <div style="font-size:12px;">Only you (the account owner) can see this page and everyone's permissions here. Each team member, once signed in, only ever sees their own access - never anyone else's - and never Aurum's internal factory cost, designer salary, or margin information.</div>
           </div>
         </div>
       </div>
@@ -1782,7 +2179,7 @@ const ClientPortal = {
             ${t.description ? `<div style="font-size:12px;color:var(--color-text-soft);margin-top:2px;">${esc(t.description)}</div>` : ""}
             <div style="font-size:11px;color:var(--color-text-muted);margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
               ${forOwner ? `<span>👤 ${esc(assignee?.name || "Unknown")}</span>` : ""}
-              <span class="label-pill">${PERM_ICON[t.requiredPermission] || "🔑"} ${esc(t.requiredPermission || "—")}</span>
+              <span class="label-pill">${PERM_ICON[t.requiredPermission] || "🔑"} ${esc(t.requiredPermission || "-")}</span>
               ${t.dueDate ? `<span>· Due ${fmtDate(t.dueDate)}</span>` : ""}
             </div>
           </div>
@@ -1803,7 +2200,7 @@ const ClientPortal = {
     const member = (cl.subUsers || []).find(s => s.id === assignedTo);
     if (!member) return { ok: false, error: "That team member no longer exists" };
     if (requiredPermission && !member.permissions?.[requiredPermission]) {
-      return { ok: false, error: `${member.name} doesn't have "${requiredPermission}" access — grant it first or choose someone else.` };
+      return { ok: false, error: `${member.name} doesn't have "${requiredPermission}" access - grant it first or choose someone else.` };
     }
     DATA.clientTasks = DATA.clientTasks || [];
     const task = {
@@ -1855,10 +2252,10 @@ const ClientPortal = {
   },
 
   // ============================================================
-  // "My Tasks" — personal To Do / Doing / Done board for whoever
+  // "My Tasks" - personal To Do / Doing / Done board for whoever
   // is logged into the client portal (primary account owner or a
   // team member). Shows tasks they added themselves PLUS tasks
-  // assigned to them by the account owner — everything new lands
+  // assigned to them by the account owner - everything new lands
   // in "To Do".
   // ============================================================
   _myTaskIdentity() {

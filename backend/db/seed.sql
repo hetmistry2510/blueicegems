@@ -1,5 +1,5 @@
 -- =====================================================================
--- Aurum ERP — Seed: roles, permissions, departments, pricing tiers, categories
+-- Aurum ERP - Seed: roles, permissions, departments, pricing tiers, categories
 -- Run AFTER schema.sql + rls.sql, BEFORE creating real users.
 -- =====================================================================
 
@@ -18,7 +18,7 @@ insert into public.roles(id, name, icon, color, description, is_system) values
   ('hod',        'Head of Design', '🎨', '#6d28d9', 'Assigns work, tracks designer workload and progress.', false),
   ('designer',   'Designer',       '✏️', '#117a4d', 'Executes assigned designs, logs time, uploads files.', false),
   ('accountant', 'Accountant',     '📊', '#1a5fb4', 'Manages invoices, payments, reconciliation, tax reports.', false),
-  ('client',     'Client',         '🙋', '#c9a86c', 'External customer — submits orders, tracks progress.', true)
+  ('client',     'Client',         '🙋', '#c9a86c', 'External customer - submits orders, tracks progress.', true)
 on conflict (id) do update set name = excluded.name, icon = excluded.icon, color = excluded.color, description = excluded.description;
 
 -- Role → permission keys
@@ -69,8 +69,8 @@ on conflict do nothing;
 insert into public.departments(id, name, icon, color, description) values
   ('d1','Executive',       '👑','#1e2a5e','Business leadership & ownership'),
   ('d2','Sales & CRM',     '💼','#b46b00','Client relationships, deals, follow-ups'),
-  ('d3','Design Studio',   '🎨','#6d28d9','Creative design team — CAD, sketches, prototyping'),
-  ('d4','Production',      '🏭','#a87a1e','Manufacturing — wax, casting, setting, polish, QC'),
+  ('d3','Design Studio',   '🎨','#6d28d9','Creative design team - CAD, sketches, prototyping'),
+  ('d4','Production',      '🏭','#a87a1e','Manufacturing - wax, casting, setting, polish, QC'),
   ('d5','Finance & Admin', '📊','#1a5fb4','Accounts, tax, invoicing, operations')
 on conflict (id) do update set name = excluded.name, icon = excluded.icon;
 

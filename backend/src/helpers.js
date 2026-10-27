@@ -17,7 +17,20 @@ export function badRequest(message) {
   return e;
 }
 
-/** Append a row to audit_log. Never throws — logging failures shouldn't break user actions. */
+/** Client id linked to a logged-in client account, or null for staff. */
+export async function clientIdForUser(user) {
+  if (!user || user.roleId !== "client" || !user.id) return null;
+  const { data: link } = await serviceClient
+    .from("client_sub_users")
+    .select("client_id")
+    .eq("auth_user_id", user.id)
+    .eq("is_active", true)
+    .limit(1)
+    .maybeSingle();
+  return link?.client_id || null;
+}
+
+/** Append a row to audit_log. Never throws - logging failures shouldn't break user actions. */
 export async function audit({ actorId, action, entityType, entityId, meta }) {
   try {
     await serviceClient.from("audit_log").insert({

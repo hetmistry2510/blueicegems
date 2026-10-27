@@ -1,7 +1,7 @@
 {
   "name": "aurum-erp-backend",
   "version": "1.0.0",
-  "description": "Aurum Jewelry ERP — backend API (Fastify + Supabase + DO Spaces + Resend)",
+  "description": "Aurum Jewelry ERP - backend API (Fastify + Supabase + DO Spaces + Resend)",
   "type": "module",
   "main": "src/index.js",
   "scripts": {
@@ -23,8 +23,8 @@
     "fastify": "^4.28.1",
     "fastify-plugin": "^5.0.1",
     "pino-pretty": "^11.2.2",
+    "qrcode": "^1.5.4",
     "resend": "^4.0.0",
     "zod": "^3.23.8"
-  },
-  "devDependencies": {}
+  }
 }

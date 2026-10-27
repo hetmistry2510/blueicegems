@@ -1,5 +1,5 @@
 /* ===========================================
-   Team & Permissions — fully dynamic
+   Team & Permissions - fully dynamic
    Tabs: Members · Roles · Departments
    =========================================== */
 
@@ -89,8 +89,8 @@ const Team = {
                     </div>
                   </td>
                   <td data-label="Email">${u.email}</td>
-                  <td data-label="Department">${d ? `<span class="label-pill" style="background:${d.color}22;color:${d.color};">${d.icon} ${d.name}</span>` : '<span style="color:var(--color-text-muted);">—</span>'}</td>
-                  <td data-label="Role">${r ? `<span class="label-pill" style="background:${r.color}22;color:${r.color};">${r.icon} ${r.name}</span>` : '<span style="color:var(--color-text-muted);">—</span>'}</td>
+                  <td data-label="Department">${d ? `<span class="label-pill" style="background:${d.color}22;color:${d.color};">${d.icon} ${d.name}</span>` : '<span style="color:var(--color-text-muted);">-</span>'}</td>
+                  <td data-label="Role">${r ? `<span class="label-pill" style="background:${r.color}22;color:${r.color};">${r.icon} ${r.name}</span>` : '<span style="color:var(--color-text-muted);">-</span>'}</td>
                   <td data-label="Cards">${cardCount}</td>
                   <td class="actions-cell">
                     ${role === "owner" ? `<button class="btn btn-sm" onclick="Forms.editUser('${u.id}')">Edit</button>` : ""}
@@ -114,7 +114,7 @@ const Team = {
     const rows = DATA.users.map(u => {
       const r = getRole(u.roleId || u.role);
       const d = getDepartment(u.departmentId);
-      return [u.code || "", u.name, u.email, r?.name || u.role, d?.name || "—", (u.specialty || []).join("; ")];
+      return [u.code || "", u.name, u.email, r?.name || u.role, d?.name || "-", (u.specialty || []).join("; ")];
     });
     Exporter.csv("team-roster", ["Code","Name","Email","Role","Department","Specialty"], rows);
   },
@@ -242,7 +242,7 @@ const Team = {
             <h1 class="page-title">Team &amp; Permissions</h1>
             <div class="page-sub">
             ${AppState.role === "owner"
-            ? "Permission matrix — click any cell to toggle": "View only — only Owner can modify permissions"}
+            ? "Permission matrix - click any cell to toggle": "View only - only Owner can modify permissions"}
               </div>
 
         ${Team.tabs("matrix")}
@@ -253,7 +253,7 @@ const Team = {
               <tr>
                 <th style="min-width:240px;">Permission</th>
                 ${DATA.roles.map(r => `
-                  <th style="text-align:center;min-width:90px;" ${r.id === "owner" ? 'title="Owner always has every permission — locked by design"' : ''}>
+                  <th style="text-align:center;min-width:90px;" ${r.id === "owner" ? 'title="Owner always has every permission - locked by design"' : ''}>
                     <div style="font-size:18px;">${r.icon}${r.id === "owner" ? " 🔒" : ""}</div>
                     <div style="font-size:11px;color:${r.color};">${r.name}</div>
                   </th>

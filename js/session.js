@@ -1,11 +1,11 @@
 /* =============================================================
    Session / Identity layer
    Resolves "who am I" dynamically so the app works with both:
-     • DEMO mode  — the "View as" role switcher (no login)
-     • LIVE mode  — a real Supabase-authenticated user
+     • DEMO mode  - the "View as" role switcher (no login)
+     • LIVE mode  - a real Supabase-authenticated user
 
    Every place that used to hardcode u1/c1/b1 should call these
-   resolvers instead. They never throw — they fall back gracefully.
+   resolvers instead. They never throw - they fall back gracefully.
    ============================================================= */
 
 const Session = {
@@ -26,7 +26,7 @@ const Session = {
 
   // Effective client-portal permissions (view / editor / delete / payment / invoice / archive).
   // The account owner (primary client) always has full access. A team member is
-  // restricted to whatever the owner granted them — and can only ever see their own.
+  // restricted to whatever the owner granted them - and can only ever see their own.
   clientPerms() {
     if (Session.subUser) return Session.subUser.permissions || {};
     return { view: true, editor: true, delete: true, payment: true, invoice: true, archive: true };
@@ -59,8 +59,10 @@ const Session = {
 
   // ---- Current internal user id (resolves to a real profile) ----
   userId() {
-    // Real logged-in user (not previewing, not a client)
-    if (Session.user && !Session.isPreviewing() && Session.user.roleId !== "client") {
+    // A department preview is the whole department, not one employee.
+    if (Session.isPreviewing()) return null;
+    // Real logged-in user (not a client)
+    if (Session.user && Session.user.roleId !== "client") {
       return Session.user.id;
     }
     const role = Session.roleId();
@@ -68,6 +70,30 @@ const Session = {
     const u = (DATA.users || []).find(x => (x.roleId || x.role) === role);
     if (u) return u.id;
     return (DATA.users || [])[0]?.id || null;
+  },
+
+  departmentForRole(role) {
+    const id = ({
+      owner: "d1",
+      sales: "d2",
+      hod: "d3",
+      designer: "d3",
+      production: "d4",
+      accountant: "d5",
+    })[role];
+    return (typeof DATA !== "undefined" && DATA.departments || []).find(d => d.id === id) || null;
+  },
+
+  // People whose work belongs in the current view.
+  // Signed in: just you. Previewing: everyone in that department.
+  scopeIds() {
+    if (Session.isPreviewing()) {
+      const dept = Session.departmentForRole(Session.roleId());
+      if (!dept || typeof DATA === "undefined") return [];
+      return (DATA.users || []).filter(u => u.departmentId === dept.id).map(u => u.id);
+    }
+    const id = Session.userId();
+    return id ? [id] : [];
   },
 
   // ---- Current client id (for client portal + catalog pricing) ----
@@ -90,11 +116,14 @@ const Session = {
   // `board.clientId === c.clientId`). Boards are named per-client (e.g.
   // "Indi Jewels Board"), not a single shared "Custom Design Pipeline",
   // so matching by name never found the real board and fell back to
-  // DATA.boards[0] — an arbitrary board unrelated to the current client.
+  // DATA.boards[0] - an arbitrary board unrelated to the current client.
   designBoardId() {
     const cid = Session.clientId();
-    const b = (DATA.boards || []).find(b => b.clientId === cid)
-           || (DATA.boards || []).find(b => b.name === "Custom Design Pipeline")
+    const own = (DATA.boards || []).find(b => b.clientId === cid);
+    if (own) return own.id;
+    // A signed-in client must never fall through to another client's board.
+    if (Session.user && Session.user.roleId === "client") return null;
+    const b = (DATA.boards || []).find(b => b.name === "Custom Design Pipeline")
            || (DATA.boards || [])[0];
     return b?.id || null;
   },
@@ -134,13 +163,15 @@ const Session = {
       };
     }
     if (Session.user && Session.isPreviewing()) {
-      // Owner previewing another role
       const role = AppState.role;
-      const u = (DATA.users || []).find(x => (x.roleId || x.role) === role);
-      const base = u
-        ? { name: u.name, initials: u.initials || initialsOf(u.name), color: u.color || "#1e2a5e" }
-        : { name: roleLabelFor(role), initials: "AU", color: "#1e2a5e" };
-      return { ...base, roleLabel: "Preview: " + roleLabelFor(role) };
+      if (role === "client") {
+        const cl = Session.client();
+        const name = cl?.name || "Client";
+        return { name, roleLabel: "Client", initials: initialsOf(name), color: "#c9a86c" };
+      }
+      const dept = Session.departmentForRole(role);
+      const name = dept?.name || roleLabelFor(role);
+      return { name, roleLabel: "Department", initials: initialsOf(name), color: dept?.color || "#1e2a5e" };
     }
     // Demo fallback
     const role = Session.roleId();
@@ -163,7 +194,8 @@ function roleLabelFor(roleId) {
 }
 
 function initialsOf(name) {
-  return (name || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+  const parts = (name || "?").split(/\s+/).map(w => w.replace(/[^A-Za-z]/g, "")).filter(Boolean);
+  return (parts.map(w => w[0]).join("").slice(0, 2).toUpperCase()) || "D";
 }
 
 if (typeof window !== "undefined") window.Session = Session;

@@ -1,5 +1,5 @@
 /* =============================================================
-   Aurum ERP — live-data bootstrap
+   Aurum ERP - live-data bootstrap
    On page load, fetches /api/bootstrap and replaces the in-memory
    DATA arrays with live Supabase rows. Existing modules keep
    working unchanged because we preserve the same DATA.* shape.
@@ -22,17 +22,24 @@
       return setTimeout(hydrate, 100);
     }
 
-    showBanner("⏳ Loading data from Supabase…", "info");
+    showBanner("⏳ Loading your data…", "info");
 
     let snap;
     try {
-      // Send the JWT when we have one — in production /api/bootstrap requires auth.
+      // Send the JWT when we have one - in production /api/bootstrap requires auth.
       const headers = {};
       const jwt = sessionStorage.getItem("aurum_jwt");
       if (jwt) headers["Authorization"] = "Bearer " + jwt;
-      const res = await fetch(`${API_BASE}/api/bootstrap`, { headers });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      let res;
+      try {
+        res = await fetch(`${API_BASE}/api/bootstrap`, { headers, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
       if (res.status === 401) {
-        // Not logged in yet (production) — hydration will be retried after login.
+        // Not logged in yet (production) - hydration will be retried after login.
         showBanner("🔐 Sign in to load your data", "info", 3000);
         return;
       }
@@ -40,24 +47,38 @@
       snap = await res.json();
     } catch (err) {
       console.error("[bootstrap] failed:", err);
-      showBanner("❌ Could not reach API at " + API_BASE + " — using prototype data", "error");
+      showBanner("❌ Could not reach API at " + API_BASE + " - using prototype data", "error");
       return;
     }
 
     console.log("[bootstrap] received:", {
-      clients: snap.clients.length,
-      products: snap.catalogProducts.length,
-      boards: snap.boards.length,
-      cards: snap.cards.length,
-      invoices: snap.invoices.length,
-      payments: snap.payments.length,
+      clients: (snap.clients || []).length,
+      products: (snap.catalogProducts || []).length,
+      boards: (snap.boards || []).length,
+      cards: (snap.cards || []).length,
+      invoices: (snap.invoices || []).length,
+      payments: (snap.payments || []).length,
     });
 
+    try {
     // ---------- Map Supabase rows → prototype DATA shape ----------
     mapClients(snap);
+    DATA.company = {
+      name: snap.company?.name || "Aurum",
+      address: snap.company?.address || "",
+      phone: snap.company?.phone || "",
+      email: snap.company?.email || "",
+      bankName: snap.company?.bankName || "",
+      accountName: snap.company?.accountName || "",
+      accountNumber: snap.company?.accountNumber || "",
+      zelle: snap.company?.zelle || "",
+      achRouting: snap.company?.achRouting || "",
+      wireRouting: snap.company?.wireRouting || "",
+      terms: snap.company?.terms || "",
+    };
     // subUsers now come from the backend (snap.clientSubUsers) via
     // mapClients() itself. This rehydrate call stays only as a safety net
-    // for any locally-added team member from before this was wired up —
+    // for any locally-added team member from before this was wired up -
     // it no-ops harmlessly once everything's been migrated server-side.
     if (typeof rehydrateClientSubUsers === "function") rehydrateClientSubUsers();
     if (typeof rehydrateClientTasks === "function") rehydrateClientTasks();
@@ -67,28 +88,28 @@
     // boards.client_id is now a real column returned by the backend (see
     // migration 0002) and mapBoards() reads it directly. This rehydrate
     // call stays only as a safety net for any board linked before the
-    // migration ran — no-ops harmlessly otherwise.
+    // migration ran - no-ops harmlessly otherwise.
     if (typeof rehydrateClientBoardLinks === "function") rehydrateClientBoardLinks();
     mapCards(snap);
     // approvalStatus/rejectionReason are now real columns returned by the
     // backend (see migration 0002) and mapCards() reads them directly.
     // This rehydrate call stays only as a safety net for any decision made
-    // before the migration ran — no-ops harmlessly otherwise.
+    // before the migration ran - no-ops harmlessly otherwise.
     if (typeof rehydrateClientOrderDecisions === "function") rehydrateClientOrderDecisions();
     if (typeof rehydrateClientCardMedia === "function") rehydrateClientCardMedia();
-    // Backend may not persist/return voice_note_url on every card yet — re-apply
+    // Backend may not persist/return voice_note_url on every card yet - re-apply
     // whatever was uploaded locally so a client's voice instructions survive a
     // live-data refresh (same pattern as subUsers/tasks/boardLinks/orderDecisions above).
     if (typeof rehydrateClientVoiceNotes === "function") rehydrateClientVoiceNotes();
     // The Designer Board's copy of an approved card is created entirely
     // client-side (the backend doesn't know about it), so it must be rebuilt
-    // from the saved link every time fresh data replaces DATA.cards — not
-    // just once at page load — or the approved design disappears from the
+    // from the saved link every time fresh data replaces DATA.cards - not
+    // just once at page load - or the approved design disappears from the
     // Designer Board on every refresh.
     if (typeof rehydrateDesignerBoardLinks === "function") rehydrateDesignerBoardLinks();
     if (typeof rehydrateProductionHandoffs === "function") rehydrateProductionHandoffs();
     // Prune stale card-media entries only now, after both the client's own
-    // card AND the reconstructed Designer Board copy exist in DATA.cards —
+    // card AND the reconstructed Designer Board copy exist in DATA.cards -
     // pruning any earlier (e.g. inside rehydrateClientCardMedia) deletes the
     // designer card's saved cover photo/voice note before it's ever used.
     if (typeof _pruneStaleCardMedia === "function") _pruneStaleCardMedia();
@@ -97,6 +118,7 @@
     mapTeam(snap);
     mapAutomations(snap);
     recomputeMetrics();
+    if (typeof Notifications !== 'undefined') Notifications.updateBadge();
 
     // ---------- Re-render whatever's on screen ----------
     if (typeof AppState !== "undefined" && AppState.render) {
@@ -104,10 +126,19 @@
     }
 
     showBanner(
-      `✅ Live data loaded from Supabase · ${snap.clients.length} clients · ${snap.catalogProducts.length} products · ${snap.cards.length} cards`,
+      `✅ Data loaded · ${(snap.clients || []).length} clients · ${(snap.catalogProducts || []).length} products · ${(snap.cards || []).length} cards`,
       "success",
       4000
     );
+    } catch (err) {
+      console.error("[bootstrap] apply failed:", err);
+      showBanner("⚠️ Data arrived but the dashboard could not refresh — " + (err && err.message ? err.message : "unknown error"), "error");
+      try {
+        if (typeof AppState !== "undefined" && AppState.render) AppState.render();
+      } catch (renderErr) {
+        console.error("[bootstrap] render retry failed:", renderErr);
+      }
+    }
   }
 
   // ---------- Mappers ----------
@@ -115,7 +146,7 @@
   function mapClients(snap) {
     // ROOT-CAUSE FIX: this used to hardcode subUsers: [] on every load,
     // because the bootstrap snapshot never included client_sub_users rows
-    // even though the table and the routes for it already existed — see
+    // even though the table and the routes for it already existed - see
     // bootstrap.js (backend). Now that the snapshot includes clientSubUsers,
     // group them by client and actually use them.
     const subUsersByClient = {};
@@ -174,7 +205,7 @@
         id: p.id,
         sku: p.sku,
         name: p.name,
-        category: cat?.name ?? "—",      // legacy string field
+        category: cat?.name ?? "-",      // legacy string field
         categoryId: p.category_id,
         metal: p.metal,
         icon: p.icon,
@@ -236,14 +267,14 @@
     const checklistItemsByList = groupRows(snap.cardChecklistItems, "checklist_id");
     const activityByCard  = groupRows(snap.cardActivity, "card_id");
     const timelogsByCard  = groupRows(snap.cardTimeLogs, "card_id");
-    // Activity author lookup — card_activity.actor_id references profiles(id),
+    // Activity author lookup - card_activity.actor_id references profiles(id),
     // which only holds internal staff. Client-originated actions (comments,
     // design submission, etc.) have an actor_id outside that table, so they
     // fall back to a generic "Client" label rather than a name we don't have.
     const profileById = new Map((snap.profiles || []).map(p => [p.id, p]));
     const columnById = new Map((snap.boardColumns || []).map(c => [c.id, c]));
     // Files (cover photos, voice notes, additional attachments) resolved
-    // server-side with real signed/public URLs — see backend bootstrap.js.
+    // server-side with real signed/public URLs - see backend bootstrap.js.
     const filesById   = new Map((snap.cardFiles || []).map(f => [f.id, f]));
     const filesByCard = groupRows(snap.cardFiles || [], "owner_id");
 
@@ -259,7 +290,7 @@
       const coverFile = c.cover_file_id ? filesById.get(c.cover_file_id) : null;
       const voiceFile = c.voice_note_file_id ? filesById.get(c.voice_note_file_id) : null;
       // Everything else uploaded to this card (via the multi-photo "+ Add"
-      // button) becomes a regular attachment — excluding whichever files
+      // button) becomes a regular attachment - excluding whichever files
       // are already shown as the cover photo / voice note, so they don't
       // appear twice.
       const attachments = (filesByCard[c.id] || [])
@@ -294,7 +325,7 @@
         dueDate: c.due_date,
         createdAt: c.created_at?.slice(0, 10),
         description: c.description,
-        // ROOT-CAUSE FIX: these were never read from the backend at all —
+        // ROOT-CAUSE FIX: these were never read from the backend at all -
         // approval_status/rejection_reason are now real columns (migration
         // 0002), so an approve/reject decision made by Owner/Sales survives
         // a refresh instead of every card silently defaulting back to
@@ -309,21 +340,24 @@
         estimateHrs: Number(c.estimate_hours) || 0,
         actualHrs,
         archived: c.archived,
+        position: c.position ?? 0,
         attachments,
         coverImage: coverFile?.url || null,
+        coverFileId: c.cover_file_id || null,
         voiceNote: voiceFile?.url || null,
+        voiceFileId: c.voice_note_file_id || null,
         checklists,
         comments: (commentsByCard[c.id] || []).map(cm => {
           // ROOT-CAUSE FIX: this used to be `cm.author_kind === "client" ?
-          // "Client" : "Aurum staff"` — every Designer/Owner/HOD/Sales
+          // "Client" : "Aurum staff"` - every Designer/Owner/HOD/Sales
           // comment rendered under the SAME generic "Aurum staff" label,
           // with no way to tell them apart. That's not data loss (every
-          // comment really is saved — INSERT-only, never overwritten —
+          // comment really is saved - INSERT-only, never overwritten -
           // see cards.js), but it looks exactly like it: when Owner
           // comments after Designer, both show as indistinguishable
           // "Aurum staff" entries, which reads as the earlier one having
           // "disappeared or not displaying correctly." author_id already
-          // existed on this table and already pointed at profiles — this
+          // existed on this table and already pointed at profiles - this
           // was sitting unused.
           const authorProfile = cm.author_id ? profileById.get(cm.author_id) : null;
           const authorLabel = cm.author_kind === "client"
@@ -352,19 +386,63 @@
 
   function mapInvoices(snap) {
     const clientById = new Map(snap.clients.map(c => [c.id, c]));
+    const itemsByInvoice = groupRows(snap.invoiceItems || [], "invoice_id");
+    const filesByInvoice = groupRows(snap.invoiceFiles || [], "owner_id");
     DATA.invoices = snap.invoices.map(i => {
       const cl = clientById.get(i.client_id);
+      const lines = (itemsByInvoice[i.id] || []).slice()
+        .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+      const photos = (filesByInvoice[i.id] || [])
+        .filter(f => String(f.content_type || "").startsWith("image/"))
+        .sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+      const qty = lines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
+      const meta = i.metadata && typeof i.metadata === "object" ? i.metadata : {};
+      const units = Array.isArray(meta.units) ? meta.units : [];
+      const imageUrls = Array.isArray(meta.line_images) ? meta.line_images : [];
+      const imageIds = Array.isArray(meta.line_image_ids) ? meta.line_image_ids : [];
+      const lineFileById = new Map([
+        ...(snap.cardFiles || []).map(f => [f.id, f]),
+        ...(snap.invoiceFiles || []).map(f => [f.id, f]),
+      ]);
+      const linePhotoIds = new Set(imageIds.filter(Boolean));
       return {
         id: i.invoice_number,
         dbId: i.id,                    // real UUID for API calls
         clientId: i.client_id,
-        clientName: cl?.name ?? "—",
-        date: i.issue_date,
+        clientName: cl?.name ?? "-",
+        date: ((i.issue_date && i.issue_date.slice(0, 10) !== "2026-05-15") ? i.issue_date : (i.created_at || i.issue_date))?.slice(0, 10),
         dueDate: i.due_date,
         amount: Number(i.amount),
         paid: Number(i.paid),
         status: i.status,
-        items: 1, // count not stored separately yet
+        subtotal: Number(i.subtotal || 0),
+        stateTax: Number(i.state_tax || 0),
+        localTax: Number(i.local_tax || 0),
+        taxAmount: Number(i.tax_amount || 0),
+        taxJurisdiction: i.tax_jurisdiction || "",
+        currency: i.currency || "USD",
+        notes: i.notes || "",
+        shipping: Number(meta.shipping || 0),
+        poNumber: meta.po_number || "",
+        termsLabel: meta.terms || "",
+        lines: lines.map((line, idx) => {
+          const parts = String(line.description || "").split(/\n/);
+          const quantity = Number(line.quantity) || 1;
+          const rate = Number(line.unit_price) || 0;
+          return {
+            item: parts[0] || "Item",
+            description: parts.slice(1).join(" "),
+            quantity,
+            unit: units[idx] || "pcs",
+            rate,
+            total: Number(line.total) || Math.round(quantity * rate * 100) / 100,
+            image: lineFileById.get(imageIds[idx])?.url || imageUrls[idx] || "",
+          };
+        }),
+        description: lines.map(line => line.description).filter(Boolean).join("; "),
+        items: qty || 1,
+        invoicePhotoNames: photos.filter(f => !linePhotoIds.has(f.id)).map(f => f.filename).filter(Boolean),
+        invoicePhotoUrls: photos.filter(f => !linePhotoIds.has(f.id)).map(f => f.url).filter(Boolean),
       };
     });
   }
@@ -377,12 +455,13 @@
       const inv = invById.get(p.invoice_id);
       return {
         id: p.receipt_number ?? p.id.slice(0, 8),
-        date: p.paid_at?.slice(0, 10),
+        date: ((p.paid_at && p.paid_at.slice(0, 10) !== "2026-05-15") ? p.paid_at : (p.created_at || p.paid_at))?.slice(0, 10),
         clientId: p.client_id,
-        clientName: cl?.name ?? "—",
+        clientName: cl?.name ?? "-",
         amount: Number(p.amount),
         mode: prettyMode(p.mode),
-        invoice: inv?.invoice_number ?? "—",
+        invoice: inv?.invoice_number ?? "-",
+        notes: p.notes || "",
       };
     });
   }
@@ -440,15 +519,16 @@
 
   function recomputeMetrics() {
     if (!DATA.computed) return;
-    DATA.computed.totalCards = DATA.cards.filter(c => c.boardId === "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01").length;
-    // Rebuild "cardsByStatus" using the b1 columns now keyed by uuid
-    const b1 = DATA.boards.find(b => b.name === "Custom Design Pipeline");
+    const b1 = (DATA.boards || []).find(b => b.name === "Custom Design Pipeline") || (DATA.boards || [])[0];
+    const b1Id = b1 ? b1.id : "b1";
+    DATA.computed.totalCards = DATA.cards.filter(c => c.boardId === b1Id).length || DATA.cards.length || 1;
+    // Rebuild "cardsByStatus" using the b1 columns
     if (b1) {
-      DATA.computed.cardsByStatus = b1.columns.map(col => ({
+      DATA.computed.cardsByStatus = (b1.columns || []).map(col => ({
         id: col.id,
         name: col.name,
         color: col.color,
-        count: DATA.cards.filter(c => c.boardId === b1.id && c.status === col.id).length,
+        count: DATA.cards.filter(c => (c.boardId === b1.id || c.boardId === "b1") && (c.status === col.id || c.status === col.name.toLowerCase())).length,
       }));
     }
     DATA.computed.totalReceivables = DATA.invoices.reduce((s, i) => s + (i.amount - i.paid), 0);

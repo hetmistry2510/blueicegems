@@ -1,5 +1,5 @@
 /* =============================================================
-   Auth — Supabase login flow
+   Auth - Supabase login flow
    - Loads supabase-js (CDN) + anon config from /api/public-config
    - Email/password sign-in → stores JWT → /api/me → Session.user
    - Permission-driven app entry
@@ -35,7 +35,7 @@ const Auth = {
     // Keep api.js in sync whenever Supabase silently refreshes the JWT in the
     // background (autoRefreshToken above). Without this, sessionStorage keeps
     // the original token forever, and requests start failing with 401 once
-    // that original token expires — even though Supabase's own session is fine.
+    // that original token expires - even though Supabase's own session is fine.
     Auth.supabase.auth.onAuthStateChange((event, session) => {
       if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN") {
         if (session?.access_token) API.setToken(session.access_token);
@@ -131,14 +131,37 @@ if (!alreadyMarked) {
   },
 
   // ---- Sign in ----
-  async signIn(email, password) {
+  async _resolveEmail(identifier) {
+    const id = (identifier || "").trim();
+    if (!id) throw new Error("Enter your company name or email.");
+    if (id.includes("@")) return id;
+    const base = window.__AURUM_API_BASE__ || window.location.origin;
+    const res = await fetch(`${base}/api/auth/resolve-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier: id }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.email) {
+      throw new Error(data.message || "No client found with that company name.");
+    }
+    return data.email;
+  },
+
+  async signIn(identifier, password) {
     const btn = document.getElementById("loginBtn");
     const errEl = document.getElementById("loginError");
     errEl.textContent = "";
     btn.disabled = true; btn.textContent = "Signing in…";
     try {
+      const email = await Auth._resolveEmail(identifier);
       const { data, error } = await Auth.supabase.auth.signInWithPassword({ email, password });
-      if (error) throw error;
+      if (error) {
+        const friendly = /invalid login|invalid credentials/i.test(error.message || "")
+          ? "Wrong company name, email, or password."
+          : error.message;
+        throw new Error(friendly || "Login failed");
+      }
       const ok = await Auth._applyToken(data.session.access_token);
       if (!ok) throw new Error("Could not load your profile.");
     } catch (e) {
@@ -204,9 +227,6 @@ if(record){
       el.id = "loginOverlay";
       document.body.appendChild(el);
     }
-    const demoBtn = Auth.config?.devAllowUnauth
-      ? `<button type="button" class="login-demo" onclick="Auth.demoMode()">Continue in demo mode →</button>`
-      : "";
     el.innerHTML = `
       <div class="login-card">
         <div class="login-brand">
@@ -218,21 +238,18 @@ if(record){
         </div>
         <h1 class="login-title">Sign in</h1>
         <form id="loginForm" onsubmit="event.preventDefault(); Auth.signIn(document.getElementById('loginEmail').value.trim(), document.getElementById('loginPass').value);">
-          <label class="login-label">Email</label>
-          <input id="loginEmail" type="email" autocomplete="username" placeholder="you@company.com" required />
+          <label class="login-label">Company name or email</label>
+          <input id="loginEmail" type="text" autocomplete="username" placeholder="Lotus Jewels or you@company.com" required />
           <label class="login-label">Password</label>
           <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" required />
           <div id="loginError" class="login-error"></div>
           <button id="loginBtn" type="submit" class="login-btn">Sign in</button>
         </form>
-        ${demoBtn}
         <div class="login-hint" style="margin-top:10px;text-align:center;">
           <a href="javascript:void(0)" onclick="Auth.showMemberLogin()">👥 Sign in as a team member instead</a>
         </div>
         <div class="login-hint">
-          <strong>Test logins</strong> (password <code>Aurum@2026</code>):<br>
-          owner@aurum.test · sales@aurum.test · hod@aurum.test<br>
-          designer@aurum.test · accounts@aurum.test · client@aurum.test
+          Clients sign in with their company name or email.
         </div>
       </div>`;
     el.style.display = "grid";

@@ -1,5 +1,5 @@
 // =============================================================
-// Email service — Resend (https://resend.com)
+// Email service - Resend (https://resend.com)
 // Handles transactional email: invoices, design approvals, credit-hold,
 // payment receipts, password resets, etc.
 // =============================================================
@@ -78,7 +78,7 @@ export async function emailInvoice({ to, clientName, invoiceNumber, amount, dueD
 
   return sendEmail({
     to,
-    subject: `Invoice ${invoiceNumber} from Aurum — ${amount}`,
+    subject: `Invoice ${invoiceNumber} from Aurum - ${amount}`,
     html: render(BASE, { body }),
     attachments: pdf ? [{ filename: `${invoiceNumber}.pdf`, content: pdf, contentType: "application/pdf" }] : undefined,
     tags: { type: "invoice", invoice: invoiceNumber },
@@ -95,7 +95,7 @@ export async function emailPaymentReceipt({ to, clientName, receiptNumber, amoun
   `, { clientName, amount, invoiceNumber, receiptNumber, paidAt });
   return sendEmail({
     to,
-    subject: `Payment received — ${receiptNumber}`,
+    subject: `Payment received - ${receiptNumber}`,
     html: render(BASE, { body }),
     tags: { type: "receipt", receipt: receiptNumber },
   });
@@ -111,7 +111,7 @@ export async function emailDesignReady({ to, clientName, cardId, cardTitle, prev
   `, { clientName, cardId, cardTitle, previewUrl });
   return sendEmail({
     to,
-    subject: `Your design is ready — ${cardId}`,
+    subject: `Your design is ready - ${cardId}`,
     html: render(BASE, { body }),
     tags: { type: "design_ready", card: cardId },
   });
@@ -138,18 +138,80 @@ export async function emailCreditHold({ to, clientName, amountNeeded, currentOut
 }
 
 // ---- Shipping update ----
-export async function emailShippingUpdate({ to, clientName, cardId, courier, tracking, expected }) {
+export async function emailShippingUpdate({ to, clientName, cardId, courier, tracking, trackingUrl, expected }) {
   const body = render(`
     <p>Hi {clientName},</p>
     <p>Your order <strong>{cardId}</strong> has shipped via <strong>{courier}</strong>.</p>
     <p>Tracking: <strong>{tracking}</strong></p>
+    <p><a href="{trackingUrl}">Track this shipment</a></p>
     <p>Expected delivery: <strong>{expected}</strong></p>
-  `, { clientName, cardId, courier, tracking, expected });
+  `, { clientName, cardId, courier, tracking, trackingUrl: trackingUrl || "", expected });
   return sendEmail({
     to,
-    subject: `Your order has shipped — ${cardId}`,
+    subject: `Your order has shipped - ${cardId}`,
     html: render(BASE, { body }),
     tags: { type: "shipping", card: cardId },
+  });
+}
+
+// ---- Order status ----
+export async function emailOrderStatus({ to, clientName, orderCode, status }) {
+  const body = render(`
+    <p>Hi {clientName},</p>
+    <p>Your order <strong>{orderCode}</strong> is now <strong>{status}</strong>.</p>
+    <p>Open the client portal any time to review the piece.</p>
+  `, { clientName, orderCode, status });
+  return sendEmail({
+    to,
+    subject: `Order ${orderCode} is ${status}`,
+    html: render(BASE, { body }),
+    tags: { type: "order_status", card: orderCode },
+  });
+}
+
+// ---- Overdue reminder ----
+export async function emailOverdue({ to, clientName, invoiceNumber, amount, days, step }) {
+  const body = render(`
+    <p>Hi {clientName},</p>
+    <p>Invoice <strong>{invoiceNumber}</strong> for <strong>{amount}</strong> is {days} days past due.</p>
+    <p>This is reminder {step} in the sequence (day 1, 7, 14, and 30).</p>
+    <p>Please pay at your earliest convenience, or reply if you have a question.</p>
+  `, { clientName, invoiceNumber, amount, days, step });
+  return sendEmail({
+    to,
+    subject: `Invoice ${invoiceNumber} is overdue`,
+    html: render(BASE, { body }),
+    tags: { type: "overdue", invoice: invoiceNumber },
+  });
+}
+
+// ---- Monthly statement ----
+export async function emailStatement({ to, clientName, statementNumber, period, closing, htmlTable }) {
+  const body = render(`
+    <p>Hi {clientName},</p>
+    <p>Your statement <strong>{statementNumber}</strong> for {period} is attached below.</p>
+    <p>Balance due: <strong>{closing}</strong></p>
+  `, { clientName, statementNumber, period, closing }) + (htmlTable || "");
+  return sendEmail({
+    to,
+    subject: `Statement ${statementNumber}`,
+    html: render(BASE, { body }),
+    tags: { type: "statement", statement: statementNumber },
+  });
+}
+
+// ---- Quote ----
+export async function emailQuote({ to, clientName, quoteNumber, total, validUntil }) {
+  const body = render(`
+    <p>Hi {clientName},</p>
+    <p>Your estimate <strong>{quoteNumber}</strong> for <strong>{total}</strong> is ready.</p>
+    <p>It is valid through <strong>{validUntil}</strong>. Reply to accept and we will turn it into an order.</p>
+  `, { clientName, quoteNumber, total, validUntil: validUntil || "the date on the quote" });
+  return sendEmail({
+    to,
+    subject: `Estimate ${quoteNumber}`,
+    html: render(BASE, { body }),
+    tags: { type: "quote", quote: quoteNumber },
   });
 }
 
