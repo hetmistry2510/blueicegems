@@ -13,36 +13,46 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+function coverSrc(card) {
+  const src = card && typeof card.coverImage === "string" ? card.coverImage.trim() : "";
+  if (!src || /^(javascript:|data:text)/i.test(src)) return "";
+  if (/^(https?:|data:image\/|blob:|\/)/i.test(src)) return src;
+  return "";
+}
+
+function scheduleCoverHtml(card, { thumb = false } = {}) {
+  const src = coverSrc(card);
+  if (!src) return `<span class="schedule-fallback-icon">${card?.icon || "💍"}</span>`;
+  const cls = thumb ? "schedule-cover-thumb" : "schedule-cover-img";
+  return `<img class="${cls}" src="${escapeHtml(src)}" alt="" />`;
+}
+
 const Calendar = {
-  currentYear: 2026,
-  currentMonth: 5, // June 2026 (0-indexed: 5 = June)
+  currentYear: new Date().getFullYear(),
+  currentMonth: new Date().getMonth(),
   viewMode: "grid", // "grid" | "list"
   boardFilter: "all",
   priorityFilter: "all",
   _initialized: false,
 
+  // Local calendar date. Avoid toISOString(), which is UTC and can land on yesterday.
+  _localToday() {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const day = now.getDate();
+    const key = year + "-" + String(month + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+    return { year, month, day, key };
+  },
+
   init() {
     if (!Calendar._initialized) {
       Calendar._initialized = true;
+      const today = Calendar._localToday();
+      Calendar.currentYear = today.year;
+      Calendar.currentMonth = today.month;
       if (typeof window !== "undefined" && window.innerWidth <= 640) {
         Calendar.viewMode = "list";
-      }
-      const datedCards = (DATA.cards || []).filter(c => c.dueDate && !c._mirrored && !c.id.endsWith("-DES"));
-      if (datedCards.length > 0) {
-        const thisMonthCards = datedCards.filter(c => c.dueDate.startsWith("2026-06"));
-        if (thisMonthCards.length > 0) {
-          Calendar.currentYear = 2026;
-          Calendar.currentMonth = 5;
-        } else {
-          const first = datedCards.sort((a,b) => new Date(a.dueDate) - new Date(b.dueDate))[0];
-          if (first && first.dueDate) {
-            const d = new Date(first.dueDate);
-            if (!isNaN(d.getTime())) {
-              Calendar.currentYear = d.getFullYear();
-              Calendar.currentMonth = d.getMonth();
-            }
-          }
-        }
       }
     }
   },
@@ -68,8 +78,9 @@ const Calendar = {
   },
 
   today() {
-    Calendar.currentYear = 2026;
-    Calendar.currentMonth = 5; // June 2026 matches the project's dataset
+    const today = Calendar._localToday();
+    Calendar.currentYear = today.year;
+    Calendar.currentMonth = today.month;
     Calendar.refresh();
   },
 
@@ -243,7 +254,7 @@ const Calendar = {
       cardsByDate[key].push(c);
     });
 
-    const todayStr = "2026-06-15"; // Reference today in 2026 dataset or new Date().toISOString().slice(0, 10)
+    const todayStr = Calendar._localToday().key;
 
     let cellsHtml = "";
 
@@ -281,7 +292,6 @@ const Calendar = {
             ${dayCards.slice(0, 3).map(c => {
               const prio = (c.priority || "medium").toLowerCase();
               const prioColor = prio === "urgent" ? "#ef4444" : prio === "high" ? "#f97316" : prio === "low" ? "#10b981" : "#3b82f6";
-              const iconSafe = c.icon || "💍";
               const cardPrice = c.budget || c.finalPrice || c.totalPrice || c.opportunity || c.price || 0;
                       return `
                 <div onclick="event.stopPropagation(); BoardView.openCardDetail('${escapeHtml(c.id)}', AppState.role)" 
@@ -292,7 +302,7 @@ border-radius:5px;padding:4px 6px;cursor:pointer;transition:transform 0.15s, box
                      onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 2px 6px rgba(0,0,0,0.08)';"
                      onmouseout="this.style.transform='none';this.style.boxShadow='none';">
                   <div style="font-size:11.5px;font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:4px;">
-                    <span>${iconSafe}</span>
+                    ${scheduleCoverHtml(c, { thumb: true })}
                     <span>${escapeHtml(c.title || c.id)}</span>
                   </div>
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;font-size:10.5px;">
@@ -369,8 +379,8 @@ border-radius:5px;padding:4px 6px;cursor:pointer;transition:transform 0.15s, box
       const col = (typeof getBoardColumn === "function" ? getBoardColumn(c.boardId, c.status) : null);
       const colColor = col?.color || "#6b7280";
       const colName = col?.name || c.status;
-      const iconSafe = c.icon || "💍";
       const cardPrice = c.budget || c.finalPrice || c.totalPrice || c.opportunity || c.price || 0;
+      const hasCover = !!coverSrc(c);
 
       return `
         <div class="schedule-item-card" onclick="BoardView.openCardDetail('${escapeHtml(c.id)}', AppState.role)">
@@ -381,9 +391,8 @@ border-radius:5px;padding:4px 6px;cursor:pointer;transition:transform 0.15s, box
               <span class="schedule-date-mon">${d.toLocaleDateString("en", { month: "short" })}</span>
             </div>
 
-            <!-- Icon Badge -->
-            <div class="schedule-icon-box">
-              ${iconSafe}
+            <div class="schedule-icon-box${hasCover ? " has-cover" : ""}">
+              ${scheduleCoverHtml(c)}
             </div>
 
             <!-- Title & Meta -->

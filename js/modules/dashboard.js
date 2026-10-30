@@ -1201,12 +1201,17 @@ const Dashboard = {
     }
 
     const approverName = (typeof Session !== "undefined" && Session.display) ? Session.display().name : "Sales";
+    const fromBoardId = card.boardId;
+    const fromStatus = card.status;
     const moved = moveCardToDesignerBoard(card, {
       approverName,
       activityText: `Approved by ${approverName}  -  moved to Designer Board`,
     });
 
     if (moved) {
+      if (typeof announceCardMoved === "function") {
+        announceCardMoved(card, fromBoardId, fromStatus, moved.designerBoard.id, moved.targetColumnId);
+      }
       const targetColObj = (typeof getBoardColumn === "function")
         ? getBoardColumn(moved.designerBoard.id, moved.targetColumnId)
         : null;

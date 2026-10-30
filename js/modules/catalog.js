@@ -244,11 +244,7 @@ const Catalog = {
         <input placeholder="Search the catalog..." value="${esc(Catalog.search)}" oninput="Catalog.debouncedSearch(this.value)" />
         <select onchange="Catalog.setMetalFilter(this.value)">
           <option value="all" ${Catalog.metalFilter==='all'?'selected':''}>All metals</option>
-          <option value="yellow" ${Catalog.metalFilter==='yellow'?'selected':''}>Yellow gold</option>
-          <option value="white" ${Catalog.metalFilter==='white'?'selected':''}>White gold</option>
-          <option value="rose" ${Catalog.metalFilter==='rose'?'selected':''}>Rose gold</option>
-          <option value="platinum" ${Catalog.metalFilter==='platinum'?'selected':''}>Platinum</option>
-          <option value="silver" ${Catalog.metalFilter==='silver'?'selected':''}>Silver</option>
+          ${METALS.map(m => `<option value="${m.value}" ${Catalog.metalFilter===m.value?'selected':''}>${m.label}</option>`).join("")}
         </select>
         <select onchange="Catalog.setPriceFilter(this.value)">
           <option value="any" ${Catalog.priceFilter==='any'?'selected':''}>Price: Any</option>

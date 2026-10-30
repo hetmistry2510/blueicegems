@@ -10,6 +10,7 @@ import {
   HeadObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { NodeHttpHandler } from "@smithy/node-http-handler";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,6 +18,9 @@ import config from "./config.js";
 
 // S3 client pointed at DO Spaces. forcePathStyle stays false because
 // Spaces uses virtual-hosted-style URLs (bucket.endpoint), like AWS S3.
+// No timeouts here used to leave a dead or slow Spaces host sitting on
+// the OS TCP timeout (about two minutes on Windows) before the photo
+// could be saved. Fail that connection in a few seconds instead.
 export const spaces = new S3Client({
   region: config.spaces.region,
   endpoint: config.spaces.endpoint,
@@ -25,6 +29,12 @@ export const spaces = new S3Client({
     secretAccessKey: config.spaces.secretKey,
   },
   forcePathStyle: false,
+  maxAttempts: 2,
+  requestHandler: new NodeHttpHandler({
+    connectionTimeout: 2500,
+    requestTimeout: 12000,
+    throwOnRequestTimeout: true,
+  }),
 });
 
 // Mime-types we allow. Reject anything else.
@@ -70,6 +80,10 @@ export function buildObjectKey({ ownerType, ownerId, filename }) {
  * @param {"public-read"|"private"} [opts.acl="private"]  Public files use CDN URL, private use signed URLs.
  * @param {object} [opts.metadata] Optional user-defined metadata
  */
+// After Spaces fails to connect, don't make every later photo pay that
+// wait again. Local dev falls back to disk; this only skips the dead host.
+let spacesUnusableUntil = 0;
+
 export async function uploadObject({ key, body, contentType, acl = "private", metadata }) {
   if (!ALLOWED_MIME.has(contentType)) {
     const e = new Error(`File type not allowed: ${contentType}`);
@@ -77,16 +91,29 @@ export async function uploadObject({ key, body, contentType, acl = "private", me
     e.code = "unsupported_media_type";
     throw e;
   }
-  await spaces.send(new PutObjectCommand({
-    Bucket: config.spaces.bucket,
-    Key: key,
-    Body: body,
-    ContentType: contentType,
-    ACL: acl,
-    Metadata: metadata,
-    // Cache hint for images served via CDN
-    CacheControl: acl === "public-read" ? "public, max-age=2592000, immutable" : "private, max-age=0",
-  }));
+  if (!config.isProd && Date.now() < spacesUnusableUntil) {
+    const e = new Error("Spaces skipped after a recent timeout");
+    e.code = "spaces_unavailable";
+    throw e;
+  }
+  try {
+    await spaces.send(new PutObjectCommand({
+      Bucket: config.spaces.bucket,
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      ACL: acl,
+      Metadata: metadata,
+      // Cache hint for images served via CDN
+      CacheControl: acl === "public-read" ? "public, max-age=2592000, immutable" : "private, max-age=0",
+    }));
+  } catch (err) {
+    const detail = `${err?.name || ""} ${err?.code || ""} ${err?.message || ""}`;
+    if (!config.isProd && /timeout|aborted|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|spaces_unavailable/i.test(detail)) {
+      spacesUnusableUntil = Date.now() + 10 * 60 * 1000;
+    }
+    throw err;
+  }
   return {
     bucket: config.spaces.bucket,
     key,

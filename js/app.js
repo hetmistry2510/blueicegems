@@ -568,17 +568,96 @@ const UserMenu = {
 };
 window.UserMenu = UserMenu;
 
-function closeModal() {
-  document.getElementById("modalBackdrop").hidden = true;
-  document.getElementById("modal").innerHTML = "";
-}
-
 function showToast(msg) {
   const t = document.getElementById("toast");
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(window._toastT);
   window._toastT = setTimeout(() => { t.hidden = true; }, 2400);
+}
+
+// Short notice under the top bar. Also kept in the bell for the owner
+// and whoever is signed in, so it can be read after the banner goes away.
+function showActivityBanner({ title, text, type = "info", level = "info", cardId = null, clientId = null } = {}) {
+  const el = document.getElementById("activityBanner");
+  if (!el || !text) return;
+
+  const icon = type === "client_added" ? "👤" : "📌";
+  el.replaceChildren();
+  const iconEl = document.createElement("div");
+  iconEl.className = "activity-banner-icon";
+  iconEl.textContent = icon;
+  const copy = document.createElement("div");
+  copy.className = "activity-banner-copy";
+  const titleEl = document.createElement("div");
+  titleEl.className = "activity-banner-title";
+  titleEl.textContent = title || "Update";
+  const textEl = document.createElement("div");
+  textEl.className = "activity-banner-text";
+  textEl.textContent = text;
+  copy.append(titleEl, textEl);
+  el.append(iconEl, copy);
+
+  el.hidden = false;
+  el.classList.remove("is-in");
+  void el.offsetWidth;
+  el.classList.add("is-in");
+  el.onclick = () => {
+    el.hidden = true;
+    const role = (AppState.role || "owner");
+    if (cardId && typeof Kanban !== "undefined" && Kanban.openCard) Kanban.openCard(cardId, role);
+    else if (clientId && typeof Clients !== "undefined" && Clients.openProfile) Clients.openProfile(clientId, role);
+  };
+
+  clearTimeout(window._activityBannerT);
+  window._activityBannerT = setTimeout(() => { el.hidden = true; }, 4500);
+
+  const role = (AppState.role || "owner").toLowerCase();
+  const roles = role === "owner" ? ["owner"] : ["owner", role];
+  if (typeof notifyRoles === "function") {
+    notifyRoles(roles, { title: title || "Update", text, type, level, cardId, clientId });
+  }
+  if (typeof Notifications !== "undefined") {
+    Notifications.updateBadge();
+    const popover = document.getElementById("notificationsPopover");
+    if (popover && popover.style.display !== "none") {
+      Notifications.renderPopover(Notifications.currentTab || "all");
+    }
+  }
+  if (AppState.view === "notifications" && typeof renderNotifications === "function") {
+    renderNotifications();
+  }
+}
+
+function announceCardMoved(card, fromBoardId, fromColId, toBoardId, toColId) {
+  if (!card || (fromBoardId === toBoardId && fromColId === toColId)) return;
+  const fromCol = typeof getBoardColumn === "function" ? getBoardColumn(fromBoardId, fromColId) : null;
+  const toCol = typeof getBoardColumn === "function" ? getBoardColumn(toBoardId, toColId) : null;
+  const fromBoard = typeof getBoard === "function" ? getBoard(fromBoardId) : null;
+  const toBoard = typeof getBoard === "function" ? getBoard(toBoardId) : null;
+  const fromName = fromCol?.name || "its list";
+  const toName = toCol?.name || "another list";
+  const fromLabel = fromBoardId !== toBoardId && fromBoard?.name ? `${fromBoard.name} · ${fromName}` : fromName;
+  const toLabel = fromBoardId !== toBoardId && toBoard?.name ? `${toBoard.name} · ${toName}` : toName;
+  const name = card.title || card.id || "Card";
+  showActivityBanner({
+    title: "Card moved",
+    text: `"${name}" moved from ${fromLabel} to ${toLabel}.`,
+    type: "card_moved",
+    cardId: card.id,
+    clientId: card.clientId || null,
+  });
+}
+
+function announceClientAdded(client) {
+  if (!client) return;
+  showActivityBanner({
+    title: "New client added",
+    text: `${client.name || "A client"} was added.`,
+    type: "client_added",
+    level: "success",
+    clientId: client.id || null,
+  });
 }
 
 // Locked / no-permission page
@@ -826,7 +905,9 @@ const Notifications = {
           const iconBg = isDanger ? 'rgba(239, 68, 68, 0.12)' : isWarn ? 'rgba(245, 158, 11, 0.12)' : isSuccess ? 'rgba(16, 185, 129, 0.12)' : 'rgba(59, 130, 246, 0.12)';
 
           let icon = 'ℹ️';
-          if (n.type === 'approval') icon = '📋';
+          if (n.type === 'card_moved') icon = '📌';
+          else if (n.type === 'client_added') icon = '👤';
+          else if (n.type === 'approval') icon = '📋';
           else if (n.type === 'invoice') icon = '💳';
           else if (n.type === 'credit') icon = '⚠️';
           else if (n.type === 'order') icon = '💎';
@@ -1158,7 +1239,9 @@ function renderNotifications() {
             const iconBg = isDanger ? 'rgba(239, 68, 68, 0.12)' : isWarn ? 'rgba(245, 158, 11, 0.12)' : isSuccess ? 'rgba(16, 185, 129, 0.12)' : 'rgba(59, 130, 246, 0.12)';
 
             let icon = 'ℹ️';
-            if (n.type === 'approval') icon = '📋';
+            if (n.type === 'card_moved') icon = '📌';
+            else if (n.type === 'client_added') icon = '👤';
+            else if (n.type === 'approval') icon = '📋';
             else if (n.type === 'invoice') icon = '💳';
             else if (n.type === 'credit') icon = '⚠️';
             else if (n.type === 'order') icon = '💎';

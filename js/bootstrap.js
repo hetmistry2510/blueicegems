@@ -81,6 +81,7 @@
     // for any locally-added team member from before this was wired up -
     // it no-ops harmlessly once everything's been migrated server-side.
     if (typeof rehydrateClientSubUsers === "function") rehydrateClientSubUsers();
+    if (typeof rehydrateClientNotifPrefs === "function") rehydrateClientNotifPrefs();
     if (typeof rehydrateClientTasks === "function") rehydrateClientTasks();
     mapPricingTiers(snap);
     mapCatalog(snap);
@@ -364,6 +365,8 @@
             ? "Client"
             : (authorProfile ? `${authorProfile.name} (${roleLabelFor(authorProfile.role_id)})` : "Aurum staff");
           return {
+            id: cm.id,
+            authorId: cm.author_id || null,
             author: authorLabel,
             time: relativeTime(cm.created_at),
             text: cm.body,

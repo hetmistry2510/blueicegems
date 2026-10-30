@@ -25,7 +25,7 @@
     <!-- ========== Top Bar ========== -->
     <header class="topbar" role="banner">
       <div class="topbar-left">
-        <div class="brand">
+        <div class="brand" aria-label="Aurum ERP">
           <div class="brand-mark" aria-hidden="true">A</div>
           <div class="brand-text">
             <div class="brand-name">Aurum ERP</div>
@@ -147,10 +147,13 @@
       <div class="modal" id="popupModal" role="dialog" aria-modal="true" aria-label="Popup">
         <div class="modal-content">
           <button class="modal-close" aria-label="Close popup" onclick="closeModal()">×</button>
-          <div id="modalBody"></div>
+          <div id="popupBody" class="modal-body"></div>
         </div>
       </div>
     </div>
+
+    <!-- Top activity banner (card moved, new client) -->
+    <div class="activity-banner" id="activityBanner" hidden role="status" aria-live="polite"></div>
 
     <!-- Toast notifications -->
     <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>

@@ -6,6 +6,32 @@ import { serviceClient, userClient } from "../supabase.js";
 import { notFound, audit, logCardActivity, clientIdForUser } from "../helpers.js";
 import { onCardApproved, onCardMoved } from "../services/automation.js";
 
+function blankToNull(value) {
+  if (value == null || value === "") return null;
+  return value;
+}
+
+function boardPrefix(name) {
+  const raw = String(name || "CARD").split(/[\s-]/)[0].replace(/[^a-z0-9]/gi, "").slice(0, 3).toUpperCase();
+  return raw || "CARD";
+}
+
+// Card numbers must come from the highest real number (IND-420), not from
+// alphabetical order. A code like IND-S02 sorts above IND-420 and was
+// turned into IND-NaN, which the database then rejected.
+async function nextCardCode(prefix) {
+  const { data, error } = await serviceClient.from("cards").select("code").like("code", `${prefix}-%`);
+  if (error) throw error;
+  let max = 100;
+  for (const row of data || []) {
+    const part = String(row.code || "").slice(prefix.length + 1);
+    if (!/^\d+$/.test(part)) continue;
+    const n = parseInt(part, 10);
+    if (n > max) max = n;
+  }
+  return { prefix, number: max + 1, code: `${prefix}-${max + 1}` };
+}
+
 export default async function cardsRoutes(fastify) {
   // -------- LIST --------
   fastify.get("/", async (req) => {
@@ -58,31 +84,34 @@ export default async function cardsRoutes(fastify) {
       boardId: z.string().uuid(),
       columnId: z.string().uuid(),
       title: z.string().min(1),
-      description: z.string().optional(),
-      clientId: z.string().uuid().nullable().optional(),
+      description: z.preprocess(blankToNull, z.string().nullable().optional()),
+      clientId: z.preprocess(blankToNull, z.string().uuid().nullable().optional()),
       priority: z.enum(["low","medium","high","urgent"]).default("medium"),
       metal: z.string().optional(),
       icon: z.string().optional(),
       labels: z.array(z.string()).optional(),
-      budget: z.number().optional(),
-      dueDate: z.string().optional(),
-      estimateHours: z.number().optional(),
+      budget: z.preprocess(blankToNull, z.number().nullable().optional()),
+      dueDate: z.preprocess(blankToNull, z.string().nullable().optional()),
+      estimateHours: z.preprocess(blankToNull, z.number().nullable().optional()),
       diamondType: z.string().optional(),
       gemstone: z.string().optional(),
       size: z.string().optional(),
-      opportunityPct: z.number().int().min(0).max(100).optional(),
+      opportunityPct: z.preprocess(blankToNull, z.number().int().min(0).max(100).nullable().optional()),
       assignees: z.array(z.string().uuid()).optional(),
     });
-    const body = schema.parse(req.body);
+    let body;
+    try {
+      body = schema.parse(req.body);
+    } catch (err) {
+      const e = new Error("Check the title, client, and due date, then try again.");
+      e.statusCode = 400;
+      throw e;
+    }
 
-    // Auto-generate human code based on board (DES, PRD, MKT, etc.)
     const { data: board } = await serviceClient.from("boards").select("name, icon").eq("id", body.boardId).single();
-    const prefix = (board?.name ?? "CARD").split(/[\s-]/)[0].slice(0,3).toUpperCase();
-    const { data: maxCode } = await serviceClient.from("cards")
-      .select("code").like("code", `${prefix}-%`)
-      .order("code", { ascending: false }).limit(1);
-    const lastNum = maxCode?.[0]?.code ? parseInt(maxCode[0].code.split("-")[1] ?? "100", 10) : 100;
-    const code = `${prefix}-${lastNum + 1}`;
+    const prefix = boardPrefix(board?.name);
+    let issued = await nextCardCode(prefix);
+    let code = issued.code;
 
     // New cards open at the top of the column (the add control sits there).
     const { data: head } = await serviceClient.from("cards")
@@ -90,7 +119,7 @@ export default async function cardsRoutes(fastify) {
       .order("position", { ascending: true }).limit(1);
     const nextPos = head?.[0]?.position != null ? head[0].position - 1 : 0;
 
-    const { data: card, error } = await serviceClient.from("cards").insert({
+    const row = {
       code,
       board_id:        body.boardId,
       column_id:       body.columnId,
@@ -109,9 +138,23 @@ export default async function cardsRoutes(fastify) {
       estimate_hours:  body.estimateHours ?? 0,
       opportunity_pct: body.opportunityPct ?? 0,
       position:        nextPos,
-      created_by:      user.id,
-    }).select().single();
-    if (error) throw error;
+      created_by:      user.isDev ? null : user.id,
+    };
+    let { data: card, error } = await serviceClient.from("cards").insert(row).select().single();
+    if (error?.code === "23505") {
+      issued = await nextCardCode(prefix);
+      code = issued.code;
+      ({ data: card, error } = await serviceClient.from("cards").insert({ ...row, code }).select().single());
+    }
+    if (error?.code === "23503" && /created_by/i.test(`${error.message} ${error.details || ""}`)) {
+      ({ data: card, error } = await serviceClient.from("cards").insert({ ...row, code, created_by: null }).select().single());
+    }
+    if (error) {
+      req.log.error({ err: error, code }, "card insert failed");
+      const e = new Error("Could not add the card. Please try again.");
+      e.statusCode = 400;
+      throw e;
+    }
 
     if (body.assignees?.length) {
       await serviceClient.from("card_assignees").insert(
@@ -261,10 +304,8 @@ export default async function cardsRoutes(fastify) {
     const { data: src } = await serviceClient.from("cards").select("*").eq("id", req.params.id).single();
     if (!src) throw notFound();
     const { code, id, created_at, updated_at, ...rest } = src;
-    const { data: maxCode } = await serviceClient.from("cards")
-      .select("code").like("code", `${code.split("-")[0]}-%`).order("code", { ascending: false }).limit(1);
-    const num = maxCode?.[0]?.code ? parseInt(maxCode[0].code.split("-")[1], 10) + 1 : 1000;
-    const newCode = `${code.split("-")[0]}-${num}`;
+    const prefix = boardPrefix(String(code || "").split("-")[0]);
+    const newCode = (await nextCardCode(prefix)).code;
     const { data: copy, error } = await serviceClient.from("cards").insert({
       ...rest, code: newCode, title: rest.title + " (copy)", created_by: user.id,
     }).select().single();

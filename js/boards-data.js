@@ -808,13 +808,14 @@ function rehydrateNotifications() {
   }
 }
 
-function notifyRoles(roles, { text, level = "info", cardId = null, clientId = null, type = "info" } = {}) {
+function notifyRoles(roles, { text, title = "", level = "info", cardId = null, clientId = null, type = "info" } = {}) {
   if (!DATA.notifications) DATA.notifications = [];
   const list = Array.isArray(roles) ? roles : [roles];
   list.forEach(role => {
     DATA.notifications.unshift({
       id: "NTF-" + Date.now() + "-" + role + "-" + Math.random().toString(36).slice(2, 6),
       type, role, level, cardId, clientId,
+      title: title || undefined,
       text, unread: true, time: "Just now",
       createdAt: new Date().toISOString(),
     });

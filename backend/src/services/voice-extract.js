@@ -2,13 +2,27 @@
 // Works on the browser speech-recognition text.
 
 const METALS = [
+  ["925 silver", "925 Silver"],
+  ["sterling", "925 Silver"],
+  ["9k gold", "9K Gold"],
+  ["9k", "9K Gold"],
+  ["10k gold", "10K Gold"],
+  ["10k", "10K Gold"],
+  ["14k gold", "14K Gold"],
+  ["14k", "14K Gold"],
+  ["18k gold", "18K Gold"],
+  ["18k", "18K Gold"],
+  ["22k gold", "22K Gold"],
+  ["22k", "22K Gold"],
+  ["titanium", "Titanium"],
+  ["brass", "Brass"],
+  ["steel", "Steel"],
   ["rose gold", "Rose Gold"],
   ["white gold", "White Gold"],
   ["yellow gold", "Yellow Gold"],
   ["platinum", "Platinum"],
-  ["sterling", "Silver"],
-  ["silver", "Silver"],
-  ["gold", "Yellow Gold"],
+  ["silver", "925 Silver"],
+  ["gold", "14K Gold"],
 ];
 
 const STONES = ["diamond", "ruby", "emerald", "sapphire", "moissanite", "opal", "pearl", "alexandrite"];
@@ -21,7 +35,11 @@ export function extractOrderFields(transcript) {
   for (const [needle, label] of METALS) {
     if (lower.includes(needle)) { metal = label; break; }
   }
-  if (!metal && /\b(10|14|18|22)\s*k\b/.test(lower)) metal = "Yellow Gold";
+  if (!metal && /\b9\s*k\b/.test(lower)) metal = "9K Gold";
+  if (!metal && /\b(10|14|18|22)\s*k\b/.test(lower)) {
+    const karat = lower.match(/\b(10|14|18|22)\s*k\b/);
+    metal = karat ? `${karat[1]}K Gold` : "14K Gold";
+  }
 
   const stoneHit = STONES.find(s => lower.includes(s)) || null;
   const stone = stoneHit ? stoneHit.charAt(0).toUpperCase() + stoneHit.slice(1) : null;

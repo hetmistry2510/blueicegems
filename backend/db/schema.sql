@@ -211,11 +211,24 @@ create table if not exists public.cards (
   voice_note_file_id uuid,   -- FK added below after files table exists (see files section)
   archived        boolean default false,
   position        int default 0,                -- ordering within column
+  approval_status text check (approval_status is null or approval_status in ('pending','approved','rejected')),
+  rejection_reason text,
   created_by      uuid references public.profiles(id),
   created_at      timestamptz default now(),
   updated_at      timestamptz default now()
 );
 create index if not exists cards_board_column_idx on public.cards(board_id, column_id, position);
+-- Existing databases were created before these columns. CREATE TABLE above
+-- does not add them to a table that already exists.
+alter table public.cards add column if not exists approval_status text;
+alter table public.cards add column if not exists rejection_reason text;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'cards_approval_status_check') then
+    alter table public.cards
+      add constraint cards_approval_status_check
+      check (approval_status is null or approval_status in ('pending','approved','rejected'));
+  end if;
+end $$;
 
 create table if not exists public.card_assignees (
   card_id  uuid not null references public.cards(id) on delete cascade,

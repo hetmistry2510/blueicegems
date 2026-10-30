@@ -84,9 +84,18 @@ function commentAuthorLabel(cm) {
 function mapApiComments(rows) {
   return (rows || []).map(cm => {
     if (cm && typeof cm.text === "string" && cm.body == null) {
-      return { author: cm.author || "Aurum staff", time: cm.time || "", text: cm.text, attachments: cm.attachments || [] };
+      return {
+        id: cm.id || null,
+        authorId: cm.authorId || cm.author_id || null,
+        author: cm.author || "Aurum staff",
+        time: cm.time || "",
+        text: cm.text,
+        attachments: cm.attachments || [],
+      };
     }
     return {
+      id: cm.id || null,
+      authorId: cm.author_id || null,
       author: commentAuthorLabel(cm),
       time: cm.time || commentWhen(cm.created_at),
       text: cm.body || "",
@@ -628,30 +637,24 @@ const ProjectsView = {
     }
 
     const allLabels = [...new Set(DATA.cards.filter(c => c.boardId === board.id).flatMap(c => c.labels || []))];
-    const canAutomations = (role || "").toLowerCase() === "owner";
+    const roleId = (role || "").toLowerCase();
+    const canAutomations = roleId === "owner";
+    const isClient = roleId === "client";
+    const actionsHtml = `
+          <div class="board-header-actions${canAutomations ? "" : " actions-2"}">
+            <button class="btn-ghost board-header-action" style="color:white;" onclick="BoardView.showMembers()"><span class="bha-icon" aria-hidden="true">👥</span><span class="bha-label">Members</span></button>
+            ${canAutomations ? `<button class="btn-ghost board-header-action" style="color:white;" onclick="BoardView.showAutomations()"><span class="bha-icon" aria-hidden="true">⚡</span><span class="bha-label">Automations</span></button>` : ""}
+            <button class="btn-ghost board-header-action" style="color:white;" onclick="Forms.editBoard('${board.id}')"><span class="bha-icon" aria-hidden="true">⋯</span><span class="bha-label">Settings</span></button>
+          </div>`;
 
     const html = `
       <div class="board-header" style="background:${BOARD_BACKGROUNDS[board.background] || BOARD_BACKGROUNDS.navy};">
         <div class="board-header-main">
           <button class="btn-ghost board-back" style="color:white;" onclick="Kanban.backToProjects()"><span aria-hidden="true">←</span><span class="board-back-label">Boards</span></button>
           <h1 class="board-header-title">${board.icon} ${board.name}</h1>
-          <button class="board-star ${board.starred ? 'starred' : ''}" onclick="ProjectsView.toggleStar('${board.id}')" aria-label="Star board">★</button>
+          ${isClient ? "" : `<button class="board-star ${board.starred ? "starred" : ""}" onclick="ProjectsView.toggleStar('${board.id}')" aria-label="Star board">★</button>`}
         </div>
-        <div class="board-header-meta">
-          <span class="board-visibility">${board.visibility}</span>
-          <div class="board-members">
-            ${(board.members || []).slice(0, 6).map(uid => {
-              const u = userById(uid);
-              return u ? `<div class="kcard-avatar" style="background:${u.color};border-color:rgba(255,255,255,0.4);" title="${u.name}">${u.initials}</div>` : "";
-            }).join("")}
-            ${(board.members || []).length > 6 ? `<div class="kcard-avatar" style="background:#fff;color:#333;border-color:rgba(255,255,255,0.4);">+${(board.members || []).length - 6}</div>` : ""}
-          </div>
-        </div>
-        <div class="board-header-actions${canAutomations ? "" : " actions-2"}">
-          <button class="btn-ghost board-header-action" style="color:white;" onclick="BoardView.showMembers()"><span class="bha-icon" aria-hidden="true">👥</span><span class="bha-label">Members</span></button>
-          ${canAutomations ? `<button class="btn-ghost board-header-action" style="color:white;" onclick="BoardView.showAutomations()"><span class="bha-icon" aria-hidden="true">⚡</span><span class="bha-label">Automations</span></button>` : ""}
-          <button class="btn-ghost board-header-action" style="color:white;" onclick="Forms.editBoard('${board.id}')"><span class="bha-icon" aria-hidden="true">⋯</span><span class="bha-label">Settings</span></button>
-        </div>
+        ${actionsHtml}
       </div>
 
       <div class="board-subnav">
@@ -660,6 +663,7 @@ const ProjectsView = {
           <button class="board-tab ${Kanban.boardSubView === 'list' ? 'active' : ''}" onclick="BoardView.setSubView('list')"><span class="bt-icon" aria-hidden="true">☰</span><span class="bt-label">List</span></button>
           <button class="board-tab ${Kanban.boardSubView === 'calendar' ? 'active' : ''}" onclick="BoardView.setSubView('calendar')"><span class="bt-icon" aria-hidden="true">📅</span><span class="bt-label">Calendar</span></button>
           <button class="board-tab ${Kanban.boardSubView === 'members' ? 'active' : ''}" onclick="BoardView.setSubView('members')"><span class="bt-icon" aria-hidden="true">👥</span><span class="bt-label">Members</span></button>
+          <button type="button" class="board-tab kanban-zoom-tab ${BoardView.isZoomedIn() ? "active" : ""}" onclick="BoardView.toggleZoom()" title="${BoardView.isZoomedIn() ? "Show more columns" : "See this column larger"}"><span class="bt-icon" aria-hidden="true">${BoardView.isZoomedIn() ? "🔍−" : "🔍+"}</span><span class="bt-label">${BoardView.isZoomedIn() ? "Zoom out" : "Zoom in"}</span></button>
         </div>
         <div class="board-toolbar">
           <input id="board_search" placeholder="Filter cards..." oninput="BoardView.applyFilter('search', this.value)" value="${f.search}" />
@@ -681,7 +685,52 @@ const ProjectsView = {
 
       ${BoardView.renderSubView(board, cards, role)}
     `;
+    const kept = BoardView._captureBoardScroll();
     document.getElementById("content").innerHTML = html;
+    BoardView._restoreBoardScroll(kept);
+  },
+
+  // Rebuilding the board puts the phone scroller back at the first column.
+  // Remember where the user was looking and put that view back after the draw.
+  _captureBoardScroll() {
+    const board = document.querySelector(".kanban");
+    if (!board) return null;
+    const columns = {};
+    document.querySelectorAll(".kanban-col[data-col-id]").forEach(col => {
+      const body = col.querySelector(".kanban-col-body");
+      if (body) columns[col.dataset.colId] = body.scrollTop;
+    });
+    return {
+      left: board.scrollLeft || 0,
+      windowY: window.scrollY || document.documentElement.scrollTop || 0,
+      columns,
+    };
+  },
+
+  _restoreBoardScroll(saved) {
+    if (!saved) return;
+    const apply = () => {
+      const board = document.querySelector(".kanban");
+      if (!board) return;
+      board.style.scrollSnapType = "none";
+      board.scrollLeft = saved.left || 0;
+      document.querySelectorAll(".kanban-col[data-col-id]").forEach(col => {
+        const top = saved.columns[col.dataset.colId];
+        const body = col.querySelector(".kanban-col-body");
+        if (body && top) body.scrollTop = top;
+      });
+      if (saved.windowY) window.scrollTo(0, saved.windowY);
+    };
+    apply();
+    requestAnimationFrame(apply);
+    clearTimeout(BoardView._scrollRestoreTimer);
+    BoardView._scrollRestoreTimer = setTimeout(() => {
+      const board = document.querySelector(".kanban");
+      if (!board) return;
+      board.style.scrollSnapType = "";
+      board.scrollLeft = saved.left || 0;
+      requestAnimationFrame(() => { board.scrollLeft = saved.left || 0; });
+    }, 60);
   },
 
   // ---------- PHASE VISIBILITY RULES ----------
@@ -770,21 +819,42 @@ const ProjectsView = {
           <div style="font-size:12px;color:var(--color-text-muted);margin-top:4px;">Add list</div>
         </div>
       </div>
-      <button class="kanban-zoom-btn" onclick="BoardView.toggleZoom()"
-        title="${zoomedIn ? 'Zoom out - show more phases at once' : 'Zoom in - see this phase up close'}"
-        aria-label="${zoomedIn ? 'Zoom out' : 'Zoom in'}">
-        ${zoomedIn ? '🔍−' : '🔍+'}
-      </button>
     `;
+  },
+
+  async removeBoardMember(boardId, userId) {
+    const board = getBoard(boardId);
+    if (!board) return;
+    if ((AppState.role || "").toLowerCase() !== "owner") {
+      showToast("Only the owner can remove a board member");
+      return;
+    }
+    const u = typeof userById === "function" ? userById(userId) : null;
+    if (!confirm(`Remove ${u?.name || "this member"} from this board?`)) return;
+    const previous = board.members || [];
+    board.members = previous.filter(id => id !== userId);
+    if (isLiveMode() && isUuid(boardId) && isUuid(userId)) {
+      try {
+        await API.boards.removeMember(boardId, userId);
+      } catch (e) {
+        board.members = previous;
+        showToast("Could not remove that member. Please try again.");
+        AppState.refresh();
+        return;
+      }
+    }
+    showToast(`✓ ${u?.name || "Member"} removed`);
+    AppState.refresh();
   },
 
   renderColumn(board, col, idx, cards, role) {
     const isOwner = (role === "owner" || (typeof AppState !== "undefined" && (AppState.role === "owner" || AppState.role === "admin")));
     const wipBreached = col.wipLimit && cards.length > col.wipLimit;
+    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     const isClientSubUser = !!(board.clientId && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser());
     const canAddCard = !isClientSubUser || Session.hasClientPerm("editor");
     return `
-      <div class="kanban-col" draggable="true" data-col-id="${col.id}"
+      <div class="kanban-col" draggable="${coarse ? "false" : "true"}" data-col-id="${col.id}"
            ondragstart="BoardView.colDragStart(event,'${col.id}')"
            ondragover="event.preventDefault();this.classList.add('dragover');"
            ondragleave="this.classList.remove('dragover')"
@@ -817,29 +887,28 @@ const ProjectsView = {
                       style="width:100%;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;resize:vertical;margin-bottom:8px;box-sizing:border-box;"
                       onkeydown="if(event.key==='Enter' && event.ctrlKey){event.preventDefault();BoardView.submitComposer('${col.id}');}"></textarea>
 
-            <div style="display:grid;grid-template-columns:${isOwner ? '1.2fr 1fr' : '1fr'};gap:6px;margin-bottom:8px;">
+            <div class="composer-meta">
               ${isOwner ? `
-              <div style="position:relative;">
-                <span style="position:absolute;left:8px;top:50%;transform:translateY(-50%);font-size:12px;color:#64748b;">💰</span>
+              <div class="composer-budget">
+                <span class="composer-budget-icon" aria-hidden="true">💰</span>
                 <input id="composer_budget_${col.id}"
                        type="number"
                        placeholder="Price / Budget ($)"
-                       style="width:100%;padding:6px 8px 6px 26px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-weight:600;box-sizing:border-box;background:#fff;"
                        onkeydown="if(event.key==='Enter'){event.preventDefault();BoardView.submitComposer('${col.id}');}" />
               </div>
               ` : ""}
-              <div style="position:relative;">
-                <input id="composer_due_${col.id}"
-                       type="date"
-                       title="Due Date (optional)"
-                       style="width:100%;padding:5px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;box-sizing:border-box;background:#fff;" />
-              </div>
+              <input id="composer_due_${col.id}"
+                     class="composer-due"
+                     type="date"
+                     title="Due Date (optional)" />
             </div>
 
-            <div class="composer-actions" style="display:flex;align-items:center;gap:6px;">
-              <button class="btn btn-sm btn-primary" onclick="BoardView.submitComposer('${col.id}')" style="font-weight:700;padding:5px 12px;">Add Card</button>
-              <button class="btn-ghost composer-close" onclick="BoardView.closeComposer()" style="cursor:pointer;padding:4px 8px;">✕ Cancel</button>
-              <button class="btn btn-sm" onclick="BoardView.closeComposer();Forms.newCard('${col.id}','${board.id}')" title="Open full form with metal, budget, deadlines, etc." style="margin-left:auto;font-size:11px;padding:4px 8px;background:#fff;border:1px solid #cbd5e1;">📋 Full Form…</button>
+            ${voiceCaptureBoxHTML()}
+
+            <div class="composer-actions">
+              <button class="btn btn-sm btn-primary" onclick="BoardView.submitComposer('${col.id}')">Add Card</button>
+              <button type="button" class="btn btn-sm composer-close" onclick="BoardView.closeComposer()">Cancel</button>
+              <button type="button" class="btn btn-sm composer-full" onclick="BoardView.closeComposer();Forms.newCard('${col.id}','${board.id}')" title="Open the full form">Full form</button>
             </div>
           </div>
         ` : (canAddCard ? `
@@ -859,6 +928,7 @@ const ProjectsView = {
 
   // ---------- Inline quick-add composer ----------
   openComposer(colId) {
+    if (typeof Forms !== "undefined") Forms._voiceBlob = null;
     Kanban.composerColId = colId;
     AppState.refresh();
     setTimeout(() => {
@@ -912,7 +982,7 @@ const ProjectsView = {
           description,
           clientId,
           priority: "medium",
-          metal: "yellow",
+          metal: "14k",
           budget,
           dueDate,
           icon: board.icon || "💎",
@@ -924,8 +994,18 @@ const ProjectsView = {
         local.budget = budget;
         local.dueDate = dueDate;
         if (local.position == null) local.position = topPositionForColumn(board.id, colId);
+        const voiceBlob = (typeof Forms !== "undefined") ? Forms._voiceBlob : null;
+        let voiceNote = "";
+        if (voiceBlob && typeof Forms !== "undefined" && Forms._applyVoice) {
+          try {
+            await Forms._applyVoice(local, voiceBlob);
+          } catch (voiceErr) {
+            voiceNote = " Voice note could not be saved.";
+          }
+        }
+        if (typeof Forms !== "undefined") Forms._voiceBlob = null;
         DATA.cards.push(local);
-        showToast(`✓ ${row.code || "Card"} saved`);
+        showToast(`✓ ${row.code || "Card"} saved${voiceNote}`);
         Kanban.composerColId = null;
         AppState.refresh();
         return;
@@ -936,16 +1016,19 @@ const ProjectsView = {
     }
 
     // PROTOTYPE MODE - in-memory only
+    const voiceBlob = (typeof Forms !== "undefined") ? Forms._voiceBlob : null;
+    if (typeof Forms !== "undefined") Forms._voiceBlob = null;
     const prefix = (board.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const card = {
       id: prefix + "-" + (500 + DATA.cards.length),
       boardId: board.id, title, clientId, clientName,
-      status: colId, priority: "medium", metal: "yellow", icon: board.icon || "📋",
+      status: colId, priority: "medium", metal: "14k", icon: board.icon || "📋",
       labels: [], assignees: [], opportunity: 0, budget, dueDate,
       createdAt: new Date().toISOString().slice(0, 10), description, diamondType: "-", gemstone: "-", size: "-",
       estimateHrs: 0, comments: [], attachments: [], checklists: [], watchers: [], archived: false,
       activity: [{ time: "just now", text: "Card created" }],
       position: topPositionForColumn(board.id, colId),
+      voiceNote: voiceBlob ? URL.createObjectURL(voiceBlob) : null,
     };
     DATA.cards.push(card);
     showToast(`✓ ${card.id} added`);
@@ -978,7 +1061,7 @@ const ProjectsView = {
     const isInternal = !clientObj && (!c.clientId || c.clientName === "Internal");
 
     const specs = [];
-    if (c.metal) specs.push(`🟡 ${c.metal.charAt(0).toUpperCase() + c.metal.slice(1)}`);
+    if (c.metal) specs.push(`🟡 ${metalLabel(c.metal)}`);
     if (c.diamondType && c.diamondType !== "-" && c.diamondType !== "None") specs.push(`💎 ${c.diamondType}`);
     if (c.gemstone && c.gemstone !== "-" && c.gemstone !== "None") specs.push(`✨ ${c.gemstone}`);
     if (c.size && c.size !== "-" && c.size !== "Standard") specs.push(`📏 ${c.size}`);
@@ -1011,8 +1094,9 @@ const ProjectsView = {
     const hasDesc = !!(c.description && c.description.trim());
 
     return `
-      <div class="kcard" draggable="${c._mirrored ? "false" : "true"}" data-card-id="${c.id}"
+      <div class="kcard" draggable="${c._mirrored || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ? "false" : "true"}" data-card-id="${c.id}"
            ${c._mirrored ? "" : `ondragstart="BoardView.cardDragStart(event,'${c.id}')"`}
+           ${c._mirrored ? "" : `ontouchstart="BoardView.touchDragStart(event,'${c.id}')"`}
            ondragend="BoardView.cardDragEnd(event)"
            onclick="${c.approvalStatus === 'rejected' && (role === 'client' || (typeof AppState !== 'undefined' && AppState.role === 'client')) ? `Forms.editAndResubmitOrder('${c.id}')` : `BoardView.openCardDetail('${c.id}','${role}')`}"
            style="
@@ -1085,7 +1169,7 @@ const ProjectsView = {
           <div style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#94a3b8;flex-wrap:wrap;margin-top:1px;">
             <span style="letter-spacing:0.3px;">${esc(c.id)}</span>
             ${clientDisplayName && clientDisplayName !== "Internal" ? `<span>·</span><span>👤 ${esc(clientDisplayName)}</span>` : ""}
-            ${c.metal ? `<span>·</span><span>🟡 ${esc(c.metal.charAt(0).toUpperCase() + c.metal.slice(1))}</span>` : ""}
+            ${c.metal ? `<span>·</span><span>🟡 ${esc(metalLabel(c.metal))}</span>` : ""}
           </div>
 
           <!-- Bottom / Footer Row (Like Image 1: ☰, 💬 1, 📎 2) -->
@@ -1215,8 +1299,9 @@ const ProjectsView = {
   renderCalendarView(board, cards, role) {
     const validCards = (cards || []).filter(c => c.dueDate && !c._mirrored && !c.id.endsWith("-DES"));
     if (typeof Calendar !== "undefined") {
-      const year = Calendar.currentYear || 2026;
-      const month = (Calendar.currentMonth != null) ? Calendar.currentMonth : 5;
+      const today = Calendar._localToday ? Calendar._localToday() : { year: new Date().getFullYear(), month: new Date().getMonth() };
+      const year = (Calendar.currentYear != null) ? Calendar.currentYear : today.year;
+      const month = (Calendar.currentMonth != null) ? Calendar.currentMonth : today.month;
       const monthName = new Date(year, month, 1).toLocaleString('en-US', { month: 'long' });
 
       return `
@@ -1267,10 +1352,12 @@ const ProjectsView = {
 
   // ---------- MEMBERS VIEW ----------
   renderMembersView(board, role) {
+    const members = board.members || [];
+    const canRemove = (role || "").toLowerCase() === "owner";
     return `
       <div class="card">
-        <div class="card-title">Board Members (${board.members.length})</div>
-        ${board.members.map(uid => {
+        <div class="card-title">Board Members (${members.length})</div>
+        ${members.map(uid => {
           const u = userById(uid);
           if (!u) return "";
           const assignedCards = cardsOnBoard(board.id).filter(c => (c.assignees || []).includes(uid));
@@ -1278,14 +1365,14 @@ const ProjectsView = {
             <div style="display:flex;gap:14px;padding:14px 0;border-bottom:1px solid var(--color-border);align-items:center;">
               <div class="kcard-avatar" style="width:42px;height:42px;font-size:13px;background:${u.color};border:none;">${u.initials}</div>
               <div style="flex:1;">
-                <strong>${u.name}</strong>
-                <div style="font-size:12px;color:var(--color-text-muted);">${u.email} · ${u.role}</div>
+                <strong>${esc(u.name)}</strong>
+                <div style="font-size:12px;color:var(--color-text-muted);">${esc(u.email || "")}${u.role ? " · " + esc(u.role) : ""}</div>
               </div>
               <div style="text-align:right;font-size:12px;">
                 <div><strong>${assignedCards.length}</strong> cards</div>
                 <div style="color:var(--color-text-muted);">on this board</div>
               </div>
-              <button class="btn btn-sm">Remove</button>
+              ${canRemove ? `<button class="btn btn-sm" style="color:var(--color-danger);" onclick="BoardView.removeBoardMember('${board.id}','${uid}')">Remove</button>` : ""}
             </div>
           `;
         }).join("")}
@@ -1337,15 +1424,60 @@ const ProjectsView = {
       el.classList.remove("dragover");
     });
   },
+  // Which column the pointer is actually over. On a phone the board scrolls
+  // sideways, and the drop event often lands on the first column even when
+  // the finger is over a later one. The column rectangles are in screen
+  // coordinates, so they stay correct while the board is scrolled.
+  _columnIdAt(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (x === 0 && y === 0) return null;
+    const cols = [...document.querySelectorAll(".kanban-col[data-col-id]")];
+    const hit = cols.find(col => {
+      const r = col.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    });
+    if (hit) return hit.dataset.colId;
+    const board = document.querySelector(".kanban");
+    if (!board) return null;
+    const br = board.getBoundingClientRect();
+    if (y < br.top - 20 || y > br.bottom + 80) return null;
+    const byX = cols.find(col => {
+      const r = col.getBoundingClientRect();
+      return x >= r.left && x <= r.right;
+    });
+    return byX ? byX.dataset.colId : null;
+  },
+  _markDropColumn(x, y, ignoreId) {
+    const colId = BoardView._columnIdAt(x, y);
+    document.querySelectorAll(".kanban-col.dragover").forEach(el => el.classList.remove("dragover"));
+    document.querySelectorAll(".kcard.drop-before").forEach(el => el.classList.remove("drop-before"));
+    if (!colId) return null;
+    const col = document.querySelector(`.kanban-col[data-col-id="${colId}"]`);
+    if (col) col.classList.add("dragover");
+    if (!ignoreId) return colId;
+    const body = BoardView._columnBody(colId);
+    if (!body) return colId;
+    const index = BoardView._dropIndex(colId, y, ignoreId);
+    const cards = [...body.querySelectorAll(".kcard[data-card-id]")].filter(el => el.dataset.cardId !== ignoreId);
+    if (cards[index]) cards[index].classList.add("drop-before");
+    return colId;
+  },
   cardDragOver(e, colId) {
     e.preventDefault();
-    const col = e.currentTarget.parentElement;
+    const pointed = BoardView._columnIdAt(e.clientX, e.clientY);
+    if (pointed) colId = pointed;
+    const col = document.querySelector(`.kanban-col[data-col-id="${colId}"]`);
+    document.querySelectorAll(".kanban-col.dragover").forEach(el => {
+      if (el !== col) el.classList.remove("dragover");
+    });
     if (col) col.classList.add("dragover");
     const ignoreId = BoardView._dragCardId;
     if (!ignoreId) return;
+    document.querySelectorAll(".kcard.drop-before").forEach(el => el.classList.remove("drop-before"));
+    const body = BoardView._columnBody(colId);
+    if (!body) return;
     const index = BoardView._dropIndex(colId, e.clientY, ignoreId);
-    e.currentTarget.querySelectorAll(".kcard.drop-before").forEach(el => el.classList.remove("drop-before"));
-    const cards = [...e.currentTarget.querySelectorAll(".kcard[data-card-id]")].filter(el => el.dataset.cardId !== ignoreId);
+    const cards = [...body.querySelectorAll(".kcard[data-card-id]")].filter(el => el.dataset.cardId !== ignoreId);
     if (cards[index]) cards[index].classList.add("drop-before");
   },
   cardDragLeave(e) {
@@ -1401,9 +1533,137 @@ const ProjectsView = {
     setTimeout(() => { BoardView._suppressClick = false; BoardView._dragCardId = null; }, 80);
     BoardView._clearDropMarks();
   },
+
+  // Phone drag. The browser's own drag lands on the first column because the
+  // board is a sideways scroller, so a finger move is handled here instead.
+  _bindTouchDrag() {
+    if (BoardView._touchBound) return;
+    BoardView._touchBound = true;
+    document.addEventListener("touchmove", BoardView._onTouchMove, { passive: false });
+    document.addEventListener("touchend", BoardView._onTouchEnd);
+    document.addEventListener("touchcancel", BoardView._onTouchEnd);
+  },
+  _releaseTouchCard(el) {
+    if (!el) return;
+    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (!coarse) el.draggable = true;
+  },
+  touchDragStart(e, cardId) {
+    if (e.touches.length !== 1) return;
+    if (e.currentTarget) e.currentTarget.draggable = false;
+    const t = e.touches[0];
+    BoardView._bindTouchDrag();
+    clearTimeout(BoardView._touch?.timer);
+    BoardView._touch = {
+      cardId,
+      startX: t.clientX,
+      startY: t.clientY,
+      x: t.clientX,
+      y: t.clientY,
+      dragging: false,
+      cardEl: e.currentTarget,
+      timer: setTimeout(() => BoardView._beginTouchDrag(), 160),
+    };
+  },
+  _beginTouchDrag() {
+    const s = BoardView._touch;
+    if (!s || s.dragging) return;
+    const card = DATA.cards.find(c => c.id === s.cardId);
+    if (!card) return;
+    s.dragging = true;
+    BoardView._dragCardId = s.cardId;
+    BoardView._suppressClick = true;
+    s.cardEl?.classList.add("dragging");
+    const ghost = document.createElement("div");
+    ghost.className = "kanban-touch-ghost";
+    ghost.textContent = card.title || "Card";
+    ghost.style.left = (s.x - 70) + "px";
+    ghost.style.top = (s.y - 22) + "px";
+    document.body.appendChild(ghost);
+    s.ghost = ghost;
+    BoardView._markDropColumn(s.x, s.y, s.cardId);
+  },
+  _onTouchMove(e) {
+    const s = BoardView._touch;
+    if (!s) return;
+    const t = e.touches[0];
+    if (!t) return;
+    if (!s.dragging) {
+      if (Math.hypot(t.clientX - s.startX, t.clientY - s.startY) > 12) {
+        clearTimeout(s.timer);
+        BoardView._releaseTouchCard(s.cardEl);
+        BoardView._touch = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    s.x = t.clientX;
+    s.y = t.clientY;
+    if (s.ghost) {
+      s.ghost.style.left = (s.x - 70) + "px";
+      s.ghost.style.top = (s.y - 22) + "px";
+    }
+    BoardView._markDropColumn(s.x, s.y, s.cardId);
+    BoardView._touchAutoScroll(s.x);
+  },
+  _touchAutoScroll(x) {
+    const scroller = document.querySelector(".kanban");
+    if (!scroller) return;
+    const r = scroller.getBoundingClientRect();
+    const edge = 56;
+    let dir = 0;
+    if (x < r.left + edge) dir = -1;
+    else if (x > r.right - edge) dir = 1;
+    if (BoardView._touchScrollDir === dir) return;
+    BoardView._touchScrollDir = dir;
+    clearInterval(BoardView._touchScrollTimer);
+    BoardView._touchScrollTimer = null;
+    if (!dir) return;
+    BoardView._touchScrollTimer = setInterval(() => {
+      const s = BoardView._touch;
+      if (!s?.dragging) return;
+      scroller.scrollLeft += dir * 18;
+      BoardView._markDropColumn(s.x, s.y, s.cardId);
+    }, 16);
+  },
+  _onTouchEnd() {
+    const s = BoardView._touch;
+    if (!s) return;
+    clearTimeout(s.timer);
+    clearInterval(BoardView._touchScrollTimer);
+    BoardView._touchScrollTimer = null;
+    BoardView._touchScrollDir = 0;
+    BoardView._touch = null;
+    s.ghost?.remove();
+    s.cardEl?.classList.remove("dragging");
+    BoardView._clearDropMarks();
+    if (!s.dragging) {
+      BoardView._releaseTouchCard(s.cardEl);
+      return;
+    }
+    setTimeout(() => { BoardView._suppressClick = false; BoardView._dragCardId = null; }, 400);
+    const colId = BoardView._columnIdAt(s.x, s.y);
+    const el = s.cardEl;
+    if (!colId) {
+      BoardView._releaseTouchCard(el);
+      return;
+    }
+    Promise.resolve(BoardView.cardDrop({
+      preventDefault() {},
+      stopPropagation() {},
+      clientX: s.x,
+      clientY: s.y,
+      dataTransfer: { getData: () => s.cardId },
+    }, colId)).finally(() => BoardView._releaseTouchCard(el));
+  },
   async cardDrop(e, colId, forcedIndex) {
     e.preventDefault();
     e.stopPropagation();
+    const pointed = BoardView._columnIdAt(e.clientX, e.clientY);
+    if (pointed) {
+      colId = pointed;
+      forcedIndex = null;
+    }
     const cardId = e.dataTransfer.getData("text/cardId") || BoardView._dragCardId;
     if (!cardId) return;
     const c = DATA.cards.find(x => x.id === cardId);
@@ -1486,6 +1746,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     // Notify the client by email that their order moved to the next phase.
     if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
       notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
+    }
+    if (typeof announceCardMoved === "function") {
+      announceCardMoved(c, c.boardId, previousStatus, c.boardId, colId);
     }
     showToast(`✓ Moved to ${col?.name}`);
     await BoardView._applyColumnOrder(c, colId, dropIndex, { fromColumn: previousStatus });
@@ -2282,7 +2545,6 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (!c) return;
     const board = getBoard(c.boardId);
     const col = getBoardColumn(c.boardId, c.status);
-    const client = clientById(c.clientId);
     const isOwner = role === "owner";
     const canEdit = BoardView.canEdit();
     const ro = canEdit ? "" : "disabled"; // disable inputs for read-only viewers
@@ -2322,31 +2584,17 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const statusOpts = board.columns.map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${co.name}</option>`).join("");
 
     const html = `
-      <div class="modal-header">
-        <div style="flex:1;">
-          <div style="display:flex;align-items:center;gap:10px;font-size:11px;color:var(--color-text-muted);">
-            <span>${board.icon} ${board.name}</span>
-            <span>›</span>
-            <span style="color:${col?.color};font-weight:600;">${col?.name}</span>
-            <span>·</span>
-            <span>${c.id}</span>
+      <div class="modal-header card-detail-header">
+        <div class="card-detail-head">
+          <div class="card-detail-crumb">
+            <span class="card-detail-crumb-item">${board.icon} ${board.name}</span>
+            <span class="card-detail-crumb-item" style="color:${col?.color};font-weight:600;">› ${col?.name}</span>
+            <span class="card-detail-crumb-item">· ${c.id}</span>
             ${c.archived ? '<span class="status-pill status-hold">ARCHIVED</span>' : ''}
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="card-detail-title-row">
             <h2 class="modal-title" id="cardDetailTitle_${c.id}">${c.title}</h2>
             ${canEdit ? `<button class="btn card-title-edit" title="Edit title" onclick="BoardView.editCardTitle('${c.id}')">✏️ Edit</button>` : ''}
-          </div>
-          <div class="modal-subtitle" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
-            ${canEdit ? `
-              <span style="font-size:12px;color:var(--color-text-muted);font-weight:600;">Client:</span>
-              <select onchange="BoardView.changeCardClient('${c.id}', this.value)" style="padding:3px 8px;border-radius:6px;border:1px solid var(--color-border);font-size:12px;font-weight:600;background:#fff;">
-                <option value="">🏢 Internal Workshop</option>
-                ${(DATA.clients || []).map(cl => `<option value="${cl.id}" ${cl.id === c.clientId ? "selected" : ""}>👤 ${escapeHtml(cl.name)} (${escapeHtml(cl.code)})</option>`).join("")}
-              </select>
-              ${client ? `<span style="font-size:12px;color:var(--color-text-muted);">Tier: <strong>${client.tier || "Standard"}</strong> ${client.phone ? `· 📞 ${client.phone}` : ""} ${client.email ? `· ✉️ ${client.email}` : ""}</span>` : ""}
-            ` : `
-              <span>${clientLabel(c.clientId) || c.clientName || "Internal"} ${client ? `· ${client.tier}` : ""}</span>
-            `}
           </div>
         </div>
         <button class="modal-close" onclick="closeModal()">×</button>
@@ -2488,9 +2736,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                 <span class="label">Metal</span>
                 <span class="value">${canEdit
                   ? `<select class="card-field" onchange="BoardView.saveMetal('${c.id}', this.value)">
-                      ${["yellow","white","rose","platinum","silver"].map(m => `<option value="${m}" ${c.metal===m?"selected":""}>${m.charAt(0).toUpperCase()+m.slice(1)} gold</option>`).join("")}
+                      ${metalOptions(c.metal)}
                      </select>`
-                  : (c.metal || "-")}</span>
+                  : esc(metalLabel(c.metal) || "-")}</span>
               </div>
               <div class="detail-row">
                 <span class="label">Diamond</span>
@@ -2511,6 +2759,16 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                 <span class="value">${canEdit
                   ? `<input class="card-field" value="${escapeHtml(c.size || "")}" onchange="BoardView.saveSize('${c.id}', this.value)" placeholder="e.g. US 6.5" />`
                   : (c.size || "-")}</span>
+              </div>
+              <div class="detail-row">
+                <span class="label">Voice</span>
+                <span class="value" id="cardVoice_${c.id}" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  ${canEdit ? `<button type="button" class="btn btn-sm" onclick="BoardView.recordCardVoice('${c.id}')">🎤 ${c.voiceNote ? "Re-record" : "Record"}</button>` : ""}
+                  ${c.voiceNote
+                    ? `<button type="button" class="btn btn-sm" onclick="BoardView.playCardVoice('${c.id}')">▶ Play</button>`
+                    : `<span style="font-size:12px;color:var(--color-text-muted);">No recording</span>`}
+                  ${canEdit && c.voiceNote ? `<button type="button" class="btn btn-sm" onclick="BoardView.removeCardVoice('${c.id}')">Remove</button>` : ""}
+                </span>
               </div>
               ${isOwner ? `
               <div class="detail-row owner-only">
@@ -2537,10 +2795,15 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
             <div style="min-width:0;">
               <h4>💬 Comments (${(c.comments || []).length})</h4>
               <div class="comment-list" style="max-height:260px;overflow-y:auto;padding-right:4px;">
-                ${(c.comments || []).map(cm => `
+                ${(c.comments || []).map((cm, i) => `
                   <div class="comment">
-                    <span class="comment-author">${BoardView._authorLabel(cm.author)}</span>
-                    <span class="comment-time">${cm.time}</span>
+                    <div class="comment-top">
+                      <div>
+                        <span class="comment-author">${BoardView._authorLabel(cm.author)}</span>
+                        <span class="comment-time">${cm.time}</span>
+                      </div>
+                      ${BoardView._canDeleteComment(cm) ? `<button type="button" class="comment-delete" title="Remove this comment" onclick="BoardView.deleteComment('${c.id}', ${i})">Delete</button>` : ""}
+                    </div>
                     <div style="margin-top:4px;">${BoardView._renderCommentText(cm.text)}</div>
                     ${(cm.attachments || []).length ? `
                       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
@@ -2602,7 +2865,6 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               return "";
             })()}
             <button class="btn" onclick="BoardView.addChecklist('${c.id}')">✓ Add checklist</button>
-            <button class="btn" onclick="BoardView.addAttachment('${c.id}')">📎 Add attachment</button>
             <button class="btn" onclick="BoardView.moveCard('${c.id}')">→ Move card</button>
             <button class="btn" onclick="BoardView.copyCard('${c.id}')">📋 Copy card</button>
             <button class="btn" onclick="BoardView.shareCard('${c.id}')">🔗 Share link</button>
@@ -3109,6 +3371,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     // if direct playback actually fails (i.e. the file is private).
     try {
       BoardView._audio = new Audio(resolvedUrl);
+      BoardView._audio.setAttribute("playsinline", "");
       BoardView._audio.onended = () => { BoardView._audio = null; };
       await BoardView._audio.play();
       showToast("▶ Playing " + name);
@@ -3128,6 +3391,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         playUrl = URL.createObjectURL(blob);
       }
       BoardView._audio = new Audio(playUrl);
+      BoardView._audio.setAttribute("playsinline", "");
       BoardView._audio.onended = () => { BoardView._audio = null; };
       await BoardView._audio.play();
       showToast("▶ Playing " + name);
@@ -3153,7 +3417,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       <table>
         <tr><th>Priority</th><td>${c.priority}</td></tr>
         <tr><th>Due date</th><td>${fmtDate(c.dueDate) || "-"}</td></tr>
-        <tr><th>Metal</th><td>${c.metal || "-"}</td></tr>
+        <tr><th>Metal</th><td>${escapeHtml(metalLabel(c.metal) || "-")}</td></tr>
         <tr><th>Diamond</th><td>${c.diamondType || "-"}</td></tr>
         <tr><th>Gemstone</th><td>${c.gemstone || "-"}</td></tr>
         <tr><th>Size</th><td>${c.size || "-"}</td></tr>
@@ -3171,6 +3435,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   async changeCardStatus(cardId, newStatus) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
+    const previousStatus = c.status;
+    const previousBoardId = c.boardId;
     c.status = newStatus;
     const col = getBoardColumn(c.boardId, newStatus);
     c.activity = c.activity || [];
@@ -3188,6 +3454,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
       notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
     }
+    if (typeof announceCardMoved === "function") {
+      announceCardMoved(c, previousBoardId, previousStatus, c.boardId, newStatus);
+    }
     showToast(`✓ Moved to ${col?.name}`);
     BoardView.openCardDetail(cardId, AppState.role);
   },
@@ -3202,12 +3471,21 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     if (!BoardView.canEdit()) { showToast("🔒 You don't have permission to edit"); return; }
+    const previous = {};
+    Object.keys(localPatch).forEach(k => { previous[k] = c[k]; });
     Object.assign(c, localPatch);
     c.activity = c.activity || [];
     c.activity.unshift({ time: "just now", text: activityText });
     if (window.__AURUM_LIVE__ && window.API && c.dbId && apiPatch) {
-      try { await API.cards.update(c.dbId, { ...apiPatch, _activity: activityText }); }
-      catch (e) { showToast("Saved locally (" + e.message + ")"); }
+      try {
+        await API.cards.update(c.dbId, { ...apiPatch, _activity: activityText });
+      } catch (e) {
+        Object.assign(c, previous);
+        c.activity.shift();
+        showToast("Could not save that change. Please try again.");
+        BoardView.openCardDetail(cardId, AppState.role);
+        return;
+      }
     }
     showToast("✓ " + activityText);
     BoardView.openCardDetail(cardId, AppState.role);
@@ -3232,6 +3510,103 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   saveSize(cardId, val) {
     BoardView.applyEdit(cardId, { size: val }, { size: val }, "Size set to " + (val || "-"));
   },
+
+  _cardVoice: null,
+
+  async recordCardVoice(cardId) {
+    const active = BoardView._cardVoice;
+    if (active && active.cardId === cardId && active.recorder && active.recorder.state === "recording") {
+      active.recorder.stop();
+      return;
+    }
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      showToast("This browser cannot record audio");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = typeof preferredVoiceMime === "function" ? preferredVoiceMime() : "";
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const chunks = [];
+      recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+        BoardView._cardVoice = null;
+        const type = typeof voiceBlobType === "function" ? voiceBlobType(recorder) : (recorder.mimeType || "audio/mp4");
+        const blob = new Blob(chunks, { type });
+        if (!blob.size) {
+          showToast("Recording was empty. Try again.");
+          return;
+        }
+        BoardView._saveCardVoice(c, cardId, blob);
+      };
+      BoardView._cardVoice = { cardId, recorder };
+      recorder.start();
+      const box = document.getElementById("cardVoice_" + cardId);
+      if (box) {
+        box.innerHTML = `<button type="button" class="btn btn-sm btn-primary" onclick="BoardView.recordCardVoice('${cardId}')">⏹ Stop</button><span style="font-size:12px;color:var(--color-text-soft);">Recording…</span>`;
+      }
+    } catch (e) {
+      showToast("Microphone access denied");
+    }
+  },
+
+  async _saveCardVoice(c, cardId, blob) {
+    const preview = URL.createObjectURL(blob);
+    c.voiceNote = preview;
+    showToast("Saving voice note…");
+    try {
+      if (window.__AURUM_LIVE__ && window.API?.files?.upload && c.dbId && typeof voiceNoteFile === "function") {
+        const previousId = c.voiceFileId || null;
+        const uploaded = await API.files.upload({
+          file: voiceNoteFile(blob, c.dbId),
+          ownerType: "card",
+          ownerId: c.dbId,
+          visibility: "private",
+        });
+        if (uploaded?.id) {
+          await API.cards.update(c.dbId, { voiceNoteFileId: uploaded.id });
+          if (previousId && previousId !== uploaded.id) {
+            try { await API.files.delete(previousId); } catch (err) {}
+          }
+          c.voiceNote = uploaded.url || preview;
+          c.voiceFileId = uploaded.id;
+          if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+        }
+      }
+      showToast("✓ Voice note saved");
+    } catch (e) {
+      showToast("Voice note kept on this device: " + e.message);
+    }
+    BoardView.openCardDetail(cardId, AppState.role);
+    AppState.refresh();
+  },
+
+  playCardVoice(cardId) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c || !c.voiceNote) { showToast("No recording yet"); return; }
+    if (BoardView._audio) {
+      BoardView._audio.pause();
+      BoardView._audio = null;
+      showToast("Stopped");
+      return;
+    }
+    const audio = typeof playRecordedAudio === "function" ? playRecordedAudio(c.voiceNote) : new Audio(c.voiceNote);
+    if (audio.setAttribute) audio.setAttribute("playsinline", "");
+    BoardView._audio = audio;
+    audio.onended = () => { BoardView._audio = null; };
+    audio.play().then(() => showToast("▶ Playing voice note")).catch(() => {
+      BoardView._audio = null;
+      showToast("Could not play recording");
+    });
+  },
+
+  removeCardVoice(cardId) {
+    BoardView.removeAttachment(cardId, -1);
+  },
+
   saveBudget(cardId, val) {
     const isOwner = ((AppState.role || (typeof Session !== "undefined" && Session.roleId && Session.roleId()) || "owner").toLowerCase() === "owner");
     if (!isOwner) {
@@ -3274,18 +3649,14 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const files = Array.from(input.files || []);
     if (!files.length) return;
     BoardView._pendingCommentFiles[cardId] = BoardView._pendingCommentFiles[cardId] || [];
-    let remaining = files.length;
     files.forEach(file => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        BoardView._pendingCommentFiles[cardId].push({
-          name: file.name, file, dataUrl: reader.result,
-          type: file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "voice" : "file",
-        });
-        if (--remaining === 0) BoardView._renderCommentFileChips(cardId);
-      };
-      reader.readAsDataURL(file);
+      BoardView._pendingCommentFiles[cardId].push({
+        name: file.name,
+        file,
+        type: file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "voice" : "file",
+      });
     });
+    BoardView._renderCommentFileChips(cardId);
     input.value = "";
   },
 
@@ -3325,7 +3696,14 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         })();
     const text = ta.value.trim();
     c.comments = c.comments || [];
-    const comment = { author: authorName, time: "just now", text, attachments: [] };
+    const comment = {
+      id: null,
+      authorId: (typeof Session !== "undefined" && Session.userId) ? Session.userId() : null,
+      author: authorName,
+      time: "just now",
+      text,
+      attachments: [],
+    };
 
     if (pendingFiles.length) {
       for (const f of pendingFiles) {
@@ -3355,10 +3733,51 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     // the same localStorage mechanism already used for card media so it's
     // at least available after a refresh on this device.
     if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
-    if (window.__AURUM_LIVE__ && window.API && c.dbId) {
-      try { await API.cards.addComment(c.dbId, text); } catch (e) { /* keep local */ }
+    if (window.__AURUM_LIVE__ && window.API && c.dbId && text) {
+      try {
+        const row = await API.cards.addComment(c.dbId, text);
+        if (row?.id) {
+          comment.id = row.id;
+          comment.authorId = row.author_id || comment.authorId;
+        }
+      } catch (e) { /* keep local */ }
     }
     showToast("✓ Comment posted");
+    BoardView.openCardDetail(cardId, AppState.role);
+  },
+
+  // Owner can remove any comment. Anyone else can remove one they wrote.
+  _canDeleteComment(cm) {
+    if (!cm) return false;
+    const role = String(AppState.role || "").toLowerCase();
+    if (role === "owner") return true;
+    const uid = (typeof Session !== "undefined" && Session.userId) ? Session.userId() : null;
+    if (cm.authorId && uid && cm.authorId === uid) return true;
+    const me = (typeof Session !== "undefined" && Session.display) ? Session.display() : null;
+    const myName = me?.name || "";
+    if (myName && cm.author && String(cm.author).startsWith(myName)) return true;
+    if (role === "client" && cm.author === "Client") return true;
+    return false;
+  },
+
+  async deleteComment(cardId, index) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    const cm = c?.comments?.[index];
+    if (!c || !cm || !BoardView._canDeleteComment(cm)) return;
+    if (!confirm("Remove this comment?")) return;
+    if (isLiveMode() && c.dbId && isUuid(cm.id)) {
+      try {
+        await API.cards.deleteComment(c.dbId, cm.id);
+      } catch (e) {
+        showToast("✗ " + (e.message || "Could not remove comment"));
+        return;
+      }
+    }
+    c.comments.splice(index, 1);
+    c.activity = c.activity || [];
+    c.activity.unshift({ time: "just now", text: "Comment removed" });
+    if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+    showToast("✓ Comment removed");
     BoardView.openCardDetail(cardId, AppState.role);
   },
   async toggleChecklistItem(cardId, ckId, idx) {
@@ -3484,7 +3903,24 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     BoardView.changeCover(cardId, file);
   },
   async _applyCoverFile(c, cardId, file) {
-    if (file.size > 5 * 1024 * 1024) { showToast("Image too large (max 5 MB)"); return; }
+    const previewUrl = URL.createObjectURL(file);
+    const previousFileId = BoardView._coverFileId(c);
+    const previousShown = c.coverImage || null;
+    c.coverImage = previewUrl;
+    BoardView.openCardDetail(cardId, AppState.role);
+    showToast("Uploading photo…");
+
+    let uploadFile = file;
+    if (window.API?.files?.prepare) {
+      try { uploadFile = await API.files.prepare(file); } catch (e) {}
+    }
+    if (uploadFile.size > 8 * 1024 * 1024) {
+      c.coverImage = previousShown;
+      URL.revokeObjectURL(previewUrl);
+      showToast("Image too large");
+      BoardView.openCardDetail(cardId, AppState.role);
+      return;
+    }
 
     // Upload to the real backend so this survives a refresh for ALL
     // roles/devices - matching the same working pattern already used by
@@ -3494,9 +3930,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     // disappeared after refresh.
     if (window.__AURUM_LIVE__ && window.API && c.dbId) {
       try {
-        const previousFileId = BoardView._coverFileId(c);
-        const previousUrl = c.coverImage || null;
-        const uploaded = await API.files.upload({ file, ownerType: "card", ownerId: c.dbId, visibility: "private" });
+        const previousUrl = previousShown;
+        const uploaded = await API.files.upload({ file: uploadFile, ownerType: "card", ownerId: c.dbId, visibility: "private" });
         if (uploaded?.id) {
           await API.cards.update(c.dbId, { cover_file_id: uploaded.id });
           // The old cover is no longer linked, so a reload would list it
@@ -3508,6 +3943,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
             if (!gone) {
               try { await API.cards.update(c.dbId, { cover_file_id: previousFileId }); } catch (err) {}
               try { await API.files.delete(uploaded.id); } catch (err) {}
+              c.coverImage = previousShown;
+              URL.revokeObjectURL(previewUrl);
+              BoardView.openCardDetail(cardId, AppState.role);
               return;
             }
           }
@@ -3520,6 +3958,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
           console.warn("[changeCover] cover photo saved but has no file id (metadata insert may have failed) - skipping cover_file_id link so an existing cover isn't wiped", uploaded);
           c.coverImage = uploaded.url;
         }
+        if (previewUrl && c.coverImage !== previewUrl) URL.revokeObjectURL(previewUrl);
         if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
         showToast("✓ Cover photo set");
         BoardView.openCardDetail(cardId, AppState.role);
@@ -3527,18 +3966,13 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         return;
       } catch (e) {
         showToast("Upload failed, kept locally: " + e.message);
-        // fall through to local-preview fallback below
       }
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      c.coverImage = reader.result; // local-only fallback (demo mode / upload failure)
-      if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
-      showToast("✓ Cover photo set");
-      BoardView.openCardDetail(cardId, AppState.role);
-    };
-    reader.readAsDataURL(file);
+    c.coverImage = previewUrl;
+    if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+    showToast("✓ Cover photo set");
+    BoardView.openCardDetail(cardId, AppState.role);
   },
   async removeCover(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
@@ -3577,12 +4011,20 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       if (!files.length) return;
       c.attachments = c.attachments || [];
 
-      for (const file of files) {
+      const queued = files.map(file => {
         const type = file.type.startsWith("image/") ? "image"
                    : file.type === "application/pdf" ? "pdf"
                    : file.type.startsWith("audio/") ? "voice" : "file";
         const sizeStr = file.size > 1048576 ? (file.size/1048576).toFixed(1) + " MB" : Math.round(file.size/1024) + " KB";
+        const previewUrl = type === "image" ? URL.createObjectURL(file) : "";
+        const item = { name: file.name, type, size: sizeStr, url: previewUrl || undefined };
+        c.attachments.push(item);
+        return { file, item, previewUrl };
+      });
+      BoardView.openCardDetail(cardId, AppState.role);
+      showToast(files.length > 1 ? `Uploading ${files.length} files…` : `Uploading ${files[0].name}…`);
 
+      for (const { file, item, previewUrl } of queued) {
         // When connected to the live backend, upload the real file to
         // storage so it survives a refresh from any device/browser, not
         // just this one's localStorage. Falls back to the local data-URL
@@ -3597,14 +4039,19 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         }
 
         if (uploaded) {
-          c.attachments.push({ name: file.name, type, size: sizeStr, url: uploaded.url, fileId: uploaded.id });
+          item.url = uploaded.url;
+          item.fileId = uploaded.id;
+          if (previewUrl) URL.revokeObjectURL(previewUrl);
+        } else if (previewUrl) {
+          item.url = previewUrl;
         } else {
           await new Promise((resolve) => {
             const reader = new FileReader();
             reader.onload = () => {
-              c.attachments.push({ name: file.name, type, size: sizeStr, dataUrl: reader.result });
+              item.dataUrl = reader.result;
               resolve();
             };
+            reader.onerror = () => resolve();
             reader.readAsDataURL(file);
           });
         }
@@ -3912,6 +4359,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const newBoard = document.getElementById("mv_board").value;
     const newCol = document.getElementById("mv_col").value;
     if (!c) return;
+    const fromBoardId = c.boardId;
+    const fromStatus = c.status;
 
     // Moving a client's design directly onto the Designer Board must go
     // through the same approval flow as Approve/Accept Order - otherwise
@@ -3929,6 +4378,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         if (typeof notifyClientOfCardPhaseChange === "function") {
           const targetColObj = getBoardColumn(moved.designerBoard.id, moved.targetColumnId);
           notifyClientOfCardPhaseChange(c, moved.designerBoard, targetColObj);
+        }
+        if (typeof announceCardMoved === "function") {
+          announceCardMoved(c, fromBoardId, fromStatus, moved.designerBoard.id, moved.targetColumnId);
         }
         showToast(`✓ Moved to Designer Board`);
       } else {
@@ -3987,6 +4439,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     } else if (typeof notifyClientOfCardPhaseChange === "function") {
       notifyClientOfCardPhaseChange(c, b, co);
     }
+    if (typeof announceCardMoved === "function") {
+      announceCardMoved(c, fromBoardId, fromStatus, newBoard, newCol);
+    }
     showToast(`✓ Moved to ${b.name} › ${co.name}`);
     closeModal();
     AppState.refresh();
@@ -3999,11 +4454,16 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
 
+    const fromBoardId = c.boardId;
+    const fromStatus = c.status;
     const moved = moveCardToDesignerBoard(c, {
       approverName: "System",
       activityText: `Order ${c.id} accepted and moved to Designer Board`,
     });
     if (!moved) { showToast("✗ Designer Board not found"); return; }
+    if (typeof announceCardMoved === "function") {
+      announceCardMoved(c, fromBoardId, fromStatus, moved.designerBoard.id, moved.targetColumnId);
+    }
 
     const fromBoard = getBoard(c.boardId);
     const targetColObj = (typeof getBoardColumn === "function")

@@ -67,8 +67,10 @@ const VoiceOrder = {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       VoiceOrder._mediaStream = stream;
-      const preferred = ["audio/webm", "audio/mp4", "audio/ogg"];
-      const mimeType = preferred.find(t => MediaRecorder.isTypeSupported?.(t)) || "";
+      const preferred = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"];
+      const mimeType = preferred.find(t => {
+        try { return MediaRecorder.isTypeSupported?.(t); } catch (e) { return false; }
+      }) || "";
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       VoiceOrder._recordChunks = [];
       recorder.ondataavailable = e => { if (e.data && e.data.size > 0) VoiceOrder._recordChunks.push(e.data); };
@@ -175,7 +177,17 @@ const VoiceOrder = {
   extractFields(transcript) {
     const text = String(transcript || "").trim();
     const lower = text.toLowerCase();
-    const metals = [["rose gold", "Rose Gold"], ["white gold", "White Gold"], ["yellow gold", "Yellow Gold"], ["platinum", "Platinum"], ["silver", "Silver"], ["gold", "Yellow Gold"]];
+    const metals = [
+      ["925 silver", "925-silver"], ["sterling", "925-silver"],
+      ["9k gold", "9k"], ["9k", "9k"],
+      ["10k gold", "10k"], ["10k", "10k"],
+      ["14k gold", "14k"], ["14k", "14k"],
+      ["18k gold", "18k"], ["18k", "18k"],
+      ["22k gold", "22k"], ["22k", "22k"],
+      ["titanium", "titanium"], ["brass", "brass"], ["steel", "steel"],
+      ["rose gold", "rose"], ["white gold", "white"], ["yellow gold", "yellow"],
+      ["platinum", "platinum"], ["silver", "925-silver"], ["gold", "14k"],
+    ];
     let metal = null;
     for (const [needle, label] of metals) { if (lower.includes(needle)) { metal = label; break; } }
     const stones = ["diamond", "ruby", "emerald", "sapphire", "moissanite", "opal", "pearl"];
@@ -232,13 +244,15 @@ const VoiceOrder = {
   previewReferenceImage(input) {
     const file = input.files?.[0];
     const preview = document.getElementById("voiceRefImagePreview");
+    if (VoiceOrder._imagePreviewUrl) {
+      URL.revokeObjectURL(VoiceOrder._imagePreviewUrl);
+      VoiceOrder._imagePreviewUrl = null;
+    }
     if (!file) { VoiceOrder.pendingImage = null; if (preview) preview.innerHTML = ""; return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      VoiceOrder.pendingImage = { name: file.name, dataUrl: reader.result, file };
-      if (preview) preview.innerHTML = `<img src="${reader.result}" style="max-height:120px;border-radius:8px;border:1px solid var(--color-border);" />`;
-    };
-    reader.readAsDataURL(file);
+    const url = URL.createObjectURL(file);
+    VoiceOrder._imagePreviewUrl = url;
+    VoiceOrder.pendingImage = { name: file.name, dataUrl: url, file };
+    if (preview) preview.innerHTML = `<img src="${url}" style="max-height:120px;border-radius:8px;border:1px solid var(--color-border);" />`;
   },
 
   renderForm() {
@@ -263,7 +277,8 @@ const VoiceOrder = {
         ${VoiceOrder.pendingRecording ? `
         <div class="form-field full" style="margin-bottom:14px;">
           <label>Your recording${VoiceOrder.pendingRecording.durationSec ? ` (${VoiceOrder.pendingRecording.durationSec}s)` : ""}</label>
-          <audio controls src="${VoiceOrder._previewUrl}" style="width:100%;"></audio>
+          <audio controls playsinline preload="auto" src="${VoiceOrder._previewUrl}" style="width:100%;"
+            onloadedmetadata="if (this.duration === Infinity) { this.currentTime = 1e101; this.ontimeupdate = () => { this.ontimeupdate = null; this.currentTime = 0; }; }"></audio>
         </div>` : ""}
 
         <div class="transcript-box">
@@ -278,7 +293,7 @@ const VoiceOrder = {
           </div>
           <div class="form-field${low("metal")}">
             <label>Metal type${f.confidence?.metal === "low" ? " · confirm" : ""}</label>
-            <select id="vo_metal">${opt(["Yellow Gold", "Rose Gold", "White Gold", "Platinum", "Silver"], f.metal || "Yellow Gold")}</select>
+            <select id="vo_metal">${metalOptions(f.metal || "14k")}</select>
           </div>
           <div class="form-field${low("stone")}">
             <label>Diamond type${f.confidence?.stone === "low" ? " · confirm" : ""}</label>

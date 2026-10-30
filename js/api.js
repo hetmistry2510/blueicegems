@@ -56,6 +56,41 @@ const put   = (p, body)     => request(p, { method: "PUT", body });
 const patch = (p, body)     => request(p, { method: "PATCH", body });
 const del   = (p)           => request(p, { method: "DELETE" });
 
+// Phone photos are often 5–15MB. Sending those whole is what made an
+// attach sit for a minute or two. Shrink to a clear JPEG first so the
+// upload is a few hundred KB and finishes in a second or two.
+const PHOTO_MAX_EDGE = 1600;
+const PHOTO_MAX_BYTES = 450 * 1024;
+
+async function shrinkImageFile(file) {
+  if (!file || typeof createImageBitmap !== "function") return file;
+  const type = String(file.type || "");
+  if (!type.startsWith("image/") || type === "image/gif") return file;
+  if (type === "image/jpeg" && file.size > 0 && file.size <= PHOTO_MAX_BYTES) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    let width = bitmap.width;
+    let height = bitmap.height;
+    const scale = Math.min(1, PHOTO_MAX_EDGE / Math.max(width, height, 1));
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    if (typeof bitmap.close === "function") bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+    if (!blob || blob.size >= file.size) return file;
+    const base = String(file.name || "photo").replace(/\.[^.]+$/, "") || "photo";
+    return new File([blob], `${base}.jpg`, { type: "image/jpeg", lastModified: Date.now() });
+  } catch (e) {
+    return file;
+  }
+}
+
 // =============================================================
 // Public surface - one namespace per resource
 // =============================================================
@@ -328,12 +363,14 @@ const API = {
   },
 
   files: {
+    prepare: shrinkImageFile,
     upload: async ({ file, ownerType, ownerId, visibility = "private" }) => {
       const ALLOWED = ["card", "catalog", "client", "invoice", "user", "comment", "quote", "appraisal", "repair"];
       if (!file) throw new Error("No file provided for upload");
       if (!ownerType || !ALLOWED.includes(ownerType)) throw new Error(`ownerType must be one of: ${ALLOWED.join(", ")}`);
       if (!ownerId) throw new Error("ownerId is required for file uploads");
 
+      file = await shrinkImageFile(file);
       const fd = new FormData();
       fd.append("file", file);
       fd.append("ownerType", ownerType);
@@ -349,6 +386,7 @@ const API = {
       }
     },
     uploadLarge: async ({ file, ownerType, ownerId, visibility = "private" }) => {
+      file = await shrinkImageFile(file);
       const presign = await post("/api/files/presign", {
         ownerType, ownerId, visibility,
         filename: file.name,

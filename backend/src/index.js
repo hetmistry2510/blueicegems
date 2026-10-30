@@ -108,13 +108,30 @@ await fastify.register(meRoutes,            { prefix: "/api" });
 await fastify.register(commerceRoutes);
 await fastify.register(floorRoutes);
 
+// Database and schema errors used to reach the screen as raw SQL.
+// Keep the real message in the log and send a short one to the browser.
+function clientError(err) {
+  const code = String(err?.code || "");
+  const message = String(err?.message || "");
+  const isZod = err?.name === "ZodError" || Array.isArray(err?.issues);
+  const isDb = /^[0-9A-Z]{5}$/.test(code)
+    || /^PGRST/.test(code)
+    || /violates |invalid input syntax|column |relation |Could not find the/i.test(message);
+  if (isZod || isDb) {
+    return { status: 400, code: "bad_request", message: "That could not be saved. Check the fields and try again." };
+  }
+  const status = err?.statusCode ?? 500;
+  const safe = message && message.length < 300 ? message : "Something went wrong. Please try again.";
+  return { status, code: code || "internal_error", message: safe };
+}
+
 // ---- Error handler ----
 fastify.setErrorHandler((err, req, reply) => {
   req.log.error({ err }, "request failed");
-  const status = err.statusCode ?? 500;
-  reply.status(status).send({
-    error: err.code ?? "internal_error",
-    message: err.message ?? "Internal server error",
+  const pub = clientError(err);
+  reply.status(pub.status).send({
+    error: pub.code,
+    message: pub.message,
     ...(config.isProd ? {} : { stack: err.stack }),
   });
 });

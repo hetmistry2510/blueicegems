@@ -26,6 +26,60 @@ function formatDateMMDDYY(isoDate) {
 // changes) sitting invisibly on top of a visible read-only text field that
 // always mirrors it in MM-DD-YY. Clicking anywhere on the visible field
 // opens the real native calendar via showPicker().
+function voiceCaptureBoxHTML() {
+  return `
+    <div id="voiceRecorderBox" class="order-voice">
+      <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">Record</button>
+      <button type="button" class="btn" id="playOrderVoiceBtn" onclick="Forms.playPendingOrderVoice()" hidden>Play</button>
+      <button type="button" class="btn" id="removeOrderVoiceBtn" onclick="Forms.removePendingOrderVoice()" hidden>Remove</button>
+      <span id="newOrderVoiceStatus">No recording yet</span>
+    </div>
+  `;
+}
+
+// iPhone records audio/mp4. Labeling that file as webm makes Safari reject Play.
+function preferredVoiceMime() {
+  const types = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+  return types.find(type => {
+    try { return MediaRecorder.isTypeSupported(type); } catch (e) { return false; }
+  }) || "";
+}
+
+function voiceBlobType(recorder) {
+  const reported = (recorder && recorder.mimeType) || "";
+  const base = reported.split(";")[0];
+  if (base) return base;
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return ios ? "audio/mp4" : "audio/webm";
+}
+
+function voiceNoteFile(blob, id) {
+  const type = ((blob && blob.type) || "audio/mp4").split(";")[0];
+  const ext = /mp4|m4a|aac/i.test(type) ? "m4a" : /ogg/i.test(type) ? "ogg" : "webm";
+  return new File([blob], `voice-note-${id}.${ext}`, { type });
+}
+
+// Safari reports an infinite duration for a fresh recording and then refuses
+// to play it. A seek to the end and back to the start makes the file playable.
+function playRecordedAudio(src) {
+  const audio = new Audio();
+  audio.setAttribute("playsinline", "");
+  audio.preload = "auto";
+  audio.src = src;
+  audio.addEventListener("loadedmetadata", () => {
+    if (audio.duration === Infinity || Number.isNaN(audio.duration)) {
+      const rewind = () => {
+        audio.removeEventListener("timeupdate", rewind);
+        try { audio.currentTime = 0; } catch (e) {}
+      };
+      audio.addEventListener("timeupdate", rewind);
+      try { audio.currentTime = 1e101; } catch (e) {}
+    }
+  });
+  return audio;
+}
+
 function mmddyyDateFieldHTML(id, isoValue = "", extraAttrs = "") {
   const displayId = `${id}_display`;
   const isDisabled = /disabled/.test(extraAttrs);
@@ -120,6 +174,8 @@ const Forms = {
 
   // ---------- New Design Card ----------
   newCard(presetStatus = null, boardId = null) {
+    Forms._pendingOrderImage = null;
+    Forms._voiceBlob = null;
     const targetBoardId = boardId || Kanban.currentBoardId || DATA.boards?.[0]?.id;
     const board = DATA.boards.find(b => b.id === targetBoardId);
     const firstCol = board && board.columns && board.columns.length ? board.columns[0].id : "new";
@@ -134,6 +190,20 @@ const Forms = {
       "Create a new card. Set board, list, and details.",
       `
         <div class="form-grid">
+          <div class="form-field full">
+            <label>Photo</label>
+            <div class="order-photo" id="f_oimage_drop"
+              onclick="Forms._pickOrderPhoto()"
+              ondragenter="Forms._orderPhotoDrag(event)"
+              ondragover="Forms._orderPhotoDrag(event)"
+              ondragleave="Forms._orderPhotoLeave(event)"
+              ondrop="Forms._orderPhotoDrop(event)">
+              <div id="f_oimage_preview" class="order-photo-preview"></div>
+              <span id="f_oimage_hint" class="order-photo-hint">Drag a photo here, or choose a file</span>
+              <span class="order-photo-btn">Choose file</span>
+            </div>
+            <input id="f_oimage" class="order-photo-input" type="file" accept="image/*" onchange="Forms._previewOrderImage(this)" />
+          </div>
           <div class="form-field full">
             <label>Card Title *</label>
             <input id="f_title" placeholder="e.g. Bridal Necklace Set" required />
@@ -172,11 +242,7 @@ const Forms = {
           <div class="form-field">
             <label>Metal Type</label>
             <select id="f_metal">
-              <option value="yellow">Yellow Gold</option>
-              <option value="white">White Gold</option>
-              <option value="rose">Rose Gold</option>
-              <option value="platinum">Platinum</option>
-              <option value="silver">Silver</option>
+              ${metalOptions("14k")}
             </select>
           </div>
           <div class="form-field">
@@ -221,6 +287,10 @@ const Forms = {
             <label>Description</label>
             <textarea id="f_desc" rows="3" placeholder="Describe the design requirements..."></textarea>
           </div>
+          <div class="form-field full">
+            <label>Voice instructions</label>
+            ${voiceCaptureBoxHTML()}
+          </div>
         </div>
       `,
       "Create Card",
@@ -235,18 +305,31 @@ const Forms = {
     document.getElementById("f_status").innerHTML = board.columns.map(s => `<option value="${s.id}">${s.name}</option>`).join("");
   },
 
-  // ---------- New Order Card (client boards) ----------
+  // Column names start with an emoji (🔄 Design Revision). The header should
+  // show the list itself, without that icon sitting inside the title.
+  _plainLabel(name) {
+    return String(name || "")
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{20E3}]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  },
+
+  // ---------- New card (client boards) ----------
   // A clear, customer-friendly card form for a client's own order board.
+  // The heading is the list that was opened (Design Revision, Production, …),
+  // so it does not stay stuck on "New Order" for every list.
   // Stores everything in card.orderDetails so the card detail view can
   // show it back nicely, and supports attaching one reference image.
   newClientOrderCard(colId, boardId) {
     Forms._pendingOrderImage = null; // holds { name, dataUrl } until submit
+    Forms._voiceBlob = null;
     const board = getBoard(boardId);
     const col = board?.columns?.find(c => c.id === colId);
+    const listName = col ? Forms._plainLabel(col.name) : "";
 
     Forms.open(
-      "New Order",
-      col ? `Adding to "${col.name}"` : "Tell us about the piece you'd like",
+      esc(listName || "New card"),
+      listName ? "Add a card" : "Tell us about the piece you'd like",
       `
         <div class="order-form">
           <section class="order-form-block">
@@ -296,7 +379,7 @@ const Forms = {
               <div class="form-field">
                 <label>Metal type</label>
                 <select id="f_ometal">
-                  <option>Gold</option><option>Platinum</option><option>Silver</option><option>White Gold</option><option>Rose Gold</option>
+                  ${metalOptions("14k")}
                 </select>
               </div>
               <div class="form-field">
@@ -348,12 +431,7 @@ const Forms = {
 
           <section class="order-form-block">
             <h3>Voice instructions</h3>
-            <div id="voiceRecorderBox" class="order-voice">
-              <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">Record</button>
-              <button type="button" class="btn" id="playOrderVoiceBtn" onclick="Forms.playPendingOrderVoice()" hidden>Play</button>
-              <button type="button" class="btn" id="removeOrderVoiceBtn" onclick="Forms.removePendingOrderVoice()" hidden>Remove</button>
-              <span id="newOrderVoiceStatus">No recording yet</span>
-            </div>
+            ${voiceCaptureBoxHTML()}
           </section>
         </div>
       `,
@@ -371,12 +449,14 @@ const Forms = {
     const status = document.getElementById("newOrderVoiceStatus");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      Forms._voiceRecorder = new MediaRecorder(stream);
+      const mime = preferredVoiceMime();
+      Forms._voiceRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       Forms._voiceChunks = [];
-      Forms._voiceRecorder.ondataavailable = e => Forms._voiceChunks.push(e.data);
+      Forms._voiceRecorder.ondataavailable = e => { if (e.data && e.data.size) Forms._voiceChunks.push(e.data); };
       Forms._voiceRecorder.onstop = () => {
         stream.getTracks().forEach(t => t.stop());
-        Forms._voiceBlob = new Blob(Forms._voiceChunks, { type: "audio/webm" });
+        const type = voiceBlobType(Forms._voiceRecorder);
+        Forms._voiceBlob = new Blob(Forms._voiceChunks, { type });
         if (status) status.textContent = "✓ Recording captured";
         if (btn) {
           btn.textContent = "🎤 Re-record";
@@ -446,18 +526,31 @@ const Forms = {
     const preview = document.getElementById("f_oimage_preview");
     const hint = document.getElementById("f_oimage_hint");
     if (!file) {
+      if (Forms._previewObjectUrl) {
+        URL.revokeObjectURL(Forms._previewObjectUrl);
+        Forms._previewObjectUrl = null;
+      }
       Forms._pendingOrderImage = null;
       if (preview) preview.innerHTML = "";
       if (hint) hint.textContent = "Drag a photo here, or choose a file";
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      Forms._pendingOrderImage = { name: file.name, dataUrl: reader.result, file };
-      if (preview) preview.innerHTML = `<img src="${reader.result}" alt="" />`;
-      if (hint) hint.textContent = file.name;
-    };
-    reader.readAsDataURL(file);
+    if (Forms._previewObjectUrl) URL.revokeObjectURL(Forms._previewObjectUrl);
+    const url = URL.createObjectURL(file);
+    Forms._previewObjectUrl = url;
+    const prepared = window.API?.files?.prepare ? API.files.prepare(file) : Promise.resolve(file);
+    Forms._pendingOrderImage = { name: file.name, dataUrl: url, file, prepared };
+    prepared.then(small => {
+      if (Forms._pendingOrderImage?.prepared === prepared) Forms._pendingOrderImage.file = small;
+    }).catch(() => {});
+    if (preview) preview.innerHTML = `<img src="${url}" alt="" />`;
+    if (hint) hint.textContent = file.name;
+  },
+
+  async _fileToUpload(image) {
+    if (!image?.file) return null;
+    if (!image.prepared) return image.file;
+    try { return await image.prepared; } catch (e) { return image.file; }
   },
 
   playPendingOrderVoice() {
@@ -471,9 +564,14 @@ const Forms = {
       showToast("⏹ Stopped playback");
       return;
     }
-    Forms._currentVoiceAudio = new Audio(URL.createObjectURL(Forms._voiceBlob));
+    if (Forms._voicePreviewUrl) URL.revokeObjectURL(Forms._voicePreviewUrl);
+    Forms._voicePreviewUrl = URL.createObjectURL(Forms._voiceBlob);
+    Forms._currentVoiceAudio = playRecordedAudio(Forms._voicePreviewUrl);
     Forms._currentVoiceAudio.onended = () => { Forms._currentVoiceAudio = null; };
-    Forms._currentVoiceAudio.play().then(() => showToast("▶ Playing recording")).catch(() => showToast("Could not play recording"));
+    Forms._currentVoiceAudio.play().then(() => showToast("▶ Playing recording")).catch(() => {
+      Forms._currentVoiceAudio = null;
+      showToast("Could not play recording");
+    });
   },
 
   removePendingOrderVoice() {
@@ -508,9 +606,12 @@ const Forms = {
       showToast("⏹ Stopped playback");
       return;
     }
-    Forms._currentVoiceAudio = new Audio(voiceUrl);
+    Forms._currentVoiceAudio = playRecordedAudio(voiceUrl);
     Forms._currentVoiceAudio.onended = () => { Forms._currentVoiceAudio = null; };
-    Forms._currentVoiceAudio.play().then(() => showToast("▶ Playing voice note")).catch(() => showToast("Could not play voice note"));
+    Forms._currentVoiceAudio.play().then(() => showToast("▶ Playing voice note")).catch(() => {
+      Forms._currentVoiceAudio = null;
+      showToast("Could not play voice note");
+    });
   },
 
   _currentVoiceAudio: null,
@@ -547,7 +648,7 @@ const Forms = {
       try {
         const row = await API.cards.create({
           boardId: board.id, columnId: colId, title, description,
-          priority: "medium", metal: (orderDetails.metalType || "yellow").toLowerCase(),
+          priority: "medium", metal: orderDetails.metalType || "14k",
           icon: "💍", clientId: board.clientId, budget: price, dueDate,
         });
         const local = (typeof mapApiCardToLocal === "function") ? mapApiCardToLocal(row) : row;
@@ -575,7 +676,8 @@ const Forms = {
           try {
             const ownerIdForUpload = row.id || row.code || row?.dbId || row?.code;
             local.coverImage = image.dataUrl; // instant local preview only, for this session
-            const uploadedImg = await API.files.upload({ file: image.file, ownerType: "card", ownerId: ownerIdForUpload, visibility: "private" });
+            const uploadFile = await Forms._fileToUpload(image);
+            const uploadedImg = await API.files.upload({ file: uploadFile, ownerType: "card", ownerId: ownerIdForUpload, visibility: "private" });
             // Persist the reference so every OTHER session (Owner/Sales/Designer)
             // also sees the cover photo, not just the browser that submitted it.
             // NOTE: backend's PATCH /api/cards/:id schema expects "cover_file_id"
@@ -599,7 +701,7 @@ const Forms = {
         if (voiceBlob && window.API.files?.upload) {
           try {
             const ownerIdForUpload = row.id || row.code || row?.dbId || row?.code;
-            const voiceFile = new File([voiceBlob], `voice-note-${ownerIdForUpload}.webm`, { type: "audio/webm" });
+            const voiceFile = voiceNoteFile(voiceBlob, ownerIdForUpload);
             const uploaded = await API.files.upload({ file: voiceFile, ownerType: "card", ownerId: ownerIdForUpload, visibility: "private" });
             const voiceUrl = uploaded.url || (await API.files.getUrl(uploaded.id)).url;
             local.voiceNote = voiceUrl;
@@ -634,7 +736,7 @@ const Forms = {
     const card = {
       id: prefix + "-" + (500 + DATA.cards.length),
       boardId: board.id, title, clientId: board.clientId || null, clientName: "Client",
-      status: colId, priority: "medium", metal: (orderDetails.metalType || "yellow").toLowerCase(), icon: "💍",
+      status: colId, priority: "medium", metal: orderDetails.metalType || "14k", icon: "💍",
       labels: [], assignees: [], opportunity: 0, budget: price, dueDate,
       createdAt: new Date().toISOString().slice(0, 10), description, diamondType: orderDetails.stoneType || "-",
       gemstone: orderDetails.stoneType || "-", size: orderDetails.ringSize || orderDetails.length || "-",
@@ -731,7 +833,7 @@ const Forms = {
           <div class="form-field">
             <label>✅ Metal Type${lockNote("f_ometal")}</label>
             <select id="f_ometal" ${dis("f_ometal")}>
-              ${["Gold","Platinum","Silver","White Gold","Rose Gold"].map(o => `<option ${od.metalType === o ? "selected" : ""}>${o}</option>`).join("")}
+              ${metalOptions(od.metalType || "14k")}
             </select>
           </div>
           <div class="form-field">
@@ -862,7 +964,7 @@ const Forms = {
         _activity: "card_resubmitted",
       }).catch(e => showToast("Saved locally (" + e.message + ")"));
       if (image?.file && window.API.files?.upload) {
-        API.files.upload({ file: image.file, ownerType: "card", ownerId: c.dbId, visibility: "private" })
+        Forms._fileToUpload(image).then(uploadFile => API.files.upload({ file: uploadFile, ownerType: "card", ownerId: c.dbId, visibility: "private" }))
           .then(async uploadedImg => {
             if (!uploadedImg?.id) return;
             await API.cards.update(c.dbId, { cover_file_id: uploadedImg.id });
@@ -891,7 +993,7 @@ const Forms = {
           .catch(e => showToast("Image upload failed: " + e.message));
       }
       if (voiceBlob && window.API.files?.upload) {
-        const voiceFile = new File([voiceBlob], `voice-note-${c.dbId}.webm`, { type: "audio/webm" });
+        const voiceFile = voiceNoteFile(voiceBlob, c.dbId);
         API.files.upload({ file: voiceFile, ownerType: "card", ownerId: c.dbId, visibility: "private" })
           .then(async uploaded => {
             const voiceUrl = uploaded.url || (await API.files.getUrl(uploaded.id)).url;
@@ -924,6 +1026,48 @@ const Forms = {
     closeModal();
     showToast(`✓ ${cardId} resubmitted for review`);
     AppState.refresh();
+  },
+
+  // Saves the photo chosen on New Card as that card's cover. Same path the
+  // client order form uses, so Owner, Sales, and the rest can attach one too.
+  async _applyCover(localCard, image) {
+    if (!image || !localCard) return;
+    localCard.coverImage = image.dataUrl || localCard.coverImage || null;
+    if (!image.file || !window.__AURUM_LIVE__ || !window.API?.files?.upload || !localCard.dbId) return;
+    const uploadedImg = await API.files.upload({
+      file: await Forms._fileToUpload(image),
+      ownerType: "card",
+      ownerId: localCard.dbId,
+      visibility: "private",
+    });
+    await API.cards.update(localCard.dbId, { cover_file_id: uploadedImg.id });
+    localCard.coverImage = uploadedImg.url || localCard.coverImage;
+    localCard.coverFileId = uploadedImg.id || null;
+    if (typeof persistClientCardMedia === "function") persistClientCardMedia(localCard);
+  },
+
+  // Same upload the client order form uses, so Owner and the other roles
+  // can leave a voice note on a card they create.
+  async _applyVoice(localCard, voiceBlob) {
+    if (!voiceBlob || !localCard) return;
+    localCard.voiceNote = URL.createObjectURL(voiceBlob);
+    if (!window.__AURUM_LIVE__ || !window.API?.files?.upload || !localCard.dbId) return;
+    const voiceFile = voiceNoteFile(voiceBlob, localCard.dbId);
+    const uploaded = await API.files.upload({
+      file: voiceFile,
+      ownerType: "card",
+      ownerId: localCard.dbId,
+      visibility: "private",
+    });
+    const voiceUrl = uploaded.url || (await API.files.getUrl(uploaded.id)).url;
+    localCard.voiceNote = voiceUrl;
+    localCard.voiceFileId = uploaded.id || null;
+    await API.cards.update(localCard.dbId, { voiceNoteFileId: uploaded.id });
+    if (typeof VoiceOrder !== "undefined" && VoiceOrder._persistVoiceNoteLocally) {
+      VoiceOrder._persistVoiceNoteLocally(localCard.id, voiceUrl);
+    } else if (typeof persistClientCardMedia === "function") {
+      persistClientCardMedia(localCard);
+    }
   },
 
   async submitCard() {
@@ -981,15 +1125,39 @@ const Forms = {
         const localCard = mapApiCardToLocal(row);
         localCard.assignees = designer ? [designer] : [];
         localCard.watchers = designer ? [designer] : [];
+        const image = Forms._pendingOrderImage;
+        const voiceBlob = Forms._voiceBlob;
+        let extraNote = "";
+        if (image) {
+          try {
+            await Forms._applyCover(localCard, image);
+          } catch (imgErr) {
+            extraNote += " Photo could not be saved.";
+          }
+        }
+        if (voiceBlob) {
+          try {
+            await Forms._applyVoice(localCard, voiceBlob);
+          } catch (voiceErr) {
+            extraNote += " Voice note could not be saved.";
+          }
+        }
         DATA.cards.push(localCard);
+        Forms._pendingOrderImage = null;
+        Forms._voiceBlob = null;
         closeModal();
-        showToast(`✓ ${row.code || "Card"} created & saved`);
+        showToast(`✓ ${row.code || "Card"} created & saved${extraNote}`);
         AppState.refresh();
       } catch (e) {
         showToast("✗ Could not save: " + e.message);
       }
       return;
     }
+
+    const image = Forms._pendingOrderImage;
+    const voiceBlob = Forms._voiceBlob;
+    Forms._pendingOrderImage = null;
+    Forms._voiceBlob = null;
 
     const prefix = (board?.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const nextId = prefix + "-" + (500 + DATA.cards.length);
@@ -1000,6 +1168,8 @@ const Forms = {
       comments: [], attachments: [], checklists: [], archived: false,
       activity: [{ time: "just now", text: "Card created" }],
       position: typeof topPositionForColumn === "function" ? topPositionForColumn(boardId, Forms.val("f_status")) : 0,
+      coverImage: image?.dataUrl || null,
+      voiceNote: voiceBlob ? URL.createObjectURL(voiceBlob) : null,
       ...common,
     });
     closeModal();
@@ -2039,6 +2209,7 @@ const Forms = {
           status: row.status, subUsers: [],
         });
         closeModal();
+        if (typeof announceClientAdded === "function") announceClientAdded(row);
         showToast(`✓ ${row.name} can sign in with "${row.name}" or ${row.email}`);
         AppState.refresh();
       } catch (e) { showToast("✗ " + e.message); }
@@ -2054,6 +2225,7 @@ const Forms = {
     };
     DATA.clients.push(cl);
     closeModal();
+    if (typeof announceClientAdded === "function") announceClientAdded(cl);
     showToast(`✓ ${cl.name} added`);
     AppState.refresh();
   },
@@ -2204,9 +2376,7 @@ const Forms = {
     const categoryOpts = DATA.catalogCategories.map(c =>
       `<option value="${c.id}" ${p?.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`
     ).join("");
-    const metalOpts = ["yellow","white","rose","platinum","silver"].map(m =>
-      `<option value="${m}" ${p?.metal === m ? 'selected' : ''}>${m.charAt(0).toUpperCase() + m.slice(1)} gold</option>`
-    ).join("");
+    const metalOpts = metalOptions(p?.metal || "14k");
     const statusOpts = ["active","draft","archived"].map(s =>
       `<option value="${s}" ${p?.status === s ? 'selected' : ''}>${s.toUpperCase()}</option>`
     ).join("");
@@ -2305,7 +2475,7 @@ const Forms = {
       name: Forms.val("f_name"),
       sku: sku,
       categoryId: catId,
-      metal: Forms.val("f_metal") || "yellow",
+      metal: Forms.val("f_metal") || "14k",
       icon: icon,
       basePrice: parseFloat(Forms.val("f_price")) || 0,
       inventory: parseInt(Forms.val("f_inventory")) || 0,

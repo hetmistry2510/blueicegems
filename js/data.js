@@ -465,3 +465,46 @@ function calculatePayroll(user) {
     payableSalary
   };
 }
+
+const METALS = [
+  { value: "925-silver", label: "925 Silver" },
+  { value: "9k", label: "9K Gold" },
+  { value: "10k", label: "10K Gold" },
+  { value: "14k", label: "14K Gold" },
+  { value: "18k", label: "18K Gold" },
+  { value: "22k", label: "22K Gold" },
+  { value: "platinum", label: "Platinum" },
+  { value: "titanium", label: "Titanium" },
+  { value: "brass", label: "Brass" },
+  { value: "steel", label: "Steel" },
+];
+
+const METAL_LABELS = {
+  yellow: "Yellow Gold",
+  white: "White Gold",
+  rose: "Rose Gold",
+  silver: "Silver",
+  gold: "Gold",
+};
+METALS.forEach(m => { METAL_LABELS[m.value] = m.label; });
+
+function metalLabel(value) {
+  if (!value) return "";
+  const key = String(value);
+  if (METAL_LABELS[key]) return METAL_LABELS[key];
+  const lower = key.toLowerCase();
+  const hit = METALS.find(m => m.value === lower || m.label.toLowerCase() === lower);
+  return hit ? hit.label : key;
+}
+
+function metalOptions(selected) {
+  const current = selected || "";
+  const items = METALS.slice();
+  if (current && !items.some(m => m.value === current)) {
+    items.unshift({ value: current, label: metalLabel(current) });
+  }
+  return items.map(m => {
+    const safe = String(m.value).replace(/"/g, "&quot;");
+    return `<option value="${safe}"${m.value === current ? " selected" : ""}>${m.label}</option>`;
+  }).join("");
+}

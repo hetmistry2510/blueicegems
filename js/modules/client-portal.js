@@ -11,6 +11,7 @@
 // (which always resets subUsers to []).
 // ============================================================
 const CLIENT_SUBUSERS_KEY = "aurum_client_subusers_v1";
+const CLIENT_NOTIF_KEY = "aurum_client_notif_prefs_v1";
 const CLIENT_TASKS_KEY = "aurum_client_tasks_v1";
 
 function _loadJSON(key, fallback) {
@@ -127,12 +128,23 @@ function _readCardMediaEntry(cardId) {
 // cache is only a fast-path fallback for the moment right after upload.
 function _persistableMediaValue(value) {
   if (!value || typeof value !== "string") return null;
-  return value.startsWith("data:") ? null : value;
+  if (value.startsWith("data:") || value.startsWith("blob:")) return null;
+  return value;
 }
 function _persistableAttachments(list) {
   if (!Array.isArray(list)) return [];
   return list
-    .map(a => (a && a.dataUrl && !a.url) ? { ...a, dataUrl: undefined } : a)
+    .map(a => {
+      if (!a) return a;
+      const url = a.url && !String(a.url).startsWith("blob:") ? a.url : undefined;
+      const fileUrl = a.fileUrl && !String(a.fileUrl).startsWith("blob:") ? a.fileUrl : undefined;
+      const dataUrl = a.dataUrl && !String(a.dataUrl).startsWith("data:") && !String(a.dataUrl).startsWith("blob:")
+        ? a.dataUrl
+        : undefined;
+      if (!url && a.dataUrl) return { ...a, url, fileUrl, dataUrl: undefined };
+      if (url === a.url && fileUrl === a.fileUrl && dataUrl === a.dataUrl) return a;
+      return { ...a, url, fileUrl, dataUrl };
+    })
     .filter(Boolean);
 }
 function _persistableComments(list) {
@@ -458,6 +470,21 @@ function rehydrateClientSubUsers() {
   });
 }
 
+function persistClientNotifPrefs(clientId) {
+  const cl = clientById(clientId);
+  if (!cl) return;
+  const map = _loadJSON(CLIENT_NOTIF_KEY, {});
+  map[clientId] = cl.notifPrefs || {};
+  _saveJSON(CLIENT_NOTIF_KEY, map);
+}
+
+function rehydrateClientNotifPrefs() {
+  const map = _loadJSON(CLIENT_NOTIF_KEY, {});
+  (DATA.clients || []).forEach(cl => {
+    if (map[cl.id]) cl.notifPrefs = map[cl.id];
+  });
+}
+
 // Save all client tasks (call after any assign/complete/delete)
 function persistClientTasks() {
   _saveJSON(CLIENT_TASKS_KEY, DATA.clientTasks || []);
@@ -718,6 +745,7 @@ function rehydrateClientOrderDecisions() {
 
 // Run once as soon as this script loads (data.js has already built DATA.clients by now)
 rehydrateClientSubUsers();
+rehydrateClientNotifPrefs();
 rehydrateClientTasks();
 rehydrateClientBoardLinks();
 rehydrateClientOrderDecisions();
@@ -1123,7 +1151,12 @@ const ClientPortal = {
     const board = (DATA.boards || []).find(b => b.id === c.boardId);
     const col = board?.columns?.find(col => col.id === c.status);
     if (!col) return null;
-    return col.name.replace(/^\p{Emoji_Presentation}\s*|^\p{Extended_Pictographic}\s*/u, "").trim();
+    // Some names are "✔️ Design Completed": the check mark is two characters
+    // (the mark plus a variation selector). Drop that whole prefix so the
+    // name matches the phase tiles.
+    return String(col.name)
+      .replace(/^(?:\p{Extended_Pictographic}|\p{Emoji_Presentation})\uFE0F?(?:\u200D(?:\p{Extended_Pictographic}|\p{Emoji_Presentation})\uFE0F?)*\s*/u, "")
+      .trim();
   },
 
   // Opens a filtered list of this client's orders currently in the given
@@ -1136,7 +1169,7 @@ const ClientPortal = {
     const myCards = ClientPortal._myCards(cl);
     const matches = myCards.filter(c => ClientPortal._phaseNameOf(c) === phaseLabel);
 
-    const body = document.getElementById("modalBody");
+    const body = document.getElementById("popupBody");
     if (!body) return;
     body.innerHTML = `
       <div class="card-title" style="margin-bottom:12px;">${esc(phaseLabel)} (${matches.length})</div>
@@ -2358,6 +2391,6 @@ const ClientPortal = {
     if (!cl.notifPrefs) cl.notifPrefs = {};
     if (!cl.notifPrefs[evtKey]) cl.notifPrefs[evtKey] = { sms: true, email: true, whatsapp: false };
     cl.notifPrefs[evtKey][channel] = checked;
-    // TODO: Persist to API in LIVE mode
+    persistClientNotifPrefs(clientId);
   },
 };
