@@ -362,6 +362,13 @@ function rehydrateProductionHandoffs(productionBoard) {
   if (!DATA.cards) DATA.cards = [];
   const board = productionBoard || (typeof getProductionFloorBoard === "function" ? getProductionFloorBoard() : (typeof getBoard === "function" ? getBoard("b2") : null));
 
+  // Real production copies created by the server carry labels ["handoff:<card uuid>"].
+  // They must stay off the designer board even when this browser never
+  // saved a local hand-off note.
+  (DATA.cards || []).forEach(c => {
+    if ((c.labels || []).some(l => String(l).startsWith("handoff:"))) c.hiddenFromDesigner = true;
+  });
+
   const records = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -385,8 +392,41 @@ function rehydrateProductionHandoffs(productionBoard) {
     seen.add(key);
     if (_skipForeignClientRecord(record)) return;
 
-    const sourceCard = (DATA.cards || []).find(c => c.id === sourceCardId || (sourceDbId && c.dbId === sourceDbId));
-    const productionBoardId = record.productionBoardId || board?.id || null;
+    const sourceCard = (DATA.cards || []).find(c => c.id === sourceCardId || (sourceDbId && c.dbId === sourceDbId && !c.hiddenFromDesigner && !(c.labels || []).some(l => String(l).startsWith("handoff:"))));
+    const savedBoardId = record.productionBoardId || null;
+    const productionBoardId = (savedBoardId && (DATA.boards || []).some(b => b.id === savedBoardId))
+      ? savedBoardId
+      : (board?.id || null);
+    const marker = sourceDbId ? `handoff:${sourceDbId}` : null;
+    // The server already saved this job on Production Floor. Keep that row
+    // (it has the real column id) and do not rebuild a second local copy
+    // that would point at a fake column and hide the real one.
+    const serverCopy = marker
+      ? (DATA.cards || []).find(c => (c.labels || []).includes(marker))
+      : null;
+    if (serverCopy) {
+      serverCopy.hiddenFromDesigner = true;
+      serverCopy.sourceCardId = sourceCard?.id || sourceCardId || serverCopy.sourceCardId || null;
+      serverCopy.linkedCardId = sourceCard?.id || sourceCardId || serverCopy.linkedCardId || null;
+      const savedStatus = record.productionStatus;
+      if (savedStatus && typeof isUuid === "function" && isUuid(savedStatus)) {
+        const home = (DATA.boards || []).find(b => b.id === serverCopy.boardId);
+        if (home && (home.columns || []).some(col => col.id === savedStatus)) serverCopy.status = savedStatus;
+      }
+      if (sourceCard) {
+        sourceCard.linkedCardId = serverCopy.id;
+        if (!serverCopy.coverImage && sourceCard.coverImage) serverCopy.coverImage = sourceCard.coverImage;
+        if (!serverCopy.voiceNote && sourceCard.voiceNote) {
+          serverCopy.voiceNote = sourceCard.voiceNote;
+          serverCopy.voiceFileId = sourceCard.voiceFileId || null;
+          serverCopy.voiceNotes = Array.isArray(sourceCard.voiceNotes) ? sourceCard.voiceNotes.map(v => ({ ...v })) : [];
+        }
+        if (!(serverCopy.attachments || []).length && (sourceCard.attachments || []).length) {
+          serverCopy.attachments = sourceCard.attachments;
+        }
+      }
+      return;
+    }
     // Same "do not match on dbId" caution as the Designer link rehydrate -
     // the production card shares the source card's dbId, so matching on
     // dbId here would find and overwrite the client's own real card.
@@ -434,6 +474,8 @@ function rehydrateProductionHandoffs(productionBoard) {
       hiddenFromDesigner: true,
       coverImage: sourceCard?.coverImage ?? null,
       voiceNote: sourceCard?.voiceNote ?? null,
+      voiceFileId: sourceCard?.voiceFileId ?? null,
+      voiceNotes: Array.isArray(sourceCard?.voiceNotes) ? sourceCard.voiceNotes.map(v => ({ ...v })) : [],
       attachments: sourceCard?.attachments || [],
       comments: sourceCard?.comments || [],
       activity: existingProduction?.activity || [],
@@ -705,6 +747,10 @@ function rehydrateDesignerBoardLinks(designerBoard) {
       // through to designerMedia put that deleted image back on every refresh.
       coverImage: sourceCard ? (sourceCard.coverImage || null) : (designerMedia.coverImage || null),
       voiceNote: sourceCard ? (sourceCard.voiceNote || null) : (designerMedia.voiceNote || null),
+      voiceFileId: sourceCard ? (sourceCard.voiceFileId || null) : (designerMedia.voiceFileId || null),
+      voiceNotes: sourceCard && Array.isArray(sourceCard.voiceNotes)
+        ? sourceCard.voiceNotes.map(v => ({ ...v }))
+        : (Array.isArray(designerMedia.voiceNotes) ? designerMedia.voiceNotes.map(v => ({ ...v })) : []),
       attachments: sourceCard ? (sourceCard.attachments || []) : (designerMedia.attachments || []),
       // ROOT-CAUSE FIX: comments were never copied onto the Designer Board
       // mirror card at all - every rehydrate rebuilt this card from scratch
@@ -766,13 +812,34 @@ const CLIENT_ORDER_PHASES = [
   { name: "📤 Sent to Customer",       color: "#0ea5e9" },
   { name: "💳 Awaiting Confirmation",  color: "#eab308" },
   { name: "🎉 Order Confirmed",        color: "#16a34a" },
-  { name: "🏭 Production",             color: "#a87a1e" },
-  { name: "🔍 Quality Check",          color: "#0f766e" },
+  { name: "Queue",                     color: "#6b7280" },
+  { name: "CAD",                       color: "#1a5fb4" },
+  { name: "Wax Model",                 color: "#a87a1e" },
+  { name: "Casting",                   color: "#b3261e" },
+  { name: "Stone Setting",             color: "#6d28d9" },
+  { name: "Polishing",                 color: "#0f766e" },
+  { name: "🔍 Quality Check",          color: "#1e2a5e" },
   { name: "📦 Ready to Ship",          color: "#2563eb" },
   { name: "🚚 Shipped",                color: "#1a5fb4" },
   { name: "✅ Delivered",              color: "#117a4d" },
   { name: "⏸️ On Hold",                color: "#b46b00" },
   { name: "❌ Cancelled",              color: "#b3261e" },
+];
+
+// Product journey only. Design steps stay on the board; this list is how
+// the client sees where the piece itself has reached.
+const CLIENT_PRODUCT_STEPS = [
+  "Order Confirmed",
+  "Queue",
+  "CAD",
+  "Wax Model",
+  "Casting",
+  "Stone Setting",
+  "Polishing",
+  "Quality Check",
+  "Ready to Ship",
+  "Shipped",
+  "Delivered",
 ];
 
 const ClientPortal = {
@@ -1432,17 +1499,18 @@ const ClientPortal = {
                 ? '<div class="empty"><div class="empty-icon">📦</div>No active orders right now</div>'
                 : active.map(c => {
                   const cancellable = perms.delete && (ClientPortal._stageMeta(c.status, c.boardId).name === "New Design" || ClientPortal._stageMeta(c.status, c.boardId).name === "Sales Approval");
+                  const tracker = ClientPortal.productTracker(c);
                   return `
-                <div style="display:flex;gap:14px;padding:14px 0;border-bottom:1px solid var(--color-border);align-items:center;">
+                <div style="display:flex;gap:14px;padding:14px 0;border-bottom:1px solid var(--color-border);align-items:flex-start;">
                   <div style="width:60px;height:60px;border-radius:8px;cursor:pointer;flex-shrink:0;${c.coverImage ? `background:url('${c.coverImage}') center/cover no-repeat;` : `background:linear-gradient(135deg,#f5e8a8,#d4af37);display:grid;place-items:center;font-size:30px;`}" onclick="Kanban.openCard('${esc(c.id)}','client')">${c.coverImage ? "" : c.icon}</div>
-                  <div style="flex:1;cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','client')">
-                    <div style="font-weight:600;">${esc(c.title)}</div>
-                    <div style="font-size:12px;color:var(--color-text-muted);">${esc(c.id)} · Due ${fmtDate(c.dueDate)}</div>
-                    <div style="margin-top:6px;display:flex;align-items:center;gap:8px;">
-                      ${ClientPortal.progressBar(c.status, c.boardId)}
+                  <div style="flex:1;min-width:0;">
+                    <div style="cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','client')">
+                      <div style="font-weight:600;">${esc(c.title)}</div>
+                      <div style="font-size:12px;color:var(--color-text-muted);">${esc(c.id)} · Due ${fmtDate(c.dueDate)}</div>
                     </div>
+                    ${tracker || `<div style="margin-top:6px;display:flex;align-items:center;gap:8px;">${ClientPortal.progressBar(c.status, c.boardId)}</div>`}
                   </div>
-                  <div style="text-align:right;font-size:12px;color:var(--color-text-muted);">${esc(ClientPortal._stageMeta(c.status, c.boardId).name)}</div>
+                  ${tracker ? "" : `<div style="text-align:right;font-size:12px;color:var(--color-text-muted);">${esc(ClientPortal._stageMeta(c.status, c.boardId).name)}</div>`}
                   ${cancellable ? `<button class="btn btn-sm btn-danger" onclick="ClientPortal.cancelRequest('${esc(c.id)}')">Cancel</button>` : ""}
                 </div>
               `;
@@ -1610,6 +1678,99 @@ const ClientPortal = {
     return last && card.status === last.id;
   },
 
+  _plainPhase(name) {
+    return String(name || "")
+      .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  },
+
+  _productStepIndex(name) {
+    const plain = ClientPortal._plainPhase(name).toLowerCase();
+    return CLIENT_PRODUCT_STEPS.findIndex(step => step.toLowerCase() === plain);
+  },
+
+  // The workshop copy of this order, when this browser actually has the
+  // Production Floor board. A client login does not, so this stays null
+  // and the order's own column (kept in step by the server) is used.
+  _productionCopy(card) {
+    if (!card) return null;
+    const prodBoard = (DATA.boards || []).find(b => String(b.name || "").trim().toLowerCase() === "production floor");
+    if (!prodBoard) return null;
+    return (DATA.cards || []).find(c =>
+      c && c !== card && c.boardId === prodBoard.id && !c.archived && (
+        c.id === card.linkedCardId ||
+        c.sourceCardId === card.id ||
+        c.linkedCardId === card.id ||
+        (card.dbId && (c.labels || []).includes("handoff:" + card.dbId))
+      )
+    ) || null;
+  },
+
+  _productionCopyStep(card) {
+    const copy = ClientPortal._productionCopy(card);
+    if (!copy) return null;
+    const board = (DATA.boards || []).find(b => b.id === copy.boardId);
+    const col = board?.columns?.find(column => column.id === copy.status);
+    const name = ClientPortal._plainPhase(col?.name);
+    return ClientPortal._productStepIndex(name) >= 0 ? name : null;
+  },
+
+  _currentProductStep(card) {
+    if (!card) return null;
+    const own = ClientPortal._phaseNameOf(card);
+    const ownIdx = ClientPortal._productStepIndex(own);
+    const linked = ClientPortal._productionCopyStep(card);
+    const saved = card.productStep && ClientPortal._productStepIndex(card.productStep) >= 0
+      ? CLIENT_PRODUCT_STEPS[ClientPortal._productStepIndex(card.productStep)]
+      : null;
+    // Shipped and Delivered happen on the client board after the workshop
+    // stops at Ready to Ship, so the client's own later step wins.
+    if (ownIdx >= 0 && (!saved || ownIdx >= ClientPortal._productStepIndex(saved)) && (!linked || ownIdx >= ClientPortal._productStepIndex(linked))) {
+      return CLIENT_PRODUCT_STEPS[ownIdx];
+    }
+    if (saved) return saved;
+    if (linked) return linked;
+    if (ClientPortal._plainPhase(own).toLowerCase() === "production") return null;
+    return null;
+  },
+
+  _showProductSteps(card) {
+    if (!card) return false;
+    const own = ClientPortal._plainPhase(ClientPortal._phaseNameOf(card)).toLowerCase();
+    if (own === "production" || own === "on hold" || own === "cancelled" || own === "canceled") {
+      return !!(card.productStep || ClientPortal._productionCopy(card) || ClientPortal._productStepIndex(own) >= 0);
+    }
+    return ClientPortal._productStepIndex(own) >= 0 || ClientPortal._productStepIndex(card.productStep) >= 0 || !!ClientPortal._productionCopyStep(card);
+  },
+
+  // Every product step, with the one the piece has reached marked.
+  productTracker(card) {
+    if (!ClientPortal._showProductSteps(card)) return "";
+    const current = ClientPortal._currentProductStep(card);
+    const idx = ClientPortal._productStepIndex(current);
+    const own = ClientPortal._plainPhase(ClientPortal._phaseNameOf(card)).toLowerCase();
+    const held = own === "on hold" || own === "cancelled" || own === "canceled";
+    const heldLabel = own === "on hold" ? "On hold" : "Cancelled";
+    return `
+      <div class="product-steps">
+        <div class="product-steps-title">Where your product is</div>
+        ${held ? `<div class="product-steps-note">${heldLabel}. The steps below are where it had reached.</div>` : ""}
+        ${idx < 0 && !held ? `<div class="product-steps-note">In production. The exact step shows as soon as the workshop updates it.</div>` : ""}
+        <ol class="product-steps-list">
+          ${CLIENT_PRODUCT_STEPS.map((name, i) => {
+            const state = idx < 0 ? "wait" : i < idx ? "done" : i === idx ? "now" : "wait";
+            return `<li class="product-step is-${state}">
+              <span class="product-step-mark">${state === "done" ? "✓" : i + 1}</span>
+              <span class="product-step-name">${esc(name)}</span>
+              ${state === "now" ? `<span class="product-step-here">Here</span>` : ""}
+              ${i < CLIENT_PRODUCT_STEPS.length - 1 ? `<span class="product-step-arrow" aria-hidden="true">→</span>` : ""}
+            </li>`;
+          }).join("")}
+        </ol>
+      </div>`;
+  },
+
   progressBar(status, boardId) {
     const { stages, idx, color, name } = ClientPortal._stageMeta(status, boardId);
     const pct = ((idx + 1) / stages.length) * 100;
@@ -1685,7 +1846,7 @@ const ClientPortal = {
   renderWatchOrders() {
     const cl = ClientPortal.getClient();
     if (!cl) return ClientPortal._noClient();
-    const myCards = DATA.cards.filter(c => c.clientId === cl.id && !c.archived);
+    const myCards = ClientPortal._myCards(cl);
 
     const html = `
       <div class="page-header">
@@ -1700,18 +1861,19 @@ const ClientPortal = {
         : myCards.map(c => {
           const perms = (typeof Session !== "undefined" && Session.clientPerms) ? Session.clientPerms() : { archive: true };
           const canArchive = perms.archive && ClientPortal._isShipping(c);
+          const tracker = ClientPortal.productTracker(c);
           return `
         <div class="card" style="margin-bottom:14px;">
-          <div style="display:flex;gap:18px;align-items:center;">
-            <div style="width:80px;height:80px;border-radius:10px;background:linear-gradient(135deg,#f5e8a8,#d4af37);display:grid;place-items:center;font-size:40px;cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','client')">${c.icon}</div>
-            <div style="flex:1;cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','client')">
-              <div style="font-weight:600;font-size:15px;">${esc(c.title)}</div>
-              <div style="font-size:12px;color:var(--color-text-muted);margin-top:2px;">${esc(c.id)} · ${inr(c.budget)} · Due ${fmtDate(c.dueDate)}</div>
-              ${c.approvalStatus === "rejected" ? `<div style="font-size:12px;color:var(--color-danger);margin-top:6px;background:var(--color-danger-soft, #fdecea);padding:6px 10px;border-radius:6px;">❌ Not approved${c.rejectionReason ? ": " + esc(c.rejectionReason) : ""}</div>` : ""}
-              <div style="display:flex;gap:6px;margin-top:6px;">${(c.labels || []).map(l => `<span class="label-pill">${esc(l)}</span>`).join("")}</div>
-            </div>
-            <div style="min-width:240px;">
-              ${ClientPortal.progressTimeline(c.status, c.boardId)}
+          <div style="display:flex;gap:18px;align-items:flex-start;">
+            <div style="width:80px;height:80px;border-radius:10px;background:linear-gradient(135deg,#f5e8a8,#d4af37);display:grid;place-items:center;font-size:40px;cursor:pointer;flex-shrink:0;" onclick="Kanban.openCard('${esc(c.id)}','client')">${c.icon}</div>
+            <div style="flex:1;min-width:0;">
+              <div style="cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','client')">
+                <div style="font-weight:600;font-size:15px;">${esc(c.title)}</div>
+                <div style="font-size:12px;color:var(--color-text-muted);margin-top:2px;">${esc(c.id)} · ${inr(c.budget)} · Due ${fmtDate(c.dueDate)}</div>
+                ${c.approvalStatus === "rejected" ? `<div style="font-size:12px;color:var(--color-danger);margin-top:6px;background:var(--color-danger-soft, #fdecea);padding:6px 10px;border-radius:6px;">❌ Not approved${c.rejectionReason ? ": " + esc(c.rejectionReason) : ""}</div>` : ""}
+                <div style="display:flex;gap:6px;margin-top:6px;">${(c.labels || []).map(l => `<span class="label-pill">${esc(l)}</span>`).join("")}</div>
+              </div>
+              ${tracker || `<div style="margin-top:10px;">${ClientPortal.progressTimeline(c.status, c.boardId)}</div>`}
             </div>
             ${canArchive ? `<button class="btn btn-sm" onclick="event.stopPropagation();ClientPortal.archiveOrder('${esc(c.id)}')">📥 Archive</button>` : ""}
             ${c.approvalStatus === "rejected" ? `<button class="btn btn-sm btn-primary" onclick="event.stopPropagation();ClientPortal.resubmitOrder('${esc(c.id)}')">🔄 Resubmit</button>` : ""}

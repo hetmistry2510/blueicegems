@@ -100,6 +100,9 @@ insert into public.board_columns (id, board_id, name, color, wip_limit, sort_ord
   ('cccccccc-0001-0001-0001-cccccccccc06', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01', 'Confirmed Order',    '#6d28d9', null, 5),
   ('cccccccc-0001-0001-0001-cccccccccc07', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa01', 'Shipping Details',   '#0f766e', null, 6),
   -- Board 2: Production Floor
+  -- Order Confirmed is the hand-off from design. sort_order -1 keeps it
+  -- first even on databases that already have Queue at 0.
+  ('cccccccc-0002-0002-0002-cccccccccc00', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa02', 'Order Confirmed',    '#16a34a', null, -1),
   ('cccccccc-0002-0002-0002-cccccccccc01', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa02', 'Queue',              '#6b7280', null, 0),
   ('cccccccc-0002-0002-0002-cccccccccc02', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa02', 'CAD',                '#1a5fb4',    5, 1),
   ('cccccccc-0002-0002-0002-cccccccccc03', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa02', 'Wax Model',          '#a87a1e',    4, 2),

@@ -1754,6 +1754,8 @@ const SearchUI = {
       results = SearchUI.local(q);
     }
     if (!results.length) results = SearchUI.local(q);
+    const designer = ((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase() === "designer";
+    if (designer) results = results.filter(r => r.type !== "client" && r.type !== "invoice" && r.type !== "quote" && r.type !== "payment");
     box.hidden = false;
     box.innerHTML = results.length
       ? results.map((r, i) => `<button type="button" class="search-hit" onclick="SearchUI.open(${i})"><span class="search-kind">${esc(r.type)}</span> ${esc(r.title || r.code || "")}</button>`).join("")
@@ -1764,11 +1766,14 @@ const SearchUI = {
   local(q) {
     const s = q.toLowerCase();
     const has = (...parts) => parts.filter(Boolean).join(" ").toLowerCase().includes(s);
+    const designer = ((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase() === "designer";
     const out = [];
     (DATA.boards || []).filter(b => has(b.name)).slice(0, 5).forEach(b => out.push({ type: "board", id: b.id, title: b.name }));
     (DATA.cards || []).filter(c => has(c.title, c.id, c.code)).slice(0, 6).forEach(c => out.push({ type: "card", id: c.id, title: c.title, code: c.id }));
-    (DATA.clients || []).filter(c => has(c.name, c.code, c.email)).slice(0, 5).forEach(c => out.push({ type: "client", id: c.id, title: c.name, code: c.code }));
-    (DATA.invoices || []).filter(i => has(i.id, i.clientName)).slice(0, 5).forEach(i => out.push({ type: "invoice", id: i.dbId || i.id, title: i.id }));
+    if (!designer) {
+      (DATA.clients || []).filter(c => has(c.name, c.code, c.email)).slice(0, 5).forEach(c => out.push({ type: "client", id: c.id, title: c.name, code: c.code }));
+      (DATA.invoices || []).filter(i => has(i.id, i.clientName)).slice(0, 5).forEach(i => out.push({ type: "invoice", id: i.dbId || i.id, title: i.id }));
+    }
     (DATA.cards || []).forEach(c => (c.attachments || []).forEach(a => {
       if (has(a.name)) out.push({ type: "file", id: c.id, title: a.name, ownerType: "card" });
     }));

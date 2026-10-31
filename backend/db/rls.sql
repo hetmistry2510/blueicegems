@@ -354,11 +354,33 @@ create policy files_delete on public.files for delete using (
 );
 
 -- =====================================================================
--- PERSONAL TO-DOS - only the owner of the todo sees it
+-- PERSONAL TO-DOS
+-- The person who must do it, the person it was assigned to, and the
+-- person who assigned it can all see it. Clients never write these
+-- through the API; staff assignment rules are enforced in the route.
 -- =====================================================================
+alter table public.personal_todos add column if not exists assigned_to uuid references public.profiles(id) on delete set null;
+alter table public.personal_todos add column if not exists assigned_by uuid references public.profiles(id) on delete set null;
+alter table public.personal_todos add column if not exists mentions uuid[] default '{}';
+
 drop policy if exists todos_owner on public.personal_todos;
-create policy todos_owner on public.personal_todos for all
-  using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists todos_select on public.personal_todos;
+drop policy if exists todos_insert on public.personal_todos;
+drop policy if exists todos_update on public.personal_todos;
+drop policy if exists todos_delete on public.personal_todos;
+
+create policy todos_select on public.personal_todos for select
+  using (user_id = auth.uid() or assigned_to = auth.uid() or assigned_by = auth.uid());
+
+create policy todos_insert on public.personal_todos for insert
+  with check (user_id = auth.uid() or assigned_by = auth.uid());
+
+create policy todos_update on public.personal_todos for update
+  using (user_id = auth.uid() or assigned_to = auth.uid() or assigned_by = auth.uid())
+  with check (user_id = auth.uid() or assigned_to = auth.uid() or assigned_by = auth.uid());
+
+create policy todos_delete on public.personal_todos for delete
+  using (user_id = auth.uid() or assigned_by = auth.uid());
 
 -- =====================================================================
 -- NOTIFICATIONS - only recipient sees them

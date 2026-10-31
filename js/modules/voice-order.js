@@ -313,7 +313,7 @@ const VoiceOrder = {
           </div>
           <div class="form-field">
             <label>Need by</label>
-            <input id="vo_due" type="date" />
+            <input id="vo_due" type="date" min="${todayISODate()}" />
           </div>
           <div class="form-field full">
             <label>Additional notes</label>
@@ -341,6 +341,10 @@ const VoiceOrder = {
   async submit() {
     // Read the reviewed form fields and create a REAL card on the design board.
     const get = id => document.getElementById(id)?.value || "";
+    if (typeof dueDateIsPast === "function" && dueDateIsPast(get("vo_due"))) {
+      showToast("Due date cannot be before today");
+      return;
+    }
     const title = get("vo_title") || "Custom Voice Order";
     const vals = [title, get("vo_metal"), get("vo_diamond"), get("vo_gem"), get("vo_size"), get("vo_budget"), get("vo_due"), get("vo_notes")];
 

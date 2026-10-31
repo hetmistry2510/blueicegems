@@ -155,7 +155,6 @@ DATA.roles = [
     isSystem: false,
     permissions: [
       "view_all_boards","create_cards","edit_cards",
-      "view_catalog",
     ]
   },
   {

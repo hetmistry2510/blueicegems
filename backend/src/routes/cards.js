@@ -5,6 +5,7 @@ import { z } from "zod";
 import { serviceClient, userClient } from "../supabase.js";
 import { notFound, audit, logCardActivity, clientIdForUser } from "../helpers.js";
 import { onCardApproved, onCardMoved } from "../services/automation.js";
+import { mirrorFromProductionMove } from "../services/product-steps.js";
 
 function blankToNull(value) {
   if (value == null || value === "") return null;
@@ -14,6 +15,101 @@ function blankToNull(value) {
 function boardPrefix(name) {
   const raw = String(name || "CARD").split(/[\s-]/)[0].replace(/[^a-z0-9]/gi, "").slice(0, 3).toUpperCase();
   return raw || "CARD";
+}
+
+function normalizePhaseName(name) {
+  return String(name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+// Once an order reaches "Order Confirmed" on the client or designer board,
+// production must see that same job on Production Floor. The copy is a real
+// card (not a browser-only note) so the production login sees it after a
+// refresh. Design work stops here; later manufacturing stays on this board.
+async function handOffConfirmedOrderToProduction(source, log) {
+  if (!source?.id) return null;
+  if ((source.labels || []).some(l => String(l).startsWith("handoff:"))) return null;
+
+  const { data: boards, error: boardErr } = await serviceClient
+    .from("boards").select("id, name").ilike("name", "Production Floor");
+  if (boardErr) throw boardErr;
+  const board = (boards || []).find(b => normalizePhaseName(b.name) === "production floor");
+  if (!board) return null;
+  if (source.board_id === board.id) return null;
+
+  let { data: columns, error: colErr } = await serviceClient
+    .from("board_columns").select("id, name, sort_order").eq("board_id", board.id);
+  if (colErr) throw colErr;
+  let column = (columns || []).find(c => normalizePhaseName(c.name) === "order confirmed");
+  if (!column) {
+    for (const c of columns || []) {
+      await serviceClient.from("board_columns")
+        .update({ sort_order: (c.sort_order ?? 0) + 1 })
+        .eq("id", c.id);
+    }
+    const inserted = await serviceClient.from("board_columns").insert({
+      board_id: board.id,
+      name: "Order Confirmed",
+      color: "#16a34a",
+      sort_order: 0,
+    }).select("id, name, sort_order").single();
+    if (inserted.error) throw inserted.error;
+    column = inserted.data;
+  }
+  if (!column) return null;
+
+  const marker = `handoff:${source.id}`;
+  const { data: existing, error: existErr } = await serviceClient
+    .from("cards").select("id, code").eq("board_id", board.id).contains("labels", [marker]).limit(1);
+  if (existErr) throw existErr;
+  if (existing?.length) return existing[0];
+
+  const { data: head } = await serviceClient.from("cards")
+    .select("position").eq("column_id", column.id)
+    .order("position", { ascending: true }).limit(1);
+  const position = head?.[0]?.position != null ? head[0].position - 1 : 0;
+  const issued = await nextCardCode(boardPrefix("Production Floor"));
+  const labels = [marker, ...(source.labels || []).filter(l => l && !String(l).startsWith("handoff:"))];
+  const row = {
+    code: issued.code,
+    board_id: board.id,
+    column_id: column.id,
+    title: source.title,
+    description: source.description,
+    client_id: source.client_id,
+    priority: source.priority || "medium",
+    metal: source.metal,
+    icon: source.icon || "🏭",
+    labels,
+    budget: source.budget,
+    due_date: source.due_date,
+    diamond_type: source.diamond_type,
+    gemstone: source.gemstone,
+    size: source.size,
+    estimate_hours: source.estimate_hours ?? 0,
+    cover_file_id: source.cover_file_id,
+    voice_note_file_id: source.voice_note_file_id,
+    approval_status: "approved",
+    position,
+    created_by: null,
+  };
+  let { data: card, error } = await serviceClient.from("cards").insert(row).select().single();
+  if (error?.code === "23505") {
+    const retry = await nextCardCode(boardPrefix("Production Floor"));
+    ({ data: card, error } = await serviceClient.from("cards").insert({ ...row, code: retry.code }).select().single());
+  }
+  if (error) throw error;
+  await logCardActivity({
+    cardId: card.id,
+    actorId: null,
+    action: "card_created",
+    meta: { code: card.code, handoffFrom: source.id },
+  });
+  log?.info?.({ sourceId: source.id, productionId: card.id, code: card.code }, "order confirmed handed off to production");
+  return card;
 }
 
 // Card numbers must come from the highest real number (IND-420), not from
@@ -295,6 +391,18 @@ export default async function cardsRoutes(fastify) {
     await logCardActivity({ cardId: data.id, actorId: user.id, action: "card_moved", meta: { columnId: body.columnId, boardId: body.boardId } });
     const { data: col } = await serviceClient.from("board_columns").select("name").eq("id", body.columnId).maybeSingle();
     await onCardMoved({ card: data, columnName: col?.name || "", actorId: user.isDev ? null : user.id });
+    if (normalizePhaseName(col?.name) === "order confirmed") {
+      try {
+        await handOffConfirmedOrderToProduction(data, req.log);
+      } catch (err) {
+        req.log.error({ err, cardId: data.id }, "production handoff failed");
+      }
+    }
+    try {
+      await mirrorFromProductionMove(data, col?.name || "");
+    } catch (err) {
+      req.log.error({ err, cardId: data.id }, "client product step sync failed");
+    }
     return data;
   });
 
@@ -424,6 +532,41 @@ export default async function cardsRoutes(fastify) {
     if (error) throw error;
     await logCardActivity({
       cardId: req.params.id, actorId: user.id, action: "comment_added",
+      meta: { commentId: data.id, preview: body.length > 80 ? body.slice(0, 80) + "…" : body },
+    });
+    return data;
+  });
+
+  fastify.patch("/:id/comments/:commentId", async (req) => {
+    const user = req.requireAuth();
+    const { body } = z.object({ body: z.string().min(1) }).parse(req.body);
+    const { data: existing } = await serviceClient.from("card_comments")
+      .select("author_id, card_id")
+      .eq("id", req.params.commentId)
+      .single();
+    if (!existing || existing.card_id !== req.params.id) throw notFound();
+    if (existing.author_id !== user.id && user.roleId !== "owner") {
+      const e = new Error("Only the author or owner can edit this comment");
+      e.statusCode = 403; throw e;
+    }
+    const now = new Date().toISOString();
+    let { data, error } = await serviceClient.from("card_comments")
+      .update({ body, updated_at: now })
+      .eq("id", req.params.commentId)
+      .select()
+      .single();
+    // Databases created before updated_at still accept a body-only edit.
+    const missingStamp = error && /updated_at/i.test(`${error.message || ""} ${error.details || ""}`);
+    if (missingStamp) {
+      ({ data, error } = await serviceClient.from("card_comments")
+        .update({ body })
+        .eq("id", req.params.commentId)
+        .select()
+        .single());
+    }
+    if (error) throw error;
+    await logCardActivity({
+      cardId: req.params.id, actorId: user.id, action: "comment_edited",
       meta: { commentId: data.id, preview: body.length > 80 ? body.slice(0, 80) + "…" : body },
     });
     return data;

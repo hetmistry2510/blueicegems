@@ -17,24 +17,51 @@ function formatDateMMDDYY(isoDate) {
   return `${mm}-${dd}-${yyyy.slice(2)}`;
 }
 
-// Builds a date field that LOOKS like MM-DD-YY but still uses the browser's
-// native calendar picker underneath. A plain <input type="date"> can't be
-// told to display "MM-DD-YY" - its display format is fixed by the browser's
-// locale (e.g. dd-mm-yyyy), not something HTML/CSS can override. Instead,
-// this renders two stacked inputs: a real <input type="date"> (kept at the
-// given `id`, so Forms.val(id) / existing read-write code needs ZERO
-// changes) sitting invisibly on top of a visible read-only text field that
-// always mirrors it in MM-DD-YY. Clicking anywhere on the visible field
-// opens the real native calendar via showPicker().
+// Local calendar day as YYYY-MM-DD. Due dates cannot be earlier than this.
+function todayISODate() {
+  const d = new Date();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${month}-${day}`;
+}
+
+function dueDateIsPast(isoDate) {
+  return !!(isoDate && isoDate < todayISODate());
+}
+
+// Voice messages queued on a new card. Record adds another message
+// instead of replacing the one already captured.
+function pendingVoicesListHTML() {
+  const blobs = (typeof Forms !== "undefined" && Forms._voiceBlobs) || [];
+  if (!blobs.length) return "";
+  return blobs.map((blob, i) => `
+    <div class="card-attach-item">
+      <span class="card-attach-badge">AUDIO</span>
+      <span class="card-attach-name">Voice ${i + 1}</span>
+      <button type="button" class="btn btn-sm" onclick="Forms.playPendingOrderVoice(${i})">Play</button>
+      <button type="button" class="card-attach-remove" title="Remove voice" onclick="Forms.removePendingOrderVoice(${i})">×</button>
+    </div>`).join("");
+}
+
 function voiceCaptureBoxHTML() {
+  const count = (typeof Forms !== "undefined" && Forms._voiceBlobs && Forms._voiceBlobs.length) || 0;
   return `
     <div id="voiceRecorderBox" class="order-voice">
-      <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">Record</button>
-      <button type="button" class="btn" id="playOrderVoiceBtn" onclick="Forms.playPendingOrderVoice()" hidden>Play</button>
-      <button type="button" class="btn" id="removeOrderVoiceBtn" onclick="Forms.removePendingOrderVoice()" hidden>Remove</button>
-      <span id="newOrderVoiceStatus">No recording yet</span>
+      <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">${count ? "Add voice" : "Record"}</button>
+      <span id="newOrderVoiceStatus">${count ? count + " voice message" + (count === 1 ? "" : "s") : "No recording yet"}</span>
+      <div id="pendingVoiceList" class="card-attach-list">${pendingVoicesListHTML()}</div>
     </div>
   `;
+}
+
+function existingVoiceNotesHTML(card) {
+  const notes = typeof cardVoiceList === "function" ? cardVoiceList(card) : (card && card.voiceNote ? [{ url: card.voiceNote, name: "Voice 1" }] : []);
+  if (!notes.length) return `<div style="font-size:12px;color:var(--color-text-muted);">No recording yet</div>`;
+  return notes.map((v, i) => `
+    <div style="display:flex;gap:8px;align-items:center;margin-top:6px;">
+      <span style="font-size:12px;">🎤 ${esc(v.name || ("Voice " + (i + 1)))}</span>
+      <button type="button" class="btn btn-sm" onclick="Forms.playVoiceNote('${esc(card.id)}', ${i})">▶ Play</button>
+    </div>`).join("");
 }
 
 // File picker for a card that does not exist yet. Chosen files stay in
@@ -95,8 +122,12 @@ function voiceBlobType(recorder) {
 function voiceNoteFile(blob, id) {
   const type = ((blob && blob.type) || "audio/mp4").split(";")[0];
   const ext = /mp4|m4a|aac/i.test(type) ? "m4a" : /ogg/i.test(type) ? "ogg" : "webm";
-  return new File([blob], `voice-note-${id}.${ext}`, { type });
+  voiceNoteSeq += 1;
+  const stamp = Date.now().toString(36);
+  const tag = String(id || "card").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "card";
+  return new File([blob], `voice-note-${tag}-${stamp}-${voiceNoteSeq}.${ext}`, { type });
 }
+let voiceNoteSeq = 0;
 
 // Safari reports an infinite duration for a fresh recording and then refuses
 // to play it. A seek to the end and back to the start makes the file playable.
@@ -121,13 +152,22 @@ function playRecordedAudio(src) {
 function mmddyyDateFieldHTML(id, isoValue = "", extraAttrs = "") {
   const displayId = `${id}_display`;
   const isDisabled = /disabled/.test(extraAttrs);
+  const today = todayISODate();
+  const hasMin = /\bmin=/.test(extraAttrs);
+  // A due date already in the past stays on the card, but the calendar
+  // cannot be used to pick another past day. Keep that input out of the
+  // parent form so the old value does not block save.
+  const savedIsPast = !!(isoValue && isoValue < today);
+  const minAttr = hasMin ? "" : `min="${today}"`;
+  const formAttr = savedIsPast && !/\bform=/.test(extraAttrs) ? `form="due-date-unbound"` : "";
   return `
     <div style="position:relative;">
       <input id="${displayId}" type="text" readonly placeholder="mm-dd-yy"
              value="${formatDateMMDDYY(isoValue)}"
              ${isDisabled ? "disabled" : `onclick="Forms._openDatePicker('${id}')"`}
              style="cursor:${isDisabled ? "not-allowed" : "pointer"};" />
-      <input id="${id}" type="date" value="${isoValue || ""}" ${extraAttrs}
+      <input id="${id}" type="date" value="${isoValue || ""}" ${minAttr} ${formAttr} ${extraAttrs}
+             data-original="${isoValue || ""}"
              onchange="Forms._syncMMDDYYDisplay('${id}')"
              style="position:absolute; inset:0; opacity:0; pointer-events:none;" />
     </div>
@@ -207,23 +247,36 @@ const Forms = {
     const el = document.getElementById(id);
     const display = document.getElementById(`${id}_display`);
     if (!el || !display) return;
+    const original = el.getAttribute("data-original") || "";
+    if (dueDateIsPast(el.value) && el.value !== original) {
+      el.value = original;
+      display.value = formatDateMMDDYY(original);
+      showToast("Due date cannot be before today");
+      return;
+    }
     display.value = formatDateMMDDYY(el.value);
   },
 
   // ---------- New Design Card ----------
   newCard(presetStatus = null, boardId = null, opts) {
     Forms._pendingOrderImage = null;
-    Forms._voiceBlob = null;
-    if (!opts || !opts.keepFiles) Forms.clearPendingFiles();
+    if (!opts || !opts.keepFiles) {
+      Forms.clearPendingVoices();
+      Forms.clearPendingFiles();
+    }
     const targetBoardId = boardId || Kanban.currentBoardId || DATA.boards?.[0]?.id;
     const board = DATA.boards.find(b => b.id === targetBoardId);
     const firstCol = board && board.columns && board.columns.length ? board.columns[0].id : "new";
     presetStatus = presetStatus || firstCol;
 
+    const isDesigner = (typeof AppState !== "undefined" && (AppState.role || "").toLowerCase() === "designer");
     const clientOpts = `<option value="">- Internal -</option>` + DATA.clients.map(c => `<option value="${c.id}">${clientLabel(c.id)}</option>`).join("");
     const designerOpts = DATA.users.filter(u => u.role === "designer").map(u => `<option value="${u.id}">${u.name}</option>`).join("");
     const boardOpts = DATA.boards.map(b => `<option value="${b.id}" ${b.id === targetBoardId ? "selected" : ""}>${b.icon} ${b.name}</option>`).join("");
-    const statusOpts = (board?.columns || []).map(col => `<option value="${col.id}" ${col.id === presetStatus ? "selected" : ""}>${col.name}</option>`).join("");
+    const statusSource = (typeof AppState !== "undefined" && (AppState.role || "").toLowerCase() === "designer" && typeof designerSelectableColumns === "function")
+      ? designerSelectableColumns(board?.columns, presetStatus)
+      : (board?.columns || []);
+    const statusOpts = statusSource.map(col => `<option value="${col.id}" ${col.id === presetStatus ? "selected" : ""}>${col.name}</option>`).join("");
     Forms.open(
       "New Card",
       "Create a new card. Set board, list, and details.",
@@ -255,10 +308,10 @@ const Forms = {
             <label>List</label>
             <select id="f_status">${statusOpts}</select>
           </div>
-          <div class="form-field">
+          ${isDesigner ? "" : `<div class="form-field">
             <label>Client</label>
             <select id="f_client">${clientOpts}</select>
-          </div>
+          </div>`}
           <div class="form-field">
             <label>Priority</label>
             <select id="f_priority">
@@ -302,22 +355,22 @@ const Forms = {
             <label>Size / Measurements</label>
             <input id="f_size" placeholder="e.g. US 6.5, 18&quot; chain" />
           </div>
-          <div class="form-field">
+          ${isDesigner ? "" : `<div class="form-field">
             <label>Budget ($) *</label>
             <input id="f_budget" type="number" placeholder="150000" required />
-          </div>
+          </div>`}
           <div class="form-field">
             <label>Estimated Hours</label>
             <input id="f_hours" type="number" placeholder="12" value="10" />
           </div>
           <div class="form-field">
             <label>Due Date *</label>
-            <input id="f_due" type="date" required />
+            <input id="f_due" type="date" min="${todayISODate()}" required />
           </div>
-          <div class="form-field">
+          ${isDesigner ? "" : `<div class="form-field">
             <label>Opportunity %</label>
             <input id="f_opp" type="number" placeholder="50" value="50" min="0" max="100" />
-          </div>
+          </div>`}
           <div class="form-field full">
             <label>Assign to Designer (optional)</label>
             <select id="f_designer"><option value="">Unassigned</option>${designerOpts}</select>
@@ -345,7 +398,10 @@ const Forms = {
     const boardId = Forms.val("f_board");
     const board = getBoard(boardId);
     if (!board) return;
-    document.getElementById("f_status").innerHTML = board.columns.map(s => `<option value="${s.id}">${s.name}</option>`).join("");
+    const statusSource = (typeof AppState !== "undefined" && (AppState.role || "").toLowerCase() === "designer" && typeof designerSelectableColumns === "function")
+      ? designerSelectableColumns(board.columns)
+      : board.columns;
+    document.getElementById("f_status").innerHTML = statusSource.map(s => `<option value="${s.id}">${s.name}</option>`).join("");
   },
 
   // Column names start with an emoji (🔄 Design Revision). The header should
@@ -365,7 +421,7 @@ const Forms = {
   // show it back nicely, and supports a reference image plus other files.
   newClientOrderCard(colId, boardId) {
     Forms._pendingOrderImage = null; // holds { name, dataUrl } until submit
-    Forms._voiceBlob = null;
+    Forms.clearPendingVoices();
     Forms.clearPendingFiles();
     const board = getBoard(boardId);
     const col = board?.columns?.find(c => c.id === colId);
@@ -492,6 +548,53 @@ const Forms = {
   // ---------- Voice instructions recorder (New Order modal) ----------
   _voiceChunks: [],
   _voiceBlob: null,
+  _voiceBlobs: [],
+
+  clearPendingVoices() {
+    Forms._voiceBlobs = [];
+    Forms._voiceBlob = null;
+    Forms._voiceChunks = [];
+    if (Forms._currentVoiceAudio) {
+      Forms._currentVoiceAudio.pause();
+      Forms._currentVoiceAudio = null;
+    }
+    Forms._renderPendingVoices();
+  },
+
+  takeVoiceBlobs() {
+    const list = Array.isArray(Forms._voiceBlobs) && Forms._voiceBlobs.length
+      ? Forms._voiceBlobs.slice()
+      : (Forms._voiceBlob ? [Forms._voiceBlob] : []);
+    Forms._voiceBlobs = [];
+    Forms._voiceBlob = null;
+    return list;
+  },
+
+  _rememberVoiceBlob(blob) {
+    if (!blob || !blob.size) {
+      showToast("Recording was empty. Try again.");
+      return;
+    }
+    if (!Array.isArray(Forms._voiceBlobs)) Forms._voiceBlobs = [];
+    Forms._voiceBlobs.push(blob);
+    Forms._voiceBlob = blob;
+    Forms._renderPendingVoices();
+  },
+
+  _renderPendingVoices() {
+    const list = document.getElementById("pendingVoiceList");
+    if (list) list.innerHTML = pendingVoicesListHTML();
+    const count = (Forms._voiceBlobs || []).length;
+    const status = document.getElementById("newOrderVoiceStatus");
+    if (status && !(Forms._voiceRecorder && Forms._voiceRecorder.state === "recording")) {
+      status.textContent = count ? count + " voice message" + (count === 1 ? "" : "s") : "No recording yet";
+    }
+    const btn = document.getElementById("newOrderMicBtn");
+    if (btn && !(Forms._voiceRecorder && Forms._voiceRecorder.state === "recording")) {
+      btn.textContent = count ? "Add voice" : "Record";
+      btn.onclick = () => Forms.startVoiceCapture();
+    }
+  },
 
   async startVoiceCapture() {
     const btn = document.getElementById("newOrderMicBtn");
@@ -505,21 +608,8 @@ const Forms = {
       Forms._voiceRecorder.onstop = () => {
         stream.getTracks().forEach(t => t.stop());
         const type = voiceBlobType(Forms._voiceRecorder);
-        Forms._voiceBlob = new Blob(Forms._voiceChunks, { type });
-        if (status) status.textContent = "✓ Recording captured";
-        if (btn) {
-          btn.textContent = "🎤 Re-record";
-          btn.onclick = () => Forms.startVoiceCapture();
-        }
-        const playBtn = document.getElementById("playOrderVoiceBtn");
-        const removeBtn = document.getElementById("removeOrderVoiceBtn");
-        if (playBtn) {
-          playBtn.hidden = false;
-          playBtn.textContent = "▶ Play";
-        }
-        if (removeBtn) {
-          removeBtn.hidden = false;
-        }
+        Forms._voiceRecorder = null;
+        Forms._rememberVoiceBlob(new Blob(Forms._voiceChunks, { type }));
       };
       Forms._voiceRecorder.start();
       if (btn) {
@@ -674,8 +764,10 @@ const Forms = {
     Forms._renderPendingFiles();
   },
 
-  playPendingOrderVoice() {
-    if (!Forms._voiceBlob) {
+  playPendingOrderVoice(index) {
+    const list = Forms._voiceBlobs || [];
+    const blob = Number.isInteger(index) ? list[index] : (list[list.length - 1] || Forms._voiceBlob);
+    if (!blob) {
       showToast("No recording to play yet");
       return;
     }
@@ -686,7 +778,7 @@ const Forms = {
       return;
     }
     if (Forms._voicePreviewUrl) URL.revokeObjectURL(Forms._voicePreviewUrl);
-    Forms._voicePreviewUrl = URL.createObjectURL(Forms._voiceBlob);
+    Forms._voicePreviewUrl = URL.createObjectURL(blob);
     Forms._currentVoiceAudio = playRecordedAudio(Forms._voicePreviewUrl);
     Forms._currentVoiceAudio.onended = () => { Forms._currentVoiceAudio = null; };
     Forms._currentVoiceAudio.play().then(() => showToast("▶ Playing recording")).catch(() => {
@@ -695,31 +787,26 @@ const Forms = {
     });
   },
 
-  removePendingOrderVoice() {
-    Forms._voiceBlob = null;
+  removePendingOrderVoice(index) {
+    const list = Forms._voiceBlobs || [];
+    if (Number.isInteger(index) && index >= 0 && index < list.length) list.splice(index, 1);
+    else list.pop();
+    Forms._voiceBlob = list[list.length - 1] || null;
     Forms._voiceChunks = [];
     if (Forms._currentVoiceAudio) {
       Forms._currentVoiceAudio.pause();
       Forms._currentVoiceAudio = null;
     }
-    const playBtn = document.getElementById("playOrderVoiceBtn");
-    const removeBtn = document.getElementById("removeOrderVoiceBtn");
-    const status = document.getElementById("newOrderVoiceStatus");
-    if (playBtn) playBtn.hidden = true;
-    if (removeBtn) removeBtn.hidden = true;
-    if (status) status.textContent = "No recording yet";
-    const btn = document.getElementById("newOrderMicBtn");
-    if (btn) {
-      btn.textContent = "🎤 Record";
-      btn.onclick = () => Forms.startVoiceCapture();
-    }
+    Forms._renderPendingVoices();
     showToast("✓ Recording removed");
   },
 
-  playVoiceNote(cardId) {
+  playVoiceNote(cardId, index) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) { showToast("No card found"); return; }
-    const voiceUrl = c.voiceNote || (c.attachments || []).find(a => a.type === "voice")?.dataUrl;
+    const notes = typeof cardVoiceList === "function" ? cardVoiceList(c) : [];
+    const note = notes[Number.isInteger(index) ? index : 0] || notes[0];
+    const voiceUrl = note?.url || note?.dataUrl || c.voiceNote || (c.attachments || []).find(a => a.type === "voice")?.dataUrl;
     if (!voiceUrl) { showToast("No voice note available"); return; }
     if (Forms._currentVoiceAudio) {
       Forms._currentVoiceAudio.pause();
@@ -729,7 +816,8 @@ const Forms = {
     }
     Forms._currentVoiceAudio = playRecordedAudio(voiceUrl);
     Forms._currentVoiceAudio.onended = () => { Forms._currentVoiceAudio = null; };
-    Forms._currentVoiceAudio.play().then(() => showToast("▶ Playing voice note")).catch(() => {
+    const label = note?.name || "voice message";
+    Forms._currentVoiceAudio.play().then(() => showToast("▶ Playing " + label)).catch(() => {
       Forms._currentVoiceAudio = null;
       showToast("Could not play voice note");
     });
@@ -762,8 +850,6 @@ const Forms = {
     const title = customTitle || (description.length > 60 ? description.slice(0, 57) + "…" : description);
     const image = Forms._pendingOrderImage;
     Forms._pendingOrderImage = null;
-    const voiceBlob = Forms._voiceBlob;
-    Forms._voiceBlob = null;
 
     if (window.__AURUM_LIVE__ && window.API && /^[0-9a-f-]{36}$/i.test(colId)) {
       try {
@@ -819,19 +905,15 @@ const Forms = {
             showToast("✓ Order created - image upload failed: " + imgErr.message);
           }
         }
-        if (voiceBlob && window.API.files?.upload) {
-          try {
-            const ownerIdForUpload = row.id || row.code || row?.dbId || row?.code;
-            const voiceFile = voiceNoteFile(voiceBlob, ownerIdForUpload);
-            const uploaded = await API.files.upload({ file: voiceFile, ownerType: "card", ownerId: ownerIdForUpload, visibility: "private" });
-            const voiceUrl = uploaded.url || (await API.files.getUrl(uploaded.id)).url;
-            local.voiceNote = voiceUrl;
-            await API.cards.update(row.id, { voiceNoteFileId: uploaded.id });
-            if (typeof VoiceOrder !== "undefined" && VoiceOrder._persistVoiceNoteLocally) {
-              VoiceOrder._persistVoiceNoteLocally(local.id, voiceUrl);
+        if (window.API.files?.upload) {
+          const voiceBlobs = Forms.takeVoiceBlobs();
+          if (voiceBlobs.length) {
+            try {
+              const failedVoices = await Forms._applyVoices(local, voiceBlobs);
+              if (failedVoices) showToast(`✓ Order created - ${failedVoices} voice message${failedVoices === 1 ? "" : "s"} could not be saved`);
+            } catch (voiceErr) {
+              showToast("✓ Order created - voice note upload failed: " + voiceErr.message);
             }
-          } catch (voiceErr) {
-            showToast("✓ Order created - voice note upload failed: " + voiceErr.message);
           }
         }
         const pendingFiles = Forms._pendingAttachments || [];
@@ -860,6 +942,12 @@ const Forms = {
     }
 
     // Local fallback - keeps the image inline as a data URL for preview.
+    const voiceBlobs = Forms.takeVoiceBlobs();
+    const voiceNotes = voiceBlobs.map((blob, i) => ({
+      name: "Voice " + (i + 1),
+      url: URL.createObjectURL(blob),
+      fileId: null,
+    }));
     const prefix = (board.name || "ORD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const card = {
       id: prefix + "-" + (500 + DATA.cards.length),
@@ -873,7 +961,8 @@ const Forms = {
       checklists: [], watchers: [], archived: false, orderDetails,
       clientCode: clientById(board.clientId)?.code || null,
       approvalStatus: "pending", // pending | approved | rejected
-      voiceNote: voiceBlob ? URL.createObjectURL(voiceBlob) : null,
+      voiceNotes,
+      voiceNote: voiceNotes[0]?.url || null,
       activity: [{ time: "just now", text: "Order submitted by client" }],
       position: typeof topPositionForColumn === "function" ? topPositionForColumn(board.id, colId) : 0,
     };
@@ -931,7 +1020,7 @@ const Forms = {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     Forms._pendingOrderImage = null;
-    Forms._voiceBlob = null;
+    Forms.clearPendingVoices();
     const od = c.orderDetails || {};
     const reason = c.rejectionReason || "";
     const canEdit = fid => Forms._isFieldEditable(fid, reason);
@@ -1023,13 +1112,14 @@ const Forms = {
           <div class="form-field full">
             <label>🎙️ Voice Instructions${lockNote("f_ovoice")}</label>
             ${canEdit("f_ovoice") ? `
-              <div id="voiceRecorderBox" style="display:flex;align-items:center;gap:10px;">
-                <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">🎤 Record</button>
-                <span id="newOrderVoiceStatus" style="font-size:12px;color:var(--color-text-muted);">${c.voiceNote ? "✓ Existing recording - record to replace" : "No recording yet"}</span>
+              <div id="voiceRecorderBox" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <button type="button" class="btn" id="newOrderMicBtn" onclick="Forms.startVoiceCapture()">🎤 Add voice</button>
+                <span id="newOrderVoiceStatus" style="font-size:12px;color:var(--color-text-muted);">Record to add another</span>
               </div>
-              ${c.voiceNote ? voiceNotePlayer(c) : ""}
+              <div id="pendingVoiceList" class="card-attach-list"></div>
+              ${existingVoiceNotesHTML(c)}
             ` : `
-              ${c.voiceNote ? voiceNotePlayer(c) : `<div style="font-size:12px;color:var(--color-text-muted);">No recording - not requested</div>`}
+              ${existingVoiceNotesHTML(c)}
             `}
           </div>
         </div>
@@ -1063,8 +1153,7 @@ const Forms = {
     const dueDate = Forms.val("f_oduedate") || null;
     const image = Forms._pendingOrderImage;
     Forms._pendingOrderImage = null;
-    const voiceBlob = Forms._voiceBlob;
-    Forms._voiceBlob = null;
+    const voiceBlobs = Forms.takeVoiceBlobs();
 
     c.description = description;
     c.title = title;
@@ -1123,22 +1212,9 @@ const Forms = {
           })
           .catch(e => showToast("Image upload failed: " + e.message));
       }
-      if (voiceBlob && window.API.files?.upload) {
-        const voiceFile = voiceNoteFile(voiceBlob, c.dbId);
-        API.files.upload({ file: voiceFile, ownerType: "card", ownerId: c.dbId, visibility: "private" })
-          .then(async uploaded => {
-            const voiceUrl = uploaded.url || (await API.files.getUrl(uploaded.id)).url;
-            c.voiceNote = voiceUrl;
-            await API.cards.update(c.dbId, { voiceNoteFileId: uploaded.id });
-            if (typeof VoiceOrder !== "undefined" && VoiceOrder._persistVoiceNoteLocally) {
-              VoiceOrder._persistVoiceNoteLocally(c.id, voiceUrl);
-            }
-            AppState.refresh();
-          })
-          .catch(e => showToast("Voice note upload failed: " + e.message));
-      }
-    } else if (voiceBlob) {
-      c.voiceNote = URL.createObjectURL(voiceBlob); // demo mode
+    }
+    if (voiceBlobs.length) {
+      Forms._applyVoices(c, voiceBlobs).catch(e => showToast("Voice note upload failed: " + e.message));
     }
 
     if (typeof _persistClientOrderDecisionForCard === "function") _persistClientOrderDecisionForCard(c);
@@ -1231,11 +1307,19 @@ const Forms = {
     if (typeof persistClientCardMedia === "function") persistClientCardMedia(localCard);
   },
 
-  // Same upload the client order form uses, so Owner and the other roles
-  // can leave a voice note on a card they create.
+  // Adds one voice message. Earlier messages on the card stay.
   async _applyVoice(localCard, voiceBlob) {
     if (!voiceBlob || !localCard) return;
-    localCard.voiceNote = URL.createObjectURL(voiceBlob);
+    const notes = (typeof cardVoiceList === "function" ? cardVoiceList(localCard) : []).slice();
+    const entry = {
+      name: "Voice " + (notes.length + 1),
+      url: URL.createObjectURL(voiceBlob),
+      fileId: null,
+    };
+    notes.push(entry);
+    localCard.voiceNotes = notes;
+    if (typeof syncCardVoiceFields === "function") syncCardVoiceFields(localCard);
+    else localCard.voiceNote = notes[0]?.url || entry.url;
     if (!window.__AURUM_LIVE__ || !window.API?.files?.upload || !localCard.dbId) return;
     const voiceFile = voiceNoteFile(voiceBlob, localCard.dbId);
     const uploaded = await API.files.upload({
@@ -1245,14 +1329,32 @@ const Forms = {
       visibility: "private",
     });
     const voiceUrl = uploaded.url || (await API.files.getUrl(uploaded.id)).url;
-    localCard.voiceNote = voiceUrl;
-    localCard.voiceFileId = uploaded.id || null;
+    entry.url = voiceUrl;
+    entry.fileId = uploaded.id || null;
+    entry.name = voiceFile.name || entry.name;
+    localCard.voiceFileId = uploaded.id || localCard.voiceFileId;
+    if (typeof syncCardVoiceFields === "function") syncCardVoiceFields(localCard);
     await API.cards.update(localCard.dbId, { voiceNoteFileId: uploaded.id });
     if (typeof VoiceOrder !== "undefined" && VoiceOrder._persistVoiceNoteLocally) {
       VoiceOrder._persistVoiceNoteLocally(localCard.id, voiceUrl);
     } else if (typeof persistClientCardMedia === "function") {
       persistClientCardMedia(localCard);
     }
+  },
+
+  // Returns how many of the recordings could not be stored.
+  async _applyVoices(localCard, blobs) {
+    const list = (blobs || []).filter(Boolean);
+    let failed = 0;
+    for (const blob of list) {
+      try {
+        await Forms._applyVoice(localCard, blob);
+      } catch (e) {
+        console.warn("[voice] upload failed", e);
+        failed++;
+      }
+    }
+    return failed;
   },
 
   async submitCard() {
@@ -1311,7 +1413,7 @@ const Forms = {
         localCard.assignees = designer ? [designer] : [];
         localCard.watchers = designer ? [designer] : [];
         const image = Forms._pendingOrderImage;
-        const voiceBlob = Forms._voiceBlob;
+        const voiceBlobs = Forms.takeVoiceBlobs();
         let extraNote = "";
         if (image) {
           try {
@@ -1320,9 +1422,10 @@ const Forms = {
             extraNote += " Photo could not be saved.";
           }
         }
-        if (voiceBlob) {
+        if (voiceBlobs.length) {
           try {
-            await Forms._applyVoice(localCard, voiceBlob);
+            const failedVoices = await Forms._applyVoices(localCard, voiceBlobs);
+            if (failedVoices) extraNote += " Some voice messages could not be saved.";
           } catch (voiceErr) {
             extraNote += " Voice note could not be saved.";
           }
@@ -1337,21 +1440,25 @@ const Forms = {
         }
         DATA.cards.push(localCard);
         Forms._pendingOrderImage = null;
-        Forms._voiceBlob = null;
         closeModal();
         showToast(`✓ ${row.code || "Card"} created & saved${extraNote}`);
         AppState.refresh();
       } catch (e) {
         showToast("✗ Could not save: " + e.message);
+        if (e.status === 401 && window.Auth?.showLogin) Auth.showLogin();
       }
       return;
     }
 
     const image = Forms._pendingOrderImage;
-    const voiceBlob = Forms._voiceBlob;
+    const voiceBlobs = Forms.takeVoiceBlobs();
+    const voiceNotes = voiceBlobs.map((blob, i) => ({
+      name: "Voice " + (i + 1),
+      url: URL.createObjectURL(blob),
+      fileId: null,
+    }));
     const pendingFiles = (Forms._pendingAttachments || []).slice();
     Forms._pendingOrderImage = null;
-    Forms._voiceBlob = null;
 
     const prefix = (board?.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const nextId = prefix + "-" + (500 + DATA.cards.length);
@@ -1363,7 +1470,8 @@ const Forms = {
       activity: [{ time: "just now", text: "Card created" }],
       position: typeof topPositionForColumn === "function" ? topPositionForColumn(boardId, Forms.val("f_status")) : 0,
       coverImage: image?.dataUrl || null,
-      voiceNote: voiceBlob ? URL.createObjectURL(voiceBlob) : null,
+      voiceNotes,
+      voiceNote: voiceNotes[0]?.url || null,
       ...common,
     };
     await Forms._applyAttachments(created, pendingFiles);
@@ -4301,7 +4409,7 @@ shareInvoicePreview() {
           </div>
           <div class="form-field full">
             <label>Due date</label>
-            <input id="f_due" type="date" />
+            <input id="f_due" type="date" min="${todayISODate()}" />
           </div>
         </div>
         <div style="background:var(--color-warning-soft);padding:10px 12px;border-radius:8px;font-size:12px;margin-top:10px;color:var(--color-warning);">

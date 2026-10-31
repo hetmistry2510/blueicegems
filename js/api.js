@@ -19,7 +19,30 @@ const TOKEN_KEY = "aurum_jwt";
 const getToken = () => sessionStorage.getItem(TOKEN_KEY);
 const setToken = (t) => t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY);
 
-async function request(path, { method = "GET", body, headers = {}, formData, query } = {}) {
+// The copy in sessionStorage can expire while Supabase still has a valid
+// refresh token. One shared refresh so parallel 401s don't each start one.
+let refreshInFlight = null;
+function refreshAccessToken() {
+  const client = (typeof Auth !== "undefined" && Auth.supabase) || (typeof window !== "undefined" && window.Auth && window.Auth.supabase);
+  if (!client || !client.auth || typeof client.auth.refreshSession !== "function") return Promise.resolve(null);
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const { data, error } = await client.auth.refreshSession();
+        const token = data && data.session && data.session.access_token;
+        if (error || !token) return null;
+        setToken(token);
+        return token;
+      } catch (e) {
+        return null;
+      }
+    })().finally(() => { refreshInFlight = null; });
+  }
+  return refreshInFlight;
+}
+
+async function request(path, opts = {}, retried = false) {
+  const { method = "GET", body, headers = {}, formData, query } = opts;
   const finalHeaders = { ...headers };
   if (body && !formData) finalHeaders["Content-Type"] = "application/json";
   const token = getToken();
@@ -41,7 +64,16 @@ async function request(path, { method = "GET", body, headers = {}, formData, que
   const payload = isJson ? await res.json().catch(() => ({})) : await res.text();
 
   if (!res.ok) {
-    const err = new Error(payload?.message || `HTTP ${res.status}`);
+    // "Authentication required" means this browser's saved login was missing
+    // or expired. Refresh it once and send the card save again.
+    if (res.status === 401 && !retried) {
+      const fresh = await refreshAccessToken();
+      if (fresh) return request(path, opts, true);
+    }
+    const message = res.status === 401
+      ? "Your sign-in expired. Sign in again, then try once more."
+      : (payload?.message || `HTTP ${res.status}`);
+    const err = new Error(message);
     err.status = res.status;
     err.code = payload?.error;
     err.payload = payload;
@@ -162,6 +194,7 @@ const API = {
     addLabel:    (id, label)               => post(`/api/cards/${id}/labels`, { label }),
     removeLabel: (id, label)               => del(`/api/cards/${id}/labels/${encodeURIComponent(label)}`),
     addComment:  (id, body)                => post(`/api/cards/${id}/comments`, { body }),
+    updateComment:(id, commentId, body)    => patch(`/api/cards/${id}/comments/${commentId}`, { body }),
     deleteComment:(id, commentId)          => del(`/api/cards/${id}/comments/${commentId}`),
     activity:    (id)                      => get(`/api/cards/${id}/activity`),
 

@@ -56,6 +56,67 @@ function fileSizeLabel(bytes) {
   return Math.round(n / 1024) + " KB";
 }
 
+// A card can hold several voice messages. Audio uploads, and the file the
+// voice_note_file_id column points at, all count. Other attachments stay
+// attachments.
+function isVoiceContent(contentType, filename) {
+  const t = String(contentType || "").toLowerCase();
+  if (t.startsWith("audio/")) return true;
+  const name = String(filename || "").toLowerCase();
+  if (name.startsWith("voice-note")) return true;
+  return /\.(m4a|mp3|wav|ogg|aac)$/.test(name);
+}
+
+function collectVoiceNotes(files, voiceFileId) {
+  const rows = (files || []).filter(f => {
+    if (!f) return false;
+    if (voiceFileId && (f.id === voiceFileId || f.fileId === voiceFileId)) return true;
+    if (f.type === "voice") return true;
+    return isVoiceContent(f.content_type || f.contentType, f.filename || f.name);
+  });
+  rows.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+  return rows.map((f, i) => ({
+    name: f.filename || f.name || ("Voice " + (i + 1)),
+    url: f.url || f.dataUrl || f.fileUrl || null,
+    fileId: f.id || f.fileId || null,
+    size: f.size || fileSizeLabel(f.size_bytes),
+  }));
+}
+
+function cardVoiceList(card) {
+  if (!card) return [];
+  const notes = Array.isArray(card.voiceNotes)
+    ? card.voiceNotes.filter(v => v && (v.url || v.fileId))
+    : [];
+  const seen = new Set(notes.map(v => v.fileId).filter(Boolean));
+  const seenUrl = new Set(notes.map(v => v.url).filter(Boolean));
+  if (card.voiceNote && !seenUrl.has(card.voiceNote) && !(card.voiceFileId && seen.has(card.voiceFileId))) {
+    notes.unshift({ name: "Voice instructions", url: card.voiceNote, fileId: card.voiceFileId || null });
+    if (card.voiceFileId) seen.add(card.voiceFileId);
+    if (card.voiceNote) seenUrl.add(card.voiceNote);
+  }
+  (card.attachments || []).forEach(a => {
+    if (!a || a.type !== "voice") return;
+    const id = a.fileId || a.id || null;
+    const url = a.dataUrl || a.url || a.fileUrl || null;
+    if ((id && seen.has(id)) || (url && seenUrl.has(url))) return;
+    notes.push({ name: a.name || "Voice message", url, fileId: id, size: a.size || "" });
+    if (id) seen.add(id);
+    if (url) seenUrl.add(url);
+  });
+  return notes;
+}
+
+function syncCardVoiceFields(card) {
+  const notes = (card.voiceNotes || []).filter(v => v && (v.url || v.fileId));
+  card.voiceNotes = notes;
+  card.voiceNote = notes[0]?.url || null;
+  const ids = notes.map(n => n.fileId).filter(Boolean);
+  if (!card.voiceFileId || !ids.includes(card.voiceFileId)) {
+    card.voiceFileId = ids[0] || null;
+  }
+}
+
 function commentWhen(iso) {
   if (!iso) return "";
   const t = new Date(iso).getTime();
@@ -81,6 +142,22 @@ function commentAuthorLabel(cm) {
   return "Aurum staff";
 }
 
+function commentWasEdited(cm) {
+  if (!cm) return false;
+  if (cm.edited) return true;
+  if (!cm.updatedAt || !cm.createdAt) return false;
+  const created = new Date(cm.createdAt).getTime();
+  const updated = new Date(cm.updatedAt).getTime();
+  if (Number.isNaN(created) || Number.isNaN(updated)) return false;
+  return updated - created > 1000;
+}
+
+function commentDraftText(cm) {
+  const voice = (cm.attachments || []).some(a => a && a.type === "voice");
+  if (voice && cm.text === "Voice message") return "";
+  return cm.text || "";
+}
+
 function mapApiComments(rows) {
   return (rows || []).map(cm => {
     if (cm && typeof cm.text === "string" && cm.body == null) {
@@ -89,6 +166,9 @@ function mapApiComments(rows) {
         authorId: cm.authorId || cm.author_id || null,
         author: cm.author || "Aurum staff",
         time: cm.time || "",
+        createdAt: cm.createdAt || cm.created_at || null,
+        updatedAt: cm.updatedAt || cm.updated_at || null,
+        edited: !!cm.edited,
         text: cm.text,
         attachments: cm.attachments || [],
       };
@@ -98,6 +178,8 @@ function mapApiComments(rows) {
       authorId: cm.author_id || null,
       author: commentAuthorLabel(cm),
       time: cm.time || commentWhen(cm.created_at),
+      createdAt: cm.created_at || null,
+      updatedAt: cm.updated_at || null,
       text: cm.body || "",
       attachments: cm.attachments || [],
     };
@@ -120,9 +202,10 @@ function mapApiFiles(row) {
   const coverId = row.cover_file_id || null;
   const voiceId = row.voice_note_file_id || null;
   const cover = coverId ? files.find(f => f.id === coverId) : null;
-  const voice = voiceId ? files.find(f => f.id === voiceId) : null;
+  const voiceNotes = collectVoiceNotes(files, voiceId);
+  const voiceIds = new Set(voiceNotes.map(v => v.fileId).filter(Boolean));
   const attachments = files
-    .filter(f => f && f.id !== coverId && f.id !== voiceId)
+    .filter(f => f && f.id !== coverId && !voiceIds.has(f.id))
     .map(f => ({
       name: f.filename || f.name || "File",
       type: f.type || fileKind(f.content_type),
@@ -134,8 +217,9 @@ function mapApiFiles(row) {
     attachments,
     coverImage: cover?.url || row.coverImage || row.cover_image || null,
     coverFileId: coverId,
-    voiceNote: voice?.url || row.voiceNote || row.voice_note || null,
-    voiceFileId: voiceId,
+    voiceNotes,
+    voiceNote: voiceNotes[0]?.url || null,
+    voiceFileId: voiceId || voiceNotes[0]?.fileId || null,
   };
 }
 
@@ -193,8 +277,9 @@ function mapApiCardToLocal(row) {
   } else if (row.cover_file_id) {
     local.coverFileId = row.cover_file_id;
   }
-  if (files?.voiceNote) {
-    local.voiceNote = files.voiceNote;
+  if (files) {
+    local.voiceNotes = files.voiceNotes || [];
+    local.voiceNote = files.voiceNote || null;
     local.voiceFileId = files.voiceFileId || null;
   } else if (row.voice_note_file_id) {
     local.voiceFileId = row.voice_note_file_id;
@@ -226,8 +311,15 @@ function applyMappedCard(existing, local) {
   if (placeholder && Array.isArray(existing.activity) && existing.activity.length) next.activity = existing.activity;
   if (!local.coverImage && existing.coverImage) next.coverImage = existing.coverImage;
   if (!local.coverFileId && existing.coverFileId) next.coverFileId = existing.coverFileId;
-  if (!local.voiceNote && existing.voiceNote) next.voiceNote = existing.voiceNote;
-  if (!local.voiceFileId && existing.voiceFileId) next.voiceFileId = existing.voiceFileId;
+  if (Array.isArray(local.voiceNotes)) {
+    next.voiceNotes = local.voiceNotes;
+    next.voiceNote = local.voiceNote || null;
+    next.voiceFileId = local.voiceFileId || null;
+  } else {
+    if (!local.voiceNote && existing.voiceNote) next.voiceNote = existing.voiceNote;
+    if (!local.voiceFileId && existing.voiceFileId) next.voiceFileId = existing.voiceFileId;
+    if (Array.isArray(existing.voiceNotes) && existing.voiceNotes.length) next.voiceNotes = existing.voiceNotes;
+  }
   if (!Number(local.actualHrs) && Number(existing.actualHrs)) next.actualHrs = existing.actualHrs;
   delete next._listsFromApi;
   return next;
@@ -259,6 +351,78 @@ function upsertMappedCard(local) {
   return merged;
 }
 
+// Design Studio (Head of Design) and Designer share one board. Necklace,
+// ring, bridal, and every other design live on it as cards. Production,
+// marketing, events, and repairs stay on their own boards.
+function isDesignStudioRole(role) {
+  const r = (role || (typeof AppState !== "undefined" && AppState.role) || "").toLowerCase();
+  return r === "designer" || r === "hod";
+}
+
+function designStudioExcludedBoard(board) {
+  if (!board) return true;
+  const name = String(board.name || "").trim().toLowerCase();
+  return name === "production floor" || name === "marketing campaigns" || name === "trade shows & events" || name === "repairs & after-sales";
+}
+
+// Every design card, placed in the matching column of the one design board.
+// Display copies keep the real card untouched. A Designer Board mirror is
+// hidden when the original order is already in the list.
+function cardsForDesignStudio(studioBoard) {
+  if (!studioBoard) return [];
+  const boardIds = new Set(
+    (DATA.boards || [])
+      .filter(b => b && !b.archived && !designStudioExcludedBoard(b))
+      .map(b => b.id)
+  );
+  const viewerIsDesigner = ((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase() === "designer";
+  const raw = (DATA.cards || []).filter(c => {
+    if (c.archived || c.hiddenFromDesigner || !boardIds.has(c.boardId)) return false;
+    // Order Confirmed is the end of design. The designer must not keep
+    // seeing the job after it has been handed to production.
+    if (viewerIsDesigner && typeof getBoardColumn === "function" && typeof columnIsAfterOrderConfirm === "function") {
+      const col = getBoardColumn(c.boardId, c.status);
+      const home = typeof getBoard === "function" ? getBoard(c.boardId) : null;
+      if (col && columnIsAfterOrderConfirm(home?.columns, col)) return false;
+    }
+    return true;
+  });
+  const rawIds = new Set(raw.map(c => c.id));
+  const unique = raw.filter(c => {
+    if (c.sourceCardId && rawIds.has(c.sourceCardId)) return false;
+    if (String(c.id).endsWith("-DES")) {
+      const src = c.sourceCardId || String(c.id).slice(0, -4);
+      if (rawIds.has(src)) return false;
+    }
+    return true;
+  });
+  return unique.map(c => {
+    if (c.boardId === studioBoard.id) return c;
+    const realCol = typeof getBoardColumn === "function" ? getBoardColumn(c.boardId, c.status) : null;
+    const norm = typeof normalizeBoardColumnName === "function" ? normalizeBoardColumnName(realCol?.name || "") : "";
+    let match = (studioBoard.columns || []).find(col =>
+      (typeof normalizeBoardColumnName === "function" ? normalizeBoardColumnName(col.name) : col.name) === norm
+    );
+    if (!match && norm && typeof PRODUCTION_TO_CLIENT_PHASE_NAME !== "undefined") {
+      const phase = PRODUCTION_TO_CLIENT_PHASE_NAME[norm];
+      if (phase) {
+        match = (studioBoard.columns || []).find(col =>
+          normalizeBoardColumnName(col.name) === normalizeBoardColumnName(phase)
+        );
+      }
+    }
+    const col = match || studioBoard.columns?.[0];
+    if (!col) return c;
+    return {
+      ...c,
+      boardId: studioBoard.id,
+      status: col.id,
+      _realBoardId: c.boardId,
+      _realStatus: c.status,
+    };
+  });
+}
+
 const Kanban = {
   moveCardUp(cardId) {
   const idx = DATA.cards.findIndex(c => c.id === cardId);
@@ -288,11 +452,10 @@ moveCardDown(cardId) {
     const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
     const prodBoard = (typeof getProductionFloorBoard === "function") ? getProductionFloorBoard() : (DATA.boards || []).find(b => b.name === "Production Floor");
 
-    if (r === "designer") {
-      // Designers always land on Designer Board
-      const current = Kanban.currentBoardId ? DATA.boards.find(b => b.id === Kanban.currentBoardId) : null;
-      const validForDesigner = current && (current.id === designerBoard?.id || current.createdByRole === "designer");
-      if (designerBoard && (Kanban.view !== "board" || !validForDesigner)) {
+    if (r === "designer" || r === "hod") {
+      // Design Studio never sees the all-boards gallery. Necklace, ring,
+      // and every other design open together on the one Designer Board.
+      if (designerBoard) {
         Kanban.view = "board";
         Kanban.currentBoardId = designerBoard.id;
       }
@@ -303,8 +466,8 @@ moveCardDown(cardId) {
         Kanban.currentBoardId = prodBoard.id;
       }
     } else {
-      // For any other role (Sales, Owner, HOD, etc.):
-      // If currentBoardId was left pointing to Designer Board from a previous role, clear it!
+      // Sales, Owner, and the other departments still use the board list.
+      // If currentBoardId was left pointing at the Designer Board, clear it.
       if (designerBoard && Kanban.currentBoardId === designerBoard.id && r !== "hod" && r !== "owner") {
         Kanban.view = "projects";
         Kanban.currentBoardId = null;
@@ -314,8 +477,10 @@ moveCardDown(cardId) {
     if (Kanban.view === "board" && Kanban.currentBoardId) {
       const b = getBoard(Kanban.currentBoardId);
       if (b) {
-        // Defensive check: if role cannot view this board, reset to projects
-        if (r !== "owner" && b.visibleToRoles && !b.visibleToRoles.includes(r)) {
+        // Defensive check: if role cannot view this board, reset to projects.
+        // The Designer Board is the designer's only board, so it always opens.
+        const designerHome = (r === "designer" || r === "hod") && designerBoard && b.id === designerBoard.id;
+        if (!designerHome && r !== "owner" && b.visibleToRoles && !b.visibleToRoles.includes(r)) {
           Kanban.view = "projects";
           Kanban.currentBoardId = null;
           return ProjectsView.render(role);
@@ -327,13 +492,10 @@ moveCardDown(cardId) {
   },
 
   openBoard(boardId) {
-    // Designers are locked to the fixed Designer Board for boards they didn't
-    // create - but a board a designer created themselves should still open.
-    if (typeof AppState !== "undefined" && AppState.role === "designer") {
+    // Design Studio only ever opens the one design board.
+    if (typeof AppState !== "undefined" && isDesignStudioRole(AppState.role)) {
       const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
-      const board = DATA.boards.find(b => b.id === boardId);
-      const isOwn = board && board.createdByRole === "designer";
-      if (designerBoard && !isOwn) boardId = designerBoard.id;
+      if (designerBoard) boardId = designerBoard.id;
     }
     Kanban.view = "board"; 
     Kanban.currentBoardId = boardId;
@@ -343,6 +505,16 @@ moveCardDown(cardId) {
   },
 
   backToProjects() {
+    if (typeof AppState !== "undefined" && isDesignStudioRole(AppState.role)) {
+      const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
+      if (designerBoard) {
+        Kanban.view = "board";
+        Kanban.currentBoardId = designerBoard.id;
+        Kanban.boardSubView = "kanban";
+        AppState.refresh();
+        return;
+      }
+    }
     Kanban.view = "projects";
     Kanban.currentBoardId = null;
     if (typeof AppState !== "undefined" && AppState.role === "client") {
@@ -357,8 +529,8 @@ moveCardDown(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     let boardId = c.boardId;
-    // Designers are locked to the single Designer Board.
-    if (role === "designer") {
+    // Design Studio is locked to the single Designer Board.
+    if (isDesignStudioRole(role)) {
       const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
       if (designerBoard) boardId = designerBoard.id;
     }
@@ -399,6 +571,18 @@ const ProjectsView = {
     // other than owner/sales manage client orders through the Clients section.
     // Owner and Sales need visibility into new order boards clients create.
     const r = (role || "").toLowerCase();
+
+    // Design Studio has no board gallery. Boards opens the one design board,
+    // with necklace, ring, and every other design on it.
+    if (r === "designer" || r === "hod") {
+      const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
+      if (designerBoard) {
+        Kanban.view = "board";
+        Kanban.currentBoardId = designerBoard.id;
+        return BoardView.render(role, designerBoard.id);
+      }
+    }
+
     let boards = DATA.boards.filter(b =>
       !b.archived &&
       (!b.clientId || r === "sales" || r === "owner") &&
@@ -564,6 +748,21 @@ const ProjectsView = {
     AppState.refresh();
   },
 
+  // A card drawn on the one design board may still live on its own order
+  // board. Dropping it here moves that real card into the same-named stage.
+  _designStudioHomeColumn(card, studioColId) {
+    if (!card || !isDesignStudioRole()) return null;
+    const studio = typeof getDesignerBoard === "function" ? getDesignerBoard() : null;
+    if (!studio || Kanban.currentBoardId !== studio.id) return null;
+    const target = getBoardColumn(studio.id, studioColId);
+    const home = getBoard(card.boardId);
+    if (!target || !home) return null;
+    const match = (home.columns || []).find(col =>
+      normalizeBoardColumnName(col.name) === normalizeBoardColumnName(target.name)
+    );
+    return match ? match.id : null;
+  },
+
   moveCardUp(cardId) {
     const card = DATA.cards.find(c => c.id === cardId);
     if (!card) return;
@@ -595,19 +794,20 @@ const ProjectsView = {
     // to a board this role was never meant to see, e.g. Production Floor
     // is Owner/Sales/HOD only; Designer and Accountant are redirected.
     const r = (role || "").toLowerCase();
-    if (r !== "owner" && board.visibleToRoles && !board.visibleToRoles.includes(r)) {
+    const designerBoard = (r === "designer" || r === "hod") && typeof getDesignerBoard === "function" ? getDesignerBoard() : null;
+    const designerHome = !!(designerBoard && board.id === designerBoard.id);
+    if (!designerHome && r !== "owner" && board.visibleToRoles && !board.visibleToRoles.includes(r)) {
       showToast("🔒 You don't have access to this board");
       Kanban.view = "projects";
       Kanban.currentBoardId = null;
       return ProjectsView.render(role);
     }
 
-    let cards = cardsOnBoard(board.id);
+    let cards = designerHome ? cardsForDesignStudio(board) : cardsOnBoard(board.id);
 
-    // Once a design is handed off to Production Floor ("Order Confirmed"
-    // onward), the Designer's involvement with it is over - never show that
-    // card to a Designer, on this board or anywhere else it might be listed.
-    if (role === "designer") {
+    // Production Floor copies are flagged so they never appear in the
+    // designer's list. Every other card on the Designer Board stays visible.
+    if (r === "designer" && !designerHome) {
       cards = cards.filter(c => !c.hiddenFromDesigner);
     }
 
@@ -627,44 +827,30 @@ const ProjectsView = {
     if (f.member) cards = cards.filter(c => (c.assignees || []).includes(f.member));
     if (f.label) cards = cards.filter(c => (c.labels || []).includes(f.label));
 
-    // Designers only see cards assigned to them on the design board
-    const designBoardId = (typeof Session !== "undefined" && Session.designBoardId && Session.designBoardId());
-    if (role === "designer" && board.id === designBoardId) {
-      const ids = (typeof Session !== "undefined" && Session.isPreviewing && Session.isPreviewing() && Session.scopeIds)
-        ? Session.scopeIds()
-        : [(typeof Session !== "undefined" && Session.userId()) || "u5"];
-      cards = cards.filter(c => (c.assignees || []).some(id => ids.includes(id)));
-    }
-
-    const allLabels = [...new Set(DATA.cards.filter(c => c.boardId === board.id).flatMap(c => c.labels || []))];
+    const labelSource = designerHome ? cards : DATA.cards.filter(c => c.boardId === board.id);
+    const allLabels = [...new Set(labelSource.flatMap(c => c.labels || []))];
     const roleId = (role || "").toLowerCase();
-    const canAutomations = roleId === "owner";
     const isClient = roleId === "client";
-    const actionsHtml = `
-          <div class="board-header-actions${canAutomations ? "" : " actions-2"}">
-            <button class="btn-ghost board-header-action" style="color:white;" onclick="BoardView.showMembers()"><span class="bha-icon" aria-hidden="true">👥</span><span class="bha-label">Members</span></button>
-            ${canAutomations ? `<button class="btn-ghost board-header-action" style="color:white;" onclick="BoardView.showAutomations()"><span class="bha-icon" aria-hidden="true">⚡</span><span class="bha-label">Automations</span></button>` : ""}
-            <button class="btn-ghost board-header-action" style="color:white;" onclick="Forms.editBoard('${board.id}')"><span class="bha-icon" aria-hidden="true">⋯</span><span class="bha-label">Settings</span></button>
-          </div>`;
+    Kanban.boardSubView = "kanban";
 
     const html = `
       <div class="board-header" style="background:${BOARD_BACKGROUNDS[board.background] || BOARD_BACKGROUNDS.navy};">
         <div class="board-header-main">
-          <button class="btn-ghost board-back" style="color:white;" onclick="Kanban.backToProjects()"><span aria-hidden="true">←</span><span class="board-back-label">Boards</span></button>
+          ${(r === "designer" || r === "hod") ? "" : `<button class="btn-ghost board-back" style="color:white;" onclick="Kanban.backToProjects()"><span aria-hidden="true">←</span><span class="board-back-label">Boards</span></button>`}
           <h1 class="board-header-title">${board.icon} ${board.name}</h1>
-          ${isClient ? "" : `<button class="board-star ${board.starred ? "starred" : ""}" onclick="ProjectsView.toggleStar('${board.id}')" aria-label="Star board">★</button>`}
+          <div class="board-header-tools">
+            ${isClient ? "" : `<button class="board-star ${board.starred ? "starred" : ""}" onclick="ProjectsView.toggleStar('${board.id}')" aria-label="Star board">★</button>`}
+            <button type="button" class="board-settings" onclick="Forms.editBoard('${board.id}')" aria-label="Board settings" title="Board settings">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+            </button>
+          </div>
         </div>
-        ${actionsHtml}
       </div>
 
       <div class="board-subnav">
-        <div class="board-tabs">
-          <button class="board-tab ${Kanban.boardSubView === 'kanban' ? 'active' : ''}" onclick="BoardView.setSubView('kanban')"><span class="bt-icon" aria-hidden="true">📋</span><span class="bt-label">Board</span></button>
-          <button class="board-tab ${Kanban.boardSubView === 'list' ? 'active' : ''}" onclick="BoardView.setSubView('list')"><span class="bt-icon" aria-hidden="true">☰</span><span class="bt-label">List</span></button>
-          <button class="board-tab ${Kanban.boardSubView === 'calendar' ? 'active' : ''}" onclick="BoardView.setSubView('calendar')"><span class="bt-icon" aria-hidden="true">📅</span><span class="bt-label">Calendar</span></button>
-          <button class="board-tab ${Kanban.boardSubView === 'members' ? 'active' : ''}" onclick="BoardView.setSubView('members')"><span class="bt-icon" aria-hidden="true">👥</span><span class="bt-label">Members</span></button>
-          <button type="button" class="board-tab kanban-zoom-tab ${BoardView.isZoomedIn() ? "active" : ""}" onclick="BoardView.toggleZoom()" title="${BoardView.isZoomedIn() ? "Show more columns" : "See this column larger"}"><span class="bt-icon" aria-hidden="true">${BoardView.isZoomedIn() ? "🔍−" : "🔍+"}</span><span class="bt-label">${BoardView.isZoomedIn() ? "Zoom out" : "Zoom in"}</span></button>
-        </div>
         <div class="board-toolbar">
           <input id="board_search" placeholder="Filter cards..." oninput="BoardView.applyFilter('search', this.value)" value="${f.search}" />
           <select onchange="BoardView.applyFilter('priority', this.value)">
@@ -746,25 +932,41 @@ const ProjectsView = {
   // it's automatically correct after refresh, logout/login, or role switch
   // without any localStorage/session caching.
   ROLE_HIDDEN_PHASE_NAMES: {
-    // Designer doesn't see the client-only handoff phases, nor the
-    // production-floor stages that begin once Order Confirmed is reached -
-    // those are HOD/Production Floor territory, not Designer Board.
-    designer: [
-      "sent to customer", "awaiting confirmation",
-      "cad", "wax model", "casting", "stone setting", "polishing",
-      "quality check", "ready to ship", "shipped", "delivered",
-    ],
-    // Client, Sales, Owner, HOD are intentionally NOT listed here - they
-    // see every phase, matching the corrected requirement (previously
-    // Client had Sent to Customer/Awaiting Confirmation hidden - that was
-    // wrong; Client is the one who moves cards INTO those phases).
+    // Designer work ends at Order Confirmed. Production, shipping, and
+    // delivery belong to the teams that take the order after she confirms.
   },
 
   _normalizePhaseName(name) {
     return (name || "").replace(/[^\p{L}\p{N}\s]/gu, "").trim().toLowerCase();
   },
 
-  isColumnHiddenForRole(col, role) {
+  // Column titles are stored with a leading emoji (🆕 New Design Request).
+  // On the board they read as a numbered step: "1 New Design Request".
+  _plainColumnName(name) {
+    return String(name || "")
+      .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  },
+
+  _columnStepLabel(name, index) {
+    const plain = BoardView._plainColumnName(name);
+    const step = Number(index) + 1;
+    return plain ? `${step} ${plain}` : String(step);
+  },
+
+  isColumnHiddenForRole(col, role, columns) {
+    // Once Queue, CAD, Wax, and the other product steps exist, the old
+    // single Production column is only a leftover. Hide it when it is empty
+    // so the client sees each product step on its own.
+    if (col && BoardView._normalizePhaseName(col.name) === "production" && (columns || []).some(c => BoardView._normalizePhaseName(c.name) === "cad")) {
+      const board = (DATA.boards || []).find(b => (b.columns || []).some(c => c.id === col.id));
+      const occupied = (DATA.cards || []).some(card => card.boardId === board?.id && card.status === col.id && !card.archived);
+      if (!occupied) return true;
+    }
+    if ((role || "").toLowerCase() === "designer" && typeof columnIsAfterOrderConfirm === "function" && columnIsAfterOrderConfirm(columns, col)) {
+      return true;
+    }
     const hidden = BoardView.ROLE_HIDDEN_PHASE_NAMES[role];
     if (!hidden) return false;
     return hidden.includes(BoardView._normalizePhaseName(col.name));
@@ -775,7 +977,7 @@ const ProjectsView = {
     // consistent - a card in a role-hidden phase shouldn't reappear just
     // by switching view mode.
     const hiddenColIds = new Set(
-      board.columns.filter(col => BoardView.isColumnHiddenForRole(col, role)).map(col => col.id)
+      board.columns.filter(col => BoardView.isColumnHiddenForRole(col, role, board.columns)).map(col => col.id)
     );
     if (hiddenColIds.size) cards = cards.filter(c => !hiddenColIds.has(c.status));
     if (Kanban.boardSubView === "list") return BoardView.renderListView(board, cards, role);
@@ -805,7 +1007,15 @@ const ProjectsView = {
     // shouldn't see this phase at all - a card sitting in a hidden column
     // simply won't render anywhere, satisfying "disappears until it
     // reaches a visible phase again" without needing per-card reassignment.
-    const visibleColumns = (board.columns || []).filter(col => !BoardView.isColumnHiddenForRole(col, role));
+    let visibleColumns = (board.columns || []).filter(col => !BoardView.isColumnHiddenForRole(col, role, board.columns));
+    // Order Confirmed is the designer's last step. On Hold and Cancelled
+    // stay available, and the confirm column is placed at the end.
+    if ((role || "").toLowerCase() === "designer" && typeof isOrderConfirmedPhase === "function") {
+      const earlier = [];
+      const confirm = [];
+      visibleColumns.forEach(col => (isOrderConfirmedPhase(col.name) ? confirm : earlier).push(col));
+      visibleColumns = earlier.concat(confirm);
+    }
     const zoomedIn = BoardView.isZoomedIn();
     return `
       <div class="kanban${zoomedIn ? ' kanban-zoomed-in' : ''}" id="kanban_${board.id}">
@@ -819,6 +1029,7 @@ const ProjectsView = {
           <div style="font-size:12px;color:var(--color-text-muted);margin-top:4px;">Add list</div>
         </div>
       </div>
+      <button type="button" class="kanban-zoom-btn" onclick="BoardView.toggleZoom()" aria-label="${zoomedIn ? "Zoom out" : "Zoom in"}" title="${zoomedIn ? "Show more columns" : "See this column larger"}">${zoomedIn ? "🔍−" : "🔍+"}</button>
     `;
   },
 
@@ -849,10 +1060,12 @@ const ProjectsView = {
 
   renderColumn(board, col, idx, cards, role) {
     const isOwner = (role === "owner" || (typeof AppState !== "undefined" && (AppState.role === "owner" || AppState.role === "admin")));
+    const hideBusiness = (role || "").toLowerCase() === "designer";
     const wipBreached = col.wipLimit && cards.length > col.wipLimit;
     const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     const isClientSubUser = !!(board.clientId && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser());
     const canAddCard = !isClientSubUser || Session.hasClientPerm("editor");
+    const stepLabel = escapeHtml(BoardView._columnStepLabel(col.name, idx));
     return `
       <div class="kanban-col" draggable="${coarse ? "false" : "true"}" data-col-id="${col.id}"
            ondragstart="BoardView.colDragStart(event,'${col.id}')"
@@ -860,8 +1073,7 @@ const ProjectsView = {
            ondragleave="this.classList.remove('dragover')"
            ondrop="BoardView.colDrop(event,'${col.id}')">
         <div class="kanban-col-header">
-          <div class="kanban-col-bar" style="background:${col.color}"></div>
-          <div class="kanban-col-name" ondblclick="BoardView.renameColumn('${board.id}','${col.id}')">${col.name}</div>
+          <div class="kanban-col-name" ondblclick="BoardView.renameColumn('${board.id}','${col.id}')">${stepLabel}</div>
           <div class="kanban-col-count ${wipBreached ? 'wip-breached' : ''}" title="${col.wipLimit ? cards.length + '/' + col.wipLimit + ' (WIP limit)' : cards.length + ' cards'}">${cards.length}${col.wipLimit ? '/' + col.wipLimit : ''}</div>
           <button class="kanban-col-menu" onclick="BoardView.showColumnMenu(event,'${board.id}','${col.id}')">⋯</button>
         </div>
@@ -876,10 +1088,10 @@ const ProjectsView = {
                    style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-weight:600;margin-bottom:6px;box-sizing:border-box;"
                    onkeydown="BoardView.composerKey(event,'${col.id}')" />
             
-            <select id="composer_client_${col.id}" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;margin-bottom:6px;background:#fff;color:#0f172a;box-sizing:border-box;">
+            ${hideBusiness ? "" : `<select id="composer_client_${col.id}" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;margin-bottom:6px;background:#fff;color:#0f172a;box-sizing:border-box;">
               <option value="">🏢 Client: Internal / Workshop</option>
               ${(DATA.clients || []).map(cl => `<option value="${cl.id}">👤 ${escapeHtml(cl.name)} (${escapeHtml(cl.code)})</option>`).join("")}
-            </select>
+            </select>`}
 
             <textarea id="composer_desc_${col.id}"
                       rows="2"
@@ -900,7 +1112,8 @@ const ProjectsView = {
               <input id="composer_due_${col.id}"
                      class="composer-due"
                      type="date"
-                     title="Due Date (optional)" />
+                     min="${todayISODate()}"
+                     title="Due date, today or later" />
             </div>
 
             ${voiceCaptureBoxHTML()}
@@ -921,7 +1134,7 @@ const ProjectsView = {
              ondragleave="BoardView.cardDragLeave(event)"
              ondrop="BoardView.cardDrop(event,'${col.id}')">
           ${cards.map(c => BoardView.renderCard(c, role)).join("")}
-          ${cards.length === 0 ? `<div style="color:#bbb;font-size:11px;text-align:center;padding:10px;">Drop cards here</div>` : ""}
+          ${cards.length === 0 ? `<div style="color:#bbb;font-size:11px;text-align:center;padding:10px;">${(role || "").toLowerCase() === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(col.name) ? "Drop a design here to confirm the order. Your work ends at this step." : "Drop cards here"}</div>` : ""}
         </div>
       </div>
     `;
@@ -930,7 +1143,7 @@ const ProjectsView = {
   // ---------- Inline quick-add composer ----------
   openComposer(colId) {
     if (typeof Forms !== "undefined") {
-      Forms._voiceBlob = null;
+      if (Forms.clearPendingVoices) Forms.clearPendingVoices();
       if (Forms.clearPendingFiles) Forms.clearPendingFiles();
     }
     Kanban.composerColId = colId;
@@ -944,7 +1157,10 @@ const ProjectsView = {
   closeComposer(opts) {
     const keepFiles = !!(opts && opts.keepFiles);
     Kanban.composerColId = null;
-    if (!keepFiles && typeof Forms !== "undefined" && Forms.clearPendingFiles) Forms.clearPendingFiles();
+    if (!keepFiles && typeof Forms !== "undefined") {
+      if (Forms.clearPendingVoices) Forms.clearPendingVoices();
+      if (Forms.clearPendingFiles) Forms.clearPendingFiles();
+    }
     AppState.refresh();
   },
 
@@ -975,6 +1191,11 @@ const ProjectsView = {
     const description = descEl ? descEl.value.trim() : "";
     const budget = budgetEl && budgetEl.value ? parseFloat(budgetEl.value) || 0 : 0;
     const dueDate = dueEl && dueEl.value ? dueEl.value : null;
+    if (dueDateIsPast(dueDate)) {
+      showToast("Due date cannot be before today");
+      dueEl?.focus();
+      return;
+    }
     const clientObj = clientId ? (typeof clientById === "function" ? clientById(clientId) : null) : null;
     const clientName = clientObj?.name || "Internal";
 
@@ -1000,11 +1221,12 @@ const ProjectsView = {
         local.budget = budget;
         local.dueDate = dueDate;
         if (local.position == null) local.position = topPositionForColumn(board.id, colId);
-        const voiceBlob = (typeof Forms !== "undefined") ? Forms._voiceBlob : null;
+        const voiceBlobs = (typeof Forms !== "undefined" && Forms.takeVoiceBlobs) ? Forms.takeVoiceBlobs() : [];
         let voiceNote = "";
-        if (voiceBlob && typeof Forms !== "undefined" && Forms._applyVoice) {
+        if (voiceBlobs.length && typeof Forms !== "undefined" && Forms._applyVoices) {
           try {
-            await Forms._applyVoice(local, voiceBlob);
+            const failedVoices = await Forms._applyVoices(local, voiceBlobs);
+            if (failedVoices) voiceNote = " Some voice messages could not be saved.";
           } catch (voiceErr) {
             voiceNote = " Voice note could not be saved.";
           }
@@ -1018,7 +1240,6 @@ const ProjectsView = {
             : ` ${pendingFiles.length} file${pendingFiles.length === 1 ? "" : "s"} attached.`;
           Forms.clearPendingFiles();
         }
-        if (typeof Forms !== "undefined") Forms._voiceBlob = null;
         DATA.cards.push(local);
         showToast(`✓ ${row.code || "Card"} saved${voiceNote}${fileNote}`);
         Kanban.composerColId = null;
@@ -1026,14 +1247,19 @@ const ProjectsView = {
         return;
       } catch (e) {
         showToast("✗ Could not save card: " + e.message);
+        if (e.status === 401 && window.Auth?.showLogin) Auth.showLogin();
         return;
       }
     }
 
     // PROTOTYPE MODE - in-memory only
-    const voiceBlob = (typeof Forms !== "undefined") ? Forms._voiceBlob : null;
+    const voiceBlobs = (typeof Forms !== "undefined" && Forms.takeVoiceBlobs) ? Forms.takeVoiceBlobs() : [];
+    const voiceNotes = voiceBlobs.map((blob, i) => ({
+      name: "Voice " + (i + 1),
+      url: URL.createObjectURL(blob),
+      fileId: null,
+    }));
     const pendingFiles = (typeof Forms !== "undefined" && Forms._pendingAttachments) ? Forms._pendingAttachments.slice() : [];
-    if (typeof Forms !== "undefined") Forms._voiceBlob = null;
     const prefix = (board.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const card = {
       id: prefix + "-" + (500 + DATA.cards.length),
@@ -1044,7 +1270,8 @@ const ProjectsView = {
       estimateHrs: 0, comments: [], attachments: [], checklists: [], watchers: [], archived: false,
       activity: [{ time: "just now", text: "Card created" }],
       position: topPositionForColumn(board.id, colId),
-      voiceNote: voiceBlob ? URL.createObjectURL(voiceBlob) : null,
+      voiceNotes,
+      voiceNote: voiceNotes[0]?.url || null,
     };
     if (typeof Forms !== "undefined" && Forms._applyAttachments) {
       await Forms._applyAttachments(card, pendingFiles);
@@ -1072,12 +1299,16 @@ const ProjectsView = {
     const checklistDone = c.checklist?.done ?? (c.checklists ? c.checklists.flatMap(x => x.items||[]).filter(i => i.done).length : 0);
     const checklistTotal = c.checklist?.total ?? (c.checklists ? c.checklists.flatMap(x => x.items||[]).length : 0);
     const commentsCount = c.comments?.length ?? 0;
-    const hasVoiceNote = !!c.voiceNote || (c.attachments || []).some(a => a.type === "voice");
+    const voiceCount = cardVoiceList(c).length;
+    const hasVoiceNote = voiceCount > 0;
 
     const jewelleryIcon = c.icon || "💍";
 
+    const hideBusiness = (role || "").toLowerCase() === "designer";
     const clientObj = c.clientId ? (typeof clientById === "function" ? clientById(c.clientId) : null) : null;
-    const clientDisplayName = clientObj?.name || (c.clientName && c.clientName !== "Internal" ? c.clientName : (c.clientId ? (typeof clientLabel === "function" ? clientLabel(c.clientId) : "Client") : "Internal"));
+    const clientDisplayName = hideBusiness
+      ? ""
+      : (clientObj?.name || (c.clientName && c.clientName !== "Internal" ? c.clientName : (c.clientId ? (typeof clientLabel === "function" ? clientLabel(c.clientId) : "Client") : "Internal")));
     const isInternal = !clientObj && (!c.clientId || c.clientName === "Internal");
 
     const specs = [];
@@ -1167,6 +1398,7 @@ const ProjectsView = {
               ">
                 ${esc(c.title || "Untitled Card")}
               </div>
+              ${c._realBoardId ? `<div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">${esc((typeof getBoard === "function" && getBoard(c._realBoardId)?.name) || "")}</div>` : ""}
               ${c.description && c.description.trim() !== (c.title || '').trim() ? `
                 <div style="
                   font-size:12px;
@@ -1231,7 +1463,7 @@ const ProjectsView = {
               ` : ""}
 
               ${hasVoiceNote ? `
-                <span onclick="event.stopPropagation(); BoardView.playVoice('${c.id}', 0)" title="Play voice note" style="cursor:pointer;color:var(--color-primary);font-weight:700;">▶ 🎤</span>
+                <span onclick="event.stopPropagation(); BoardView.playCardVoice('${c.id}', 0)" title="${voiceCount === 1 ? "Play voice message" : voiceCount + " voice messages"}" style="cursor:pointer;color:var(--color-primary);font-weight:700;">▶ 🎤${voiceCount > 1 ? " " + voiceCount : ""}</span>
               ` : ""}
             </div>
 
@@ -1275,7 +1507,7 @@ const ProjectsView = {
                   <div style="font-size:22px;">${c.icon}</div>
                   <div>
                     <strong>${c.title}</strong>
-                    <div style="font-size:11px;color:var(--color-text-muted);">${c.id} · ${c.clientName}</div>
+                    <div style="font-size:11px;color:var(--color-text-muted);">${c.id}${(role || "").toLowerCase() === "designer" ? "" : ` · ${c.clientName}`}</div>
                   </div>
                 </div>
               </td>
@@ -1336,7 +1568,7 @@ const ProjectsView = {
               <div style="display:flex;gap:10px;padding:6px 0;cursor:pointer;" onclick="BoardView.openCardDetail('${escapeHtml(c.id)}','${role}')">
                 <span style="font-size:18px;">${c.icon || "💍"}</span>
                 <span style="flex:1;"><strong>${escapeHtml(c.id)}</strong> · ${escapeHtml(c.title)}</span>
-                <span style="font-size:11px;color:var(--color-text-muted);">${escapeHtml(c.clientName || 'Internal')}</span>
+                ${(role || "").toLowerCase() === "designer" ? "" : `<span style="font-size:11px;color:var(--color-text-muted);">${escapeHtml(c.clientName || 'Internal')}</span>`}
                 ${((role === "owner" || (typeof AppState !== "undefined" && AppState.role === "owner")) && (c.budget > 0 || c.finalPrice > 0)) ? `<span style="font-weight:800;color:#0f172a;font-size:12px;">💰 ${inr(c.budget || c.finalPrice)}</span>` : ''}
               </div>
             `).join("")}
@@ -1666,9 +1898,13 @@ const ProjectsView = {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     if (c.boardId !== Kanban.currentBoardId) {
-      showToast("This order is managed on its working board - open it from there to change its stage.");
-      AppState.refresh();
-      return;
+      const homeColId = BoardView._designStudioHomeColumn(c, colId);
+      if (!homeColId) {
+        showToast("This order is managed on its working board - open it from there to change its stage.");
+        AppState.refresh();
+        return;
+      }
+      colId = homeColId;
     }
     const dropIndex = forcedIndex == null ? BoardView._dropIndex(colId, e.clientY, cardId) : forcedIndex;
     if (c.status === colId) {
@@ -1676,6 +1912,12 @@ const ProjectsView = {
       return;
     }
     const col = getBoardColumn(c.boardId, colId);
+    const viewerRole = (typeof AppState !== "undefined" && AppState.role || "").toLowerCase();
+    if (viewerRole === "designer" && typeof columnIsAfterOrderConfirm === "function" && columnIsAfterOrderConfirm(getBoard(c.boardId)?.columns, col)) {
+      showToast("Your work ends when the order is confirmed");
+      AppState.refresh();
+      return;
+    }
     if (col?.name === "Design" && !Session.can("move_to_design")) {
   showToast("Permission denied");
   return;
@@ -1739,6 +1981,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         activityText: `Moved to ${col?.name}`,
       });
     }
+    if (typeof maybeHandOffConfirmedOrder === "function") {
+      maybeHandOffConfirmedOrder(c, col);
+    }
 
     // Notify the client by email that their order moved to the next phase.
     if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
@@ -1747,7 +1992,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (typeof announceCardMoved === "function") {
       announceCardMoved(c, c.boardId, previousStatus, c.boardId, colId);
     }
-    showToast(`✓ Moved to ${col?.name}`);
+    const designerConfirmed = viewerRole === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(col?.name);
+    showToast(designerConfirmed ? "Order confirmed. Your design work is complete." : `✓ Moved to ${col?.name}`);
     await BoardView._applyColumnOrder(c, colId, dropIndex, { fromColumn: previousStatus });
   },
 
@@ -2572,6 +2818,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (BoardView._suppressClick) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
+    if (BoardView._editingComment && BoardView._editingComment.cardId !== cardId) {
+      BoardView._editingComment = null;
+    }
     const board = getBoard(c.boardId);
     const col = getBoardColumn(c.boardId, c.status);
     const isOwner = role === "owner";
@@ -2609,8 +2858,13 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       return `<div class="kcard-avatar" style="background:${userColorForView(uid)};opacity:0.7;width:24px;height:24px;font-size:10px;" title="Watching: ${userTooltip(uid)}">${userInitialsForView(uid)}</div>`;
     }).join("");
 
-    // Status dropdown - all columns on this board
-    const statusOpts = board.columns.map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${co.name}</option>`).join("");
+    // Status dropdown. A designer confirms the order and stops there, so
+    // production, shipping, and delivery are not offered.
+    const statusColumns = ((role || "").toLowerCase() === "designer" && typeof designerSelectableColumns === "function"
+      ? designerSelectableColumns(board.columns, c.status)
+      : board.columns
+    ).filter(co => co.id === c.status || !BoardView.isColumnHiddenForRole(co, role, board.columns));
+    const statusOpts = statusColumns.map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${BoardView._columnStepLabel(co.name, (board.columns || []).indexOf(co))}</option>`).join("");
     const myWatchId = (typeof Session !== "undefined" && Session.userId) ? Session.userId() : "";
     const watchingThis = !!(myWatchId && (c.watchers || []).includes(myWatchId));
 
@@ -2618,9 +2872,15 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       <div class="modal-header card-detail-header">
         <div class="card-detail-head">
           <div class="card-detail-title-row">
-            <h2 class="modal-title" id="cardDetailTitle_${c.id}">${c.title}</h2>
+            <h2 class="modal-title${canEdit ? " card-title-editable" : ""}" id="cardDetailTitle_${c.id}"${canEdit ? ` title="Click to rename" onclick="BoardView.editCardTitle('${c.id}')"` : ""}>${escapeHtml(c.title || "")}</h2>
             ${c.archived ? '<span class="status-pill status-hold">ARCHIVED</span>' : ''}
-            ${canEdit ? `<button class="btn card-title-edit" title="Edit title" onclick="BoardView.editCardTitle('${c.id}')">✏️ Edit</button>` : ''}
+            ${canEdit ? `
+              <div class="card-title-menu-wrap">
+                <button type="button" class="card-title-menu-btn" title="Card options" aria-label="Card options" aria-haspopup="menu" onclick="event.stopPropagation(); BoardView.toggleCardMenu('${c.id}')"><span class="card-title-dots" aria-hidden="true"></span></button>
+                <div id="cardMenu_${c.id}" class="card-title-menu" role="menu" hidden>
+                  <button type="button" class="card-title-menu-item card-title-menu-item-danger" role="menuitem" onclick="BoardView.deleteCard('${c.id}')">Remove card</button>
+                </div>
+              </div>` : ""}
           </div>
         </div>
         <button class="modal-close" onclick="closeModal()">×</button>
@@ -2646,6 +2906,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               <select ${ro} class="card-field" onchange="BoardView.changeCardStatus('${c.id}',this.value)" style="font-weight:600;color:${col?.color};">
                 ${statusOpts}
               </select>
+              ${(role === "client" || (typeof AppState !== "undefined" && AppState.role === "client")) && typeof ClientPortal !== "undefined" && ClientPortal.productTracker ? ClientPortal.productTracker(c) : ""}
             </div>
 
             <div class="detail-section" id="descSection_${c.id}">
@@ -2678,7 +2939,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                     ["Width", c.orderDetails.width],
                     ["Ring Size", c.orderDetails.ringSize],
                     ["Grill Type", c.orderDetails.grillType],
-                  ].filter(([, v]) => v).map(([label, v]) => `
+                  ].filter(([label, v]) => v && !((role || "").toLowerCase() === "designer" && /sales|affiliate/i.test(label))).map(([label, v]) => `
                     <div>
                       <div style="font-size:10px;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:0.4px;">${label}</div>
                       <div style="font-size:13px;font-weight:600;">${escapeHtml(String(v))}</div>
@@ -2740,7 +3001,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                 <span class="label">Due date</span>
                 <span class="value">
                   ${canEdit
-                    ? `<input class="card-field" type="date" value="${c.dueDate || ""}" onchange="BoardView.saveDueDate('${c.id}', this.value)" />`
+                    ? `<input class="card-field" type="date" min="${todayISODate()}" value="${c.dueDate || ""}" onchange="BoardView.saveDueDate('${c.id}', this.value)" />`
                     : (fmtDate(c.dueDate) || "-")}
                 </span>
               </div>
@@ -2788,13 +3049,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               </div>
               <div class="detail-row">
                 <span class="label">Voice</span>
-                <span class="value" id="cardVoice_${c.id}" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                  ${canEdit ? `<button type="button" class="btn btn-sm" onclick="BoardView.recordCardVoice('${c.id}')">🎤 ${c.voiceNote ? "Re-record" : "Record"}</button>` : ""}
-                  ${c.voiceNote
-                    ? `<button type="button" class="btn btn-sm" onclick="BoardView.playCardVoice('${c.id}')">▶ Play</button>`
-                    : `<span style="font-size:12px;color:var(--color-text-muted);">No recording</span>`}
-                  ${canEdit && c.voiceNote ? `<button type="button" class="btn btn-sm" onclick="BoardView.removeCardVoice('${c.id}')">Remove</button>` : ""}
-                </span>
+                ${BoardView._voiceSectionHTML(c, canEdit)}
               </div>
               ${isOwner ? `
               <div class="detail-row owner-only">
@@ -2821,27 +3076,44 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
             <div style="min-width:0;">
               <h4>💬 Comments (${(c.comments || []).length})</h4>
               <div class="comment-list" style="max-height:260px;overflow-y:auto;padding-right:4px;">
-                ${(c.comments || []).map((cm, i) => `
+                ${(c.comments || []).map((cm, i) => {
+                  const editing = BoardView._editingComment && BoardView._editingComment.cardId === c.id && BoardView._editingComment.index === i;
+                  const canModify = BoardView._canDeleteComment(cm);
+                  return `
                   <div class="comment">
                     <div class="comment-top">
                       <div>
                         <span class="comment-author">${BoardView._authorLabel(cm.author)}</span>
                         <span class="comment-time">${cm.time}</span>
+                        ${commentWasEdited(cm) ? `<span class="comment-edited">edited</span>` : ""}
                       </div>
-                      ${BoardView._canDeleteComment(cm) ? `<button type="button" class="comment-delete" title="Remove this comment" onclick="BoardView.deleteComment('${c.id}', ${i})">Delete</button>` : ""}
+                      ${canModify && !editing ? `<div class="comment-actions">
+                        <button type="button" class="comment-edit" title="Edit this comment" onclick="BoardView.startEditComment('${c.id}', ${i})">Edit</button>
+                        <button type="button" class="comment-delete" title="Remove this comment" onclick="BoardView.deleteComment('${c.id}', ${i})">Delete</button>
+                      </div>` : ""}
                     </div>
-                    <div style="margin-top:4px;">${BoardView._renderCommentText(cm.text)}</div>
+                    ${editing ? `
+                      <div class="comment-edit-form">
+                        <textarea id="editComment_${c.id}_${i}" class="comment-edit-box" rows="3"
+                          onkeydown="BoardView.onEditCommentKeydown(event,'${c.id}',${i})">${escapeHtml(commentDraftText(cm))}</textarea>
+                        <div class="comment-edit-actions">
+                          <button type="button" class="btn btn-sm btn-primary" onclick="BoardView.saveEditComment('${c.id}', ${i})">Save</button>
+                          <button type="button" class="btn btn-sm" onclick="BoardView.cancelEditComment()">Cancel</button>
+                        </div>
+                      </div>
+                    ` : `<div style="margin-top:4px;">${BoardView._renderCommentText(commentDraftText(cm))}</div>`}
                     ${(cm.attachments || []).length ? `
-                      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+                      <div class="comment-attachments">
                         ${cm.attachments.map(a => a.type === "image"
                           ? `<img src="${a.dataUrl || a.url}" style="width:56px;height:56px;border-radius:6px;object-fit:cover;cursor:pointer;" onclick="BoardView.previewImage('${a.dataUrl || a.url}','${escapeHtml(a.name)}')" />`
                           : a.type === "voice"
-                            ? `<span class="btn btn-sm" style="cursor:default;">🎤 ${escapeHtml(a.name)}</span>`
+                            ? BoardView._commentAudioHtml(a)
                             : `<a class="btn btn-sm" href="${a.dataUrl || a.url}" download="${escapeHtml(a.name)}">📎 ${escapeHtml(a.name)}</a>`
                         ).join("")}
                       </div>
                     ` : ""}
-                  </div>`).join("")}
+                  </div>`;
+                }).join("")}
               </div>
             </div>
 
@@ -2937,7 +3209,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               <div class="card-comment-tool-wrap align-end">
                 <button type="button" class="card-comment-tool" title="Comment help" onmousedown="event.preventDefault()" onclick="BoardView.toggleCommentMenu('${c.id}','help')">?</button>
                 <div class="card-comment-menu card-comment-help" data-menu="help" hidden>
-                  Select text, then use Bold, Italic, or Strikethrough. Use the list menu for bullets. Type @ to mention someone, or use + to insert a link. The paperclip attaches a file.
+                  Select text, then use Bold, Italic, or Strikethrough. Use the list menu for bullets. Type @ to mention someone, or use + to insert a link. The paperclip attaches a file. Audio records a voice message that plays in the comment.
                 </div>
               </div>
             </div>
@@ -2958,6 +3230,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               <input id="commentWatch_${c.id}" type="checkbox" ${watchingThis ? "checked" : ""} onchange="BoardView.setCommentWatch('${c.id}', this.checked)" />
               Watch
             </label>
+            <button type="button" class="btn card-comment-audio" id="commentAudio_${c.id}" title="Record a voice message" onclick="BoardView.recordCommentAudio('${c.id}')">🎤 Audio</button>
           </div>
         </div>
       </div>
@@ -2994,25 +3267,34 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     `;
   },
 
+  _voiceSectionHTML(c, canEdit) {
+    const notes = cardVoiceList(c);
+    const rows = notes.map((v, i) => `
+      <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <span style="font-size:12px;">🎤 ${escapeHtml(v.name || ("Voice " + (i + 1)))}</span>
+        <button type="button" class="btn btn-sm" onclick="BoardView.playCardVoice('${c.id}', ${i})">▶ Play</button>
+        ${canEdit ? `<button type="button" class="btn btn-sm" onclick="BoardView.removeCardVoice('${c.id}', ${i})">Remove</button>` : ""}
+      </span>`).join("");
+    return `
+      <span class="value" id="cardVoice_${c.id}" style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;">
+        <span id="cardVoiceList_${c.id}" style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;">
+          ${rows || `<span style="font-size:12px;color:var(--color-text-muted);">No recording</span>`}
+        </span>
+        ${canEdit ? `<span id="cardVoiceActions_${c.id}"><button type="button" class="btn btn-sm" onclick="BoardView.recordCardVoice('${c.id}')">🎤 Add voice</button></span>` : ""}
+      </span>`;
+  },
+
   renderAttachments(c) {
-    const attachments = [...(c.attachments || [])];
-    const hasInlineVoice = !!c.voiceNote && !attachments.some(a => a.type === "voice");
-    if (hasInlineVoice) {
-      attachments.unshift({
-        name: "Voice instructions",
-        type: "voice",
-        size: "0:48",
-        dataUrl: c.voiceNote,
-      });
-    }
-    const voiceOffset = hasInlineVoice ? 1 : 0;
+    const attachments = (c.attachments || [])
+      .map((a, sourceIndex) => ({ a, sourceIndex }))
+      .filter(({ a }) => a.type !== "voice");
     return `
       <div class="detail-section">
         <div class="att-section-head">
           <h4>📎 Attachments (${attachments.length})</h4>
           <button type="button" class="btn btn-sm" onclick="BoardView.addAttachment('${c.id}')">📎 Attach files</button>
         </div>
-        ${attachments.length === 0 ? '<div style="font-size:12px;color:var(--color-text-muted);">No attachments yet.</div>' : attachments.map((a, i) => {
+        ${attachments.length === 0 ? '<div style="font-size:12px;color:var(--color-text-muted);">No attachments yet.</div>' : attachments.map(({ a, sourceIndex }, i) => {
           const url = a.dataUrl || a.url || a.fileUrl || null;
           const isImage = a.type === "image" && url;
           const isCover = isImage && c.coverImage && url === c.coverImage;
@@ -3041,8 +3323,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               ${isImage ? (isCover
                 ? `<button class="btn btn-sm" onclick="BoardView.removeCardCoverOnly('${c.id}')" title="Remove as card cover">🚫 Remove cover</button>`
                 : `<button class="btn btn-sm" onclick="BoardView.makeCover('${c.id}','${url}')" title="Make this image the card cover">🖼 Make cover</button>`) : ""}
-              ${isImage ? `<button class="btn btn-sm" onclick="BoardView.replaceAttachment('${c.id}',${i - voiceOffset})">🔁 Replace</button>` : ""}
-              <button class="btn btn-sm" style="color:#b91c1c;" onclick="BoardView.deleteAttachment('${c.id}', ${i - voiceOffset})">Remove</button>
+              ${isImage ? `<button class="btn btn-sm" onclick="BoardView.replaceAttachment('${c.id}',${sourceIndex})">🔁 Replace</button>` : ""}
+              <button class="btn btn-sm" style="color:#b91c1c;" onclick="BoardView.deleteAttachment('${c.id}', ${sourceIndex})">Remove</button>
               ${url ? `<button class="btn btn-sm" onclick="event.stopPropagation(); BoardView.toggleAttachmentMenu('${c.id}', ${i})" title="More">⋮</button>` : ""}
             </div>
             ${url ? `
@@ -3058,7 +3340,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                 <button class="attachment-menu-item" onclick="BoardView.shareAttachment('${url}','${escapeHtml(a.name)}')">📤 Share file</button>
                 <button class="attachment-menu-item" onclick="BoardView.shareAttachmentLink('${url}')">🔗 Share link</button>
                 <button class="attachment-menu-item" onclick="BoardView.commentOnAttachment('${c.id}','${escapeHtml(a.name)}')">💬 Add comment</button>
-                <button class="attachment-menu-item attachment-menu-item-danger" onclick="BoardView.deleteAttachment('${c.id}', ${i - voiceOffset})">🗑 Delete</button>
+                <button class="attachment-menu-item attachment-menu-item-danger" onclick="BoardView.deleteAttachment('${c.id}', ${sourceIndex})">🗑 Delete</button>
               </div>
             ` : ""}
           </div>
@@ -3098,45 +3380,86 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (overlay) overlay.hidden = true;
   },
 
+  toggleCardMenu(cardId) {
+    const menu = document.getElementById(`cardMenu_${cardId}`);
+    if (!menu) return;
+    const willOpen = menu.hidden;
+    document.querySelectorAll(".card-title-menu").forEach(el => { el.hidden = true; });
+    menu.hidden = !willOpen;
+  },
+
+  closeCardMenu() {
+    document.querySelectorAll(".card-title-menu").forEach(el => { el.hidden = true; });
+  },
+
   editCardTitle(cardId) {
+    if (!BoardView.canEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     const titleEl = document.getElementById(`cardDetailTitle_${c.id}`);
-    if (!titleEl) return;
+    if (!titleEl || titleEl.querySelector("input")) return;
+    BoardView.closeCardMenu();
     const currentTitle = c.title || "";
-    titleEl.innerHTML = `
-      <div style="display:flex;gap:6px;align-items:center;width:100%;max-width:440px;" onclick="event.stopPropagation()">
-        <input id="editTitleInput_${c.id}" value="${escapeHtml(currentTitle)}" style="font-size:16px;font-weight:700;padding:4px 8px;border-radius:6px;border:1px solid var(--color-primary);width:100%;" onkeydown="if(event.key==='Enter')BoardView.saveCardTitle('${c.id}'); if(event.key==='Escape')BoardView.cancelEditCardTitle('${c.id}');" />
-        <button class="btn btn-sm btn-primary" onclick="BoardView.saveCardTitle('${c.id}')">Save</button>
-        <button class="btn btn-sm btn-ghost" onclick="BoardView.cancelEditCardTitle('${c.id}')">✕</button>
-      </div>
-    `;
-    setTimeout(() => {
-      const inp = document.getElementById(`editTitleInput_${c.id}`);
-      if (inp) { inp.focus(); inp.select(); }
-    }, 50);
+    titleEl.classList.add("is-editing");
+    titleEl.innerHTML = `<input id="editTitleInput_${c.id}" class="card-title-input" value="${escapeHtml(currentTitle)}" onclick="event.stopPropagation()" onkeydown="BoardView.cardTitleKeydown(event,'${c.id}')" onblur="BoardView.saveCardTitle('${c.id}')" />`;
+    const inp = document.getElementById(`editTitleInput_${c.id}`);
+    if (inp) { inp.focus(); inp.select(); }
+  },
+
+  cardTitleKeydown(event, cardId) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.currentTarget.blur();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.currentTarget.dataset.skipSave = "1";
+      BoardView.cancelEditCardTitle(cardId);
+    }
+  },
+
+  _setBoardCardTitle(cardId, title) {
+    document.querySelectorAll(`.kcard[data-card-id="${cardId}"] .kcard-title`).forEach(el => {
+      el.textContent = title;
+    });
   },
 
   cancelEditCardTitle(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     const titleEl = document.getElementById(`cardDetailTitle_${c.id}`);
-    if (titleEl) titleEl.textContent = c.title || "";
+    if (!titleEl) return;
+    const inp = titleEl.querySelector("input");
+    if (inp) inp.dataset.skipSave = "1";
+    titleEl.classList.remove("is-editing");
+    titleEl.textContent = c.title || "";
   },
 
   async saveCardTitle(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
+    const titleEl = document.getElementById(`cardDetailTitle_${c.id}`);
     const inp = document.getElementById(`editTitleInput_${c.id}`);
-    const newTitle = inp ? inp.value.trim() : "";
+    if (!inp || inp.dataset.skipSave === "1" || inp.dataset.saving === "1") return;
+    const newTitle = inp.value.trim();
     if (!newTitle) {
+      inp.dataset.skipSave = "1";
       showToast("Card title cannot be empty");
+      BoardView.cancelEditCardTitle(cardId);
       return;
     }
+    if (newTitle === (c.title || "")) {
+      inp.dataset.skipSave = "1";
+      BoardView.cancelEditCardTitle(cardId);
+      return;
+    }
+    inp.dataset.saving = "1";
     const oldTitle = c.title;
     c.title = newTitle;
-    const titleEl = document.getElementById(`cardDetailTitle_${c.id}`);
-    if (titleEl) titleEl.textContent = newTitle;
+    if (titleEl) {
+      titleEl.classList.remove("is-editing");
+      titleEl.textContent = newTitle;
+    }
+    BoardView._setBoardCardTitle(c.id, newTitle);
 
     if (window.__AURUM_LIVE__ && window.API && c.dbId) {
       try {
@@ -3145,14 +3468,12 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       } catch (err) {
         c.title = oldTitle;
         if (titleEl) titleEl.textContent = oldTitle;
+        BoardView._setBoardCardTitle(c.id, oldTitle);
         showToast("✗ Failed to update title: " + err.message);
       }
     } else {
       showToast("✓ Title updated");
     }
-    // Also update card on board if visible
-    const boardCardTitle = document.querySelector(`[data-card-id="${c.id}"] strong`);
-    if (boardCardTitle) boardCardTitle.textContent = newTitle;
   },
 
   // "Make cover" - set this attachment image as the card's main cover photo.
@@ -3320,10 +3641,23 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         card.coverFileId = null;
         changed = true;
       }
-      if ((fileId && card.voiceFileId && card.voiceFileId === fileId) || (url && card.voiceNote === url)) {
-        card.voiceNote = null;
-        card.voiceFileId = null;
-        changed = true;
+      if (Array.isArray(card.voiceNotes) || card.voiceNote || (card.attachments || []).some(a => a && a.type === "voice")) {
+        const priorId = card.voiceFileId || null;
+        const notes = (Array.isArray(card.voiceNotes) && card.voiceNotes.length)
+          ? card.voiceNotes.slice()
+          : cardVoiceList(card);
+        const nextNotes = notes.filter(v => {
+          if (fileId && v.fileId && v.fileId === fileId) return false;
+          const vUrl = v.url || v.dataUrl || null;
+          if (url && vUrl && vUrl === url) return false;
+          return true;
+        });
+        if (nextNotes.length !== notes.length) {
+          card.voiceNotes = nextNotes;
+          card.voiceFileId = priorId;
+          syncCardVoiceFields(card);
+          changed = true;
+        }
       }
       if (changed && typeof persistClientCardMedia === "function") persistClientCardMedia(card);
     });
@@ -3333,14 +3667,10 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
 
-    // The inline "Voice instructions" row is not a real attachments[] entry.
-    // Index -1 used to splice the last image instead of the voice note.
+    // Voice messages live on the card's voice list. Index -1 is the older
+    // single-note remove path.
     if (idx < 0) {
-      if (c.voiceFileId && !(await BoardView._deleteStoredFile(c.voiceFileId))) return;
-      BoardView._forgetAttachment({ fileId: c.voiceFileId, url: c.voiceNote });
-      showToast("✓ Attachment removed");
-      BoardView.openCardDetail(cardId, AppState.role);
-      AppState.refresh();
+      BoardView.removeCardVoice(cardId, 0);
       return;
     }
 
@@ -3487,12 +3817,14 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   cardPDF(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
-    const isOwner = ((AppState.role || (typeof Session !== "undefined" && Session.roleId && Session.roleId()) || "owner").toLowerCase() === "owner");
+    const roleNow = (AppState.role || (typeof Session !== "undefined" && Session.roleId && Session.roleId()) || "owner").toLowerCase();
+    const isOwner = roleNow === "owner";
+    const hideBusiness = roleNow === "designer";
     const board = getBoard(c.boardId);
     const col = getBoardColumn(c.boardId, c.status);
     Exporter.print(c.id, `
       <h1>${escapeHtml(c.title)} <span class="pill">${col?.name || ""}</span></h1>
-      <div class="muted">${c.id} · ${board?.name || ""} · ${clientLabel(c.clientId) || c.clientName || "Internal"}</div>
+      <div class="muted">${c.id} · ${board?.name || ""}${hideBusiness ? "" : ` · ${clientLabel(c.clientId) || c.clientName || "Internal"}`}</div>
       <h2>Details</h2>
       <table>
         <tr><th>Priority</th><td>${c.priority}</td></tr>
@@ -3515,10 +3847,16 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   async changeCardStatus(cardId, newStatus) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
+    const col = getBoardColumn(c.boardId, newStatus);
+    const viewerRole = (AppState.role || "").toLowerCase();
+    if (viewerRole === "designer" && typeof columnIsAfterOrderConfirm === "function" && columnIsAfterOrderConfirm(getBoard(c.boardId)?.columns, col)) {
+      showToast("Your work ends when the order is confirmed");
+      BoardView.openCardDetail(cardId, AppState.role);
+      return;
+    }
     const previousStatus = c.status;
     const previousBoardId = c.boardId;
     c.status = newStatus;
-    const col = getBoardColumn(c.boardId, newStatus);
     c.activity = c.activity || [];
     c.activity.unshift({ time: "just now", text: `Status changed to ${col?.name}` });
     if (isLiveMode() && c.dbId && isUuid(newStatus)) {
@@ -3530,6 +3868,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         activityText: `Status changed to ${col?.name}`,
       });
     }
+    if (typeof maybeHandOffConfirmedOrder === "function") {
+      maybeHandOffConfirmedOrder(c, col);
+    }
     // Notify the client by email that their order moved to the next phase.
     if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
       notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
@@ -3537,7 +3878,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     if (typeof announceCardMoved === "function") {
       announceCardMoved(c, previousBoardId, previousStatus, c.boardId, newStatus);
     }
-    showToast(`✓ Moved to ${col?.name}`);
+    const designerConfirmed = viewerRole === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(col?.name);
+    showToast(designerConfirmed ? "Order confirmed. Your design work is complete." : `✓ Moved to ${col?.name}`);
     BoardView.openCardDetail(cardId, AppState.role);
   },
   // ---------- Edit permission + central persist/activity ----------
@@ -3573,6 +3915,12 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 
   // Field-level savers (called from inline inputs)
   saveDueDate(cardId, val) {
+    const current = DATA.cards.find(x => x.id === cardId);
+    if (dueDateIsPast(val) && val !== (current && current.dueDate)) {
+      showToast("Due date cannot be before today");
+      BoardView.openCardDetail(cardId, AppState.role);
+      return;
+    }
     BoardView.applyEdit(cardId, { dueDate: val || null }, { due_date: val || null }, val ? "Due date set to " + fmtDate(val) : "Due date cleared");
   },
   savePriority(cardId, val) {
@@ -3624,7 +3972,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       };
       BoardView._cardVoice = { cardId, recorder };
       recorder.start();
-      const box = document.getElementById("cardVoice_" + cardId);
+      const box = document.getElementById("cardVoiceActions_" + cardId);
       if (box) {
         box.innerHTML = `<button type="button" class="btn btn-sm btn-primary" onclick="BoardView.recordCardVoice('${cardId}')">⏹ Stop</button><span style="font-size:12px;color:var(--color-text-soft);">Recording…</span>`;
       }
@@ -3635,11 +3983,14 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 
   async _saveCardVoice(c, cardId, blob) {
     const preview = URL.createObjectURL(blob);
-    c.voiceNote = preview;
-    showToast("Saving voice note…");
+    const notes = cardVoiceList(c).slice();
+    const entry = { name: "Voice " + (notes.length + 1), url: preview, fileId: null };
+    notes.push(entry);
+    c.voiceNotes = notes;
+    syncCardVoiceFields(c);
+    showToast("Saving voice message…");
     try {
       if (window.__AURUM_LIVE__ && window.API?.files?.upload && c.dbId && typeof voiceNoteFile === "function") {
-        const previousId = c.voiceFileId || null;
         const uploaded = await API.files.upload({
           file: voiceNoteFile(blob, c.dbId),
           ownerType: "card",
@@ -3647,44 +3998,68 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
           visibility: "private",
         });
         if (uploaded?.id) {
-          await API.cards.update(c.dbId, { voiceNoteFileId: uploaded.id });
-          if (previousId && previousId !== uploaded.id) {
-            try { await API.files.delete(previousId); } catch (err) {}
-          }
-          c.voiceNote = uploaded.url || preview;
+          entry.url = uploaded.url || preview;
+          entry.fileId = uploaded.id;
+          entry.name = uploaded.filename || entry.name;
           c.voiceFileId = uploaded.id;
+          syncCardVoiceFields(c);
+          // Earlier recordings stay on the card. Moving this pointer does not
+          // delete them; the loader returns every audio file.
+          await API.cards.update(c.dbId, { voiceNoteFileId: uploaded.id });
           if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
         }
       }
-      showToast("✓ Voice note saved");
+      showToast("✓ Voice message saved");
     } catch (e) {
-      showToast("Voice note kept on this device: " + e.message);
+      showToast("Voice message kept on this device: " + e.message);
     }
     BoardView.openCardDetail(cardId, AppState.role);
     AppState.refresh();
   },
 
-  playCardVoice(cardId) {
+  playCardVoice(cardId, index) {
     const c = DATA.cards.find(x => x.id === cardId);
-    if (!c || !c.voiceNote) { showToast("No recording yet"); return; }
+    const notes = cardVoiceList(c);
+    const note = notes[Number.isInteger(index) ? index : 0] || notes[0];
+    const src = note?.url || note?.dataUrl || null;
+    if (!src) { showToast("No recording yet"); return; }
     if (BoardView._audio) {
       BoardView._audio.pause();
       BoardView._audio = null;
       showToast("Stopped");
       return;
     }
-    const audio = typeof playRecordedAudio === "function" ? playRecordedAudio(c.voiceNote) : new Audio(c.voiceNote);
+    const audio = typeof playRecordedAudio === "function" ? playRecordedAudio(src) : new Audio(src);
     if (audio.setAttribute) audio.setAttribute("playsinline", "");
     BoardView._audio = audio;
     audio.onended = () => { BoardView._audio = null; };
-    audio.play().then(() => showToast("▶ Playing voice note")).catch(() => {
+    audio.play().then(() => showToast("▶ Playing " + (note.name || "voice message"))).catch(() => {
       BoardView._audio = null;
       showToast("Could not play recording");
     });
   },
 
-  removeCardVoice(cardId) {
-    BoardView.removeAttachment(cardId, -1);
+  async removeCardVoice(cardId, index) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c) return;
+    const notes = cardVoiceList(c);
+    const idx = Number.isInteger(index) && index >= 0 && index < notes.length ? index : -1;
+    if (idx < 0) return;
+    const removed = notes[idx];
+    const wasPrimary = !!(removed.fileId && removed.fileId === c.voiceFileId);
+    if (removed.fileId && !(await BoardView._deleteStoredFile(removed.fileId))) return;
+    BoardView._forgetAttachment({ fileId: removed.fileId, url: removed.url });
+    if (wasPrimary && window.__AURUM_LIVE__ && window.API?.cards?.update && c.dbId) {
+      const nextId = (c.voiceNotes || []).map(n => n.fileId).find(Boolean) || null;
+      try {
+        await API.cards.update(c.dbId, { voiceNoteFileId: nextId, _activity: "voice_note_removed" });
+        c.voiceFileId = nextId;
+      } catch (e) { /* the file is already gone; the list on screen is what matters */ }
+    }
+    if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+    showToast("✓ Voice message removed");
+    BoardView.openCardDetail(cardId, AppState.role);
+    AppState.refresh();
   },
 
   saveBudget(cardId, val) {
@@ -3725,6 +4100,87 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 
   _pendingCommentFiles: {},
   _commentSel: {},
+  _commentAudio: null,
+  _editingComment: null,
+
+  _commentAudioHtml(a) {
+    const src = a && (a.url || a.fileUrl || a.dataUrl || a.previewUrl || "");
+    if (!src) return `<span class="btn btn-sm" style="cursor:default;">🎤 ${escapeHtml((a && a.name) || "Voice message")}</span>`;
+    return `<audio class="comment-audio" controls preload="metadata" src="${escapeHtml(src)}"></audio>`;
+  },
+
+  _setCommentAudioBtn(cardId, recording) {
+    const btn = document.getElementById("commentAudio_" + cardId);
+    if (!btn) return;
+    btn.classList.toggle("is-recording", !!recording);
+    btn.textContent = recording ? "⏹ Stop" : "🎤 Audio";
+    btn.title = recording ? "Stop and attach the voice message" : "Record a voice message";
+  },
+
+  _stopCommentAudio(cardId) {
+    const active = BoardView._commentAudio;
+    if (!active || active.cardId !== cardId || !active.recorder || active.recorder.state !== "recording") {
+      return Promise.resolve();
+    }
+    return new Promise(resolve => {
+      active.recorder.addEventListener("stop", () => resolve(), { once: true });
+      try { active.recorder.stop(); } catch (e) { resolve(); }
+    });
+  },
+
+  async recordCommentAudio(cardId) {
+    const active = BoardView._commentAudio;
+    if (active && active.cardId === cardId && active.recorder && active.recorder.state === "recording") {
+      await BoardView._stopCommentAudio(cardId);
+      return;
+    }
+    BoardView.openCommentEditor(cardId);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+      showToast("This browser cannot record audio");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = typeof preferredVoiceMime === "function" ? preferredVoiceMime() : "";
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const chunks = [];
+      recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+        BoardView._commentAudio = null;
+        BoardView._setCommentAudioBtn(cardId, false);
+        const type = typeof voiceBlobType === "function" ? voiceBlobType(recorder) : ((recorder.mimeType || "audio/webm").split(";")[0]);
+        const blob = new Blob(chunks, { type });
+        if (!blob.size) {
+          showToast("Recording was empty. Try again.");
+          return;
+        }
+        const file = typeof voiceNoteFile === "function"
+          ? voiceNoteFile(blob, "comment")
+          : new File([blob], "voice-message.webm", { type: blob.type || "audio/webm" });
+        const previewUrl = URL.createObjectURL(blob);
+        BoardView._pendingCommentFiles[cardId] = BoardView._pendingCommentFiles[cardId] || [];
+        BoardView._pendingCommentFiles[cardId].push({
+          name: "Voice message",
+          file,
+          type: "voice",
+          dataUrl: previewUrl,
+          previewUrl,
+        });
+        BoardView.openCommentEditor(cardId);
+        BoardView._renderCommentFileChips(cardId);
+        BoardView._syncCommentSave(cardId);
+        showToast("Voice message ready. Tap Save to post it.");
+      };
+      BoardView._commentAudio = { cardId, recorder };
+      recorder.start();
+      BoardView._setCommentAudioBtn(cardId, true);
+    } catch (e) {
+      BoardView._commentAudio = null;
+      BoardView._setCommentAudioBtn(cardId, false);
+      showToast("Microphone access denied");
+    }
+  },
 
   openCommentEditor(cardId) {
     const dock = document.getElementById("commentDock_" + cardId);
@@ -3764,7 +4220,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
         }
         const ta = document.getElementById("newComment_" + cardId);
         const files = BoardView._pendingCommentFiles[cardId] || [];
-        if ((ta && ta.value.trim()) || files.length) return;
+        const recording = BoardView._commentAudio && BoardView._commentAudio.cardId === cardId;
+        if ((ta && ta.value.trim()) || files.length || recording) return;
         BoardView.closeCommentEditor(cardId);
       });
     });
@@ -3901,20 +4358,35 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const box = document.getElementById(`commentFileChips_${cardId}`);
     if (!box) return;
     const files = BoardView._pendingCommentFiles[cardId] || [];
-    box.innerHTML = files.map((f, i) => `
-      <span class="btn btn-sm" style="display:flex;align-items:center;gap:4px;">
+    box.innerHTML = files.map((f, i) => {
+      if (f.type === "voice" && (f.previewUrl || f.dataUrl)) {
+        const src = escapeHtml(f.previewUrl || f.dataUrl);
+        return `<span class="comment-audio-chip">
+          <audio controls preload="metadata" src="${src}"></audio>
+          <button type="button" class="comment-audio-remove" title="Remove audio" onclick="BoardView.unstageCommentFile('${cardId}', ${i})">✕</button>
+        </span>`;
+      }
+      return `<span class="btn btn-sm" style="display:flex;align-items:center;gap:4px;">
         ${f.type === "image" ? "🖼" : f.type === "voice" ? "🎤" : "📎"} ${escapeHtml(f.name)}
         <span style="cursor:pointer;font-weight:700;" onclick="BoardView.unstageCommentFile('${cardId}', ${i})">✕</span>
-      </span>
-    `).join("");
+      </span>`;
+    }).join("");
   },
 
   unstageCommentFile(cardId, idx) {
-    (BoardView._pendingCommentFiles[cardId] || []).splice(idx, 1);
+    const list = BoardView._pendingCommentFiles[cardId] || [];
+    const removed = list.splice(idx, 1)[0];
+    if (removed && removed.previewUrl && String(removed.previewUrl).startsWith("blob:")) {
+      URL.revokeObjectURL(removed.previewUrl);
+    }
     BoardView._renderCommentFileChips(cardId);
+    BoardView._syncCommentSave(cardId);
   },
 
   async addComment(cardId) {
+    if (BoardView._commentAudio && BoardView._commentAudio.cardId === cardId) {
+      await BoardView._stopCommentAudio(cardId);
+    }
     const c = DATA.cards.find(x => x.id === cardId);
     const ta = document.getElementById("newComment_" + cardId);
     const pendingFiles = BoardView._pendingCommentFiles[cardId] || [];
@@ -3931,7 +4403,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
           const fallback = DEFAULT_USERS[AppState.role];
           return fallback ? fallback.name : "You";
         })();
-    const text = ta.value.trim();
+    const typed = ta.value.trim();
+    const hasVoice = pendingFiles.some(f => f && f.type === "voice");
+    const text = typed || (hasVoice ? "Voice message" : "");
     c.comments = c.comments || [];
     const comment = {
       id: null,
@@ -3963,8 +4437,13 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 
     c.comments.unshift(comment);
     c.activity = c.activity || [];
-    const preview = text.length > 80 ? text.slice(0, 80) + "…" : text;
-    c.activity.unshift({ time: "just now", text: preview ? `${authorName} commented: "${preview}"` : `${authorName} commented` });
+    const preview = typed.length > 80 ? typed.slice(0, 80) + "…" : typed;
+    c.activity.unshift({
+      time: "just now",
+      text: typed
+        ? `${authorName} commented: "${preview}"`
+        : (hasVoice ? `${authorName} sent a voice message` : `${authorName} commented`),
+    });
     // Comment attachments only survive on this browser today (the backend's
     // addComment endpoint doesn't accept attachment metadata) - persist via
     // the same localStorage mechanism already used for card media so it's
@@ -3981,6 +4460,82 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     }
     showToast("✓ Comment posted");
     BoardView.openCardDetail(cardId, AppState.role);
+  },
+
+  startEditComment(cardId, index) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    const cm = c?.comments?.[index];
+    if (!c || !cm || !BoardView._canDeleteComment(cm)) return;
+    BoardView._editingComment = { cardId, index };
+    BoardView.openCardDetail(cardId, AppState.role);
+    const ta = document.getElementById("editComment_" + cardId + "_" + index);
+    if (!ta) return;
+    ta.focus();
+    const end = ta.value.length;
+    try { ta.setSelectionRange(end, end); } catch (e) { /* some browsers skip this on empty boxes */ }
+    try { ta.scrollIntoView({ block: "nearest" }); } catch (e) { /* older browsers */ }
+  },
+
+  cancelEditComment() {
+    const cardId = BoardView._editingComment && BoardView._editingComment.cardId;
+    BoardView._editingComment = null;
+    if (cardId) BoardView.openCardDetail(cardId, AppState.role);
+  },
+
+  onEditCommentKeydown(e, cardId, index) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      BoardView.cancelEditComment();
+    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      BoardView.saveEditComment(cardId, index);
+    }
+  },
+
+  async saveEditComment(cardId, index) {
+    if (BoardView._savingComment) return;
+    const c = DATA.cards.find(x => x.id === cardId);
+    const cm = c?.comments?.[index];
+    const ta = document.getElementById("editComment_" + cardId + "_" + index);
+    if (!c || !cm || !ta || !BoardView._canDeleteComment(cm)) return;
+    const typed = ta.value.trim();
+    const hasVoice = (cm.attachments || []).some(a => a && a.type === "voice");
+    const next = typed || (hasVoice ? "Voice message" : "");
+    if (!next) {
+      showToast("Write something, or use Delete to remove the comment");
+      return;
+    }
+    if (next === (cm.text || "")) {
+      BoardView.cancelEditComment();
+      return;
+    }
+    BoardView._savingComment = true;
+    try {
+      if (isLiveMode() && c.dbId && isUuid(cm.id)) {
+        const row = await API.cards.updateComment(c.dbId, cm.id, next);
+        if (row) {
+          cm.updatedAt = row.updated_at || new Date().toISOString();
+          cm.createdAt = cm.createdAt || row.created_at || null;
+        }
+      }
+      cm.text = next;
+      cm.edited = true;
+      c.activity = c.activity || [];
+      const preview = typed.length > 80 ? typed.slice(0, 80) + "…" : typed;
+      c.activity.unshift({
+        time: "just now",
+        text: typed ? `Comment edited: "${preview}"` : "Comment edited",
+      });
+      if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
+      BoardView._editingComment = null;
+      showToast("✓ Comment updated");
+      BoardView.openCardDetail(cardId, AppState.role);
+    } catch (e) {
+      showToast("✗ " + (e.message || "Could not edit comment"));
+    } finally {
+      BoardView._savingComment = false;
+    }
   },
 
   // Owner can remove any comment. Anyone else can remove one they wrote.
@@ -4368,13 +4923,14 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       users = users.filter(u => (u.name||"").toLowerCase().includes(q) || (u.email||"").toLowerCase().includes(q));
     }
     const clientWatching = clientToken && c.watchers.includes(clientToken);
+    const hideClient = (AppState.role || "").toLowerCase() === "designer";
     const html = `
       <div class="modal-header">
         <div><h2 class="modal-title">Manage Watchers</h2><div class="modal-subtitle">${c.title}</div></div>
         <button class="modal-close" onclick="BoardView.openCardDetail('${cardId}','${AppState.role}')">×</button>
       </div>
       <div class="modal-body">
-        ${cl ? `
+        ${cl && !hideClient ? `
           <div style="margin-bottom:12px;padding:10px 12px;background:var(--color-accent-soft);border-radius:10px;display:flex;align-items:center;gap:10px;">
             <div class="kcard-avatar" style="background:#c9a86c;border:none;">${(cl.contact||cl.name).split(/\\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase()}</div>
             <div style="flex:1;">
@@ -4555,7 +5111,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     // move their own card directly onto one, bypassing the approval/sync
     // flow entirely. They still get full freedom to pick ANY phase within
     // their own board via the second dropdown.
-    const boardOpts = AppState.role === "client"
+    const roleNow = (AppState.role || "").toLowerCase();
+    const boardOpts = (roleNow === "client" || roleNow === "designer")
       ? `<option value="${c.boardId}" selected>${getBoard(c.boardId)?.icon || ""} ${getBoard(c.boardId)?.name || ""}</option>`
       : DATA.boards
           .filter(b => !b.clientId || b.id === c.boardId)
@@ -4574,7 +5131,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
           <div class="form-field">
             <label>List</label>
             <select id="mv_col">
-              ${getBoard(c.boardId).columns.map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${co.name}</option>`).join("")}
+              ${(roleNow === "designer" && typeof designerSelectableColumns === "function" ? designerSelectableColumns(getBoard(c.boardId).columns, c.status) : getBoard(c.boardId).columns).map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${co.name}</option>`).join("")}
             </select>
           </div>
         </div>
@@ -4589,7 +5146,11 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   updateMoveColumns(boardId) {
     const b = getBoard(boardId);
     if (!b) return;
-    document.getElementById("mv_col").innerHTML = b.columns.map(co => `<option value="${co.id}">${co.name}</option>`).join("");
+    const roleNow = (AppState.role || "").toLowerCase();
+    const cols = roleNow === "designer" && typeof designerSelectableColumns === "function"
+      ? designerSelectableColumns(b.columns)
+      : b.columns;
+    document.getElementById("mv_col").innerHTML = cols.map(co => `<option value="${co.id}">${co.name}</option>`).join("");
   },
   async doMoveCard(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);
@@ -4642,6 +5203,10 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       showToast("✗ Could not move card - invalid board/list selection. Please reopen and try again.");
       return;
     }
+    if ((AppState.role || "").toLowerCase() === "designer" && typeof columnIsAfterOrderConfirm === "function" && columnIsAfterOrderConfirm(b.columns, co)) {
+      showToast("Your work ends when the order is confirmed");
+      return;
+    }
 
     c.boardId = newBoard;
     c.status = newCol;
@@ -4676,10 +5241,14 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     } else if (typeof notifyClientOfCardPhaseChange === "function") {
       notifyClientOfCardPhaseChange(c, b, co);
     }
+    if (typeof maybeHandOffConfirmedOrder === "function") {
+      maybeHandOffConfirmedOrder(c, co);
+    }
     if (typeof announceCardMoved === "function") {
       announceCardMoved(c, fromBoardId, fromStatus, newBoard, newCol);
     }
-    showToast(`✓ Moved to ${b.name} › ${co.name}`);
+    const designerConfirmed = (AppState.role || "").toLowerCase() === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(co.name);
+    showToast(designerConfirmed ? "Order confirmed. Your design work is complete." : `✓ Moved to ${b.name} › ${co.name}`);
     closeModal();
     AppState.refresh();
   },
@@ -4774,7 +5343,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     BoardView.openCardDetail(cardId, AppState.role);
   },
   async deleteCard(cardId) {
-    if (!confirm("Delete this card permanently?")) return;
+    BoardView.closeCardMenu();
+    if (!confirm("Remove this card permanently?")) return;
     const idx = DATA.cards.findIndex(x => x.id === cardId);
     const c = idx >= 0 ? DATA.cards[idx] : null;
     if (idx >= 0) DATA.cards.splice(idx, 1);
@@ -4791,6 +5361,9 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 document.addEventListener("click", (e) => {
   if (!e.target.closest || !e.target.closest(".attachment-menu") && !e.target.closest("[onclick*='toggleAttachmentMenu']")) {
     document.querySelectorAll(".attachment-menu").forEach(el => el.hidden = true);
+  }
+  if (!e.target.closest || !e.target.closest(".card-title-menu") && !e.target.closest(".card-title-menu-btn")) {
+    document.querySelectorAll(".card-title-menu").forEach(el => { el.hidden = true; });
   }
 });
 // Close the image lightbox on Escape.

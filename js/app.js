@@ -21,28 +21,28 @@ const NAV_INTERNAL = [
     } },
   ]},
   { section: "Business", items: [
-    { id: "clients", label: "Clients", icon: "👥", count: () => DATA.clients.length, perm: "view_clients", ownerOnly: true },
-    { id: "catalog", label: "Catalog", icon: "💎", count: () => DATA.catalog.length, perm: "view_catalog" },
+    { id: "clients", label: "Clients", icon: "👥", count: () => DATA.clients.length, perm: "view_clients", ownerOnly: true, hideFor: ["designer"] },
+    { id: "catalog", label: "Catalog", icon: "💎", count: () => DATA.catalog.length, perm: "view_catalog", hideFor: ["designer"] },
     { id: "team", label: "Team & Permissions", icon: "🧑‍🎨", hideFor: ["designer", "production"] },
   ]},
   { section: "Orders", items: [
-    { id: "quotes", label: "Quotes", icon: "📝", perm: "view_invoices" },
-    { id: "shipping", label: "Shipping", icon: "📦" },
+    { id: "quotes", label: "Quotes", icon: "📝", perm: "view_invoices", hideFor: ["designer"] },
+    { id: "shipping", label: "Shipping", icon: "📦", hideFor: ["designer"] },
   ]},
   { section: "Finance", items: [
-    { id: "finance", label: "Finance Overview", icon: "💰", perm: "view_invoices" },
-    { id: "finance.invoices", label: "Invoices", icon: "🧾", count: () => DATA.invoices.length, perm: "view_invoices" },
-    { id: "finance.payments", label: "Payments", icon: "💳", perm: "view_invoices" },
-    { id: "finance.memos", label: "Credit Memos", icon: "↩", perm: "view_invoices" },
-    { id: "finance.statements", label: "Statements", icon: "📬", perm: "view_invoices" },
-    { id: "finance.credit", label: "Credit Limits", icon: "🔐", perm: "set_credit_limits", ownerOnly: true },
+    { id: "finance", label: "Finance Overview", icon: "💰", perm: "view_invoices", hideFor: ["designer"] },
+    { id: "finance.invoices", label: "Invoices", icon: "🧾", count: () => DATA.invoices.length, perm: "view_invoices", hideFor: ["designer"] },
+    { id: "finance.payments", label: "Payments", icon: "💳", perm: "view_invoices", hideFor: ["designer"] },
+    { id: "finance.memos", label: "Credit Memos", icon: "↩", perm: "view_invoices", hideFor: ["designer"] },
+    { id: "finance.statements", label: "Statements", icon: "📬", perm: "view_invoices", hideFor: ["designer"] },
+    { id: "finance.credit", label: "Credit Limits", icon: "🔐", perm: "set_credit_limits", ownerOnly: true, hideFor: ["designer"] },
   ]},
   { section: "Jewelry Floor", items: [
     { id: "floor", label: "Floor", icon: "⚒️", hideFor: ["designer", "production"] },
   ]},
   { section: "Insights", items: [
-    { id: "reports", label: "Reports", icon: "📊", perm: "view_reports" },
-    { id: "activity", label: "Activity Log", icon: "📜", perm: "view_audit_log" },
+    { id: "reports", label: "Reports", icon: "📊", perm: "view_reports", hideFor: ["designer"] },
+    { id: "activity", label: "Activity Log", icon: "📜", perm: "view_audit_log", hideFor: ["designer"] },
   ]},
 ];
 const NAV_CLIENT = [
@@ -212,6 +212,12 @@ const AppState = {
     const view = this.view;
     const role = this.role;
 
+    // Designers only work in Workspace. Business, orders, and finance stay closed.
+    const designerViews = new Set(["dashboard", "attendance", "kanban", "boards", "calendar", "mytasks", "notifications"]);
+    if (role === "designer" && !designerViews.has(view)) {
+      return renderLocked("This page is not available", "Designers only see Workspace: Dashboard, Attendance, Boards, Calendar, and My Tasks.");
+    }
+
     // Internal views
    if (view === "dashboard") return Dashboard.render(role);
    if (view === "attendance") return Attendance.render();
@@ -345,6 +351,7 @@ const UserMenu = {
     const p = UserMenu._currentProfile();
     const email = ((p.rows || []).find((r) => r[0] === "Email") || [])[1] || "";
     const f = UserMenu._figures();
+    const isDesigner = (AppState.role || "").toLowerCase() === "designer";
     const modal = document.getElementById("modal");
     const backdrop = document.getElementById("modalBackdrop");
     if (!modal || !backdrop) return;
@@ -355,7 +362,11 @@ const UserMenu = {
         <dd>${esc(v)}</dd>
       </div>`).join("");
 
-    const stats = [
+    const designerWork = isDesigner ? UserMenu._designerWork() : null;
+    const stats = isDesigner ? [
+      { label: "My designs", value: String(designerWork.cards.length), sub: "Assigned work" },
+      { label: "Hours logged", value: `${designerWork.hours}h`, sub: "On your cards" },
+    ] : [
       { label: "Total orders", value: String(f.totalOrders), sub: "On the boards" },
       { label: "Revenue", value: money(f.revenue), sub: f.revenueMtd ? `This month ${money(f.revenueMtd)}` : "Collected so far" },
       { label: "Receivables", value: money(f.receivables), sub: f.overdue ? `${f.overdue} overdue` : "Still to collect" },
@@ -371,8 +382,15 @@ const UserMenu = {
         ${s.sub ? `<div class="profile-stat-sub">${esc(s.sub)}</div>` : ""}
       </div>`).join("");
 
-    const orderRows = f.orders.map((c) => {
+    const orderSource = isDesigner ? designerWork.cards : f.orders;
+    const orderRows = orderSource.map((c) => {
       const value = Number(c.budget || c.price || c.orderValue || c.amount || 0);
+      if (isDesigner) {
+        return `<tr>
+          <td><strong>${esc(c.title || c.name || "Design")}</strong><div class="profile-order-id">${esc(c.id || "")}</div></td>
+          <td>${esc(UserMenu._statusLabel(c))}</td>
+        </tr>`;
+      }
       return `<tr>
         <td><strong>${esc(c.title || c.name || "Order")}</strong><div class="profile-order-id">${esc(c.id || "")}</div></td>
         <td>${esc(c.clientName || "—")}</td>
@@ -406,20 +424,22 @@ const UserMenu = {
           </div>
         </div>
         <div class="profile-stats">${statHtml}</div>
-        <h3 class="profile-block-title">Orders</h3>
+        <h3 class="profile-block-title">${isDesigner ? "My designs" : "Orders"}</h3>
         <div class="profile-table-wrap">
           ${orderRows ? `<table class="profile-orders">
-            <thead><tr><th>Order name</th><th>Client</th><th>Status</th><th>Value</th></tr></thead>
+            <thead><tr>${isDesigner
+              ? "<th>Design</th><th>Status</th>"
+              : "<th>Order name</th><th>Client</th><th>Status</th><th>Value</th>"}</tr></thead>
             <tbody>${orderRows}</tbody>
-          </table>` : `<div class="profile-empty">No orders yet.</div>`}
+          </table>` : `<div class="profile-empty">${isDesigner ? "No designs assigned yet." : "No orders yet."}</div>`}
         </div>
-        <h3 class="profile-block-title">Revenue</h3>
+        ${isDesigner ? "" : `<h3 class="profile-block-title">Revenue</h3>
         <div class="profile-table-wrap">
           ${revenueRows ? `<table class="profile-orders">
             <thead><tr><th>Invoice</th><th>Client</th><th>Amount</th><th>Status</th></tr></thead>
             <tbody>${revenueRows}</tbody>
           </table>` : `<div class="profile-empty">No revenue recorded yet.</div>`}
-        </div>
+        </div>`}
         ${detailRows ? `<dl class="profile-rows">${detailRows}</dl>` : ""}
         <div style="display:flex;justify-content:flex-end;margin-top:16px;">
           <button type="button" class="btn" onclick="closeModal()">Close</button>
@@ -450,6 +470,16 @@ const UserMenu = {
     }
     const raw = String(card.status || "Open").replace(/[_-]+/g, " ");
     return raw.charAt(0).toUpperCase() + raw.slice(1);
+  },
+
+  _designerWork() {
+    const preview = typeof Session !== "undefined" && Session.isPreviewing && Session.isPreviewing();
+    const ids = preview && Session.scopeIds
+      ? Session.scopeIds()
+      : [(typeof Session !== "undefined" && Session.userId && Session.userId()) || "u5"];
+    const cards = (DATA.cards || []).filter(c => !c.archived && (c.assignees || []).some(id => ids.includes(id)));
+    const hours = cards.reduce((sum, c) => sum + (Number(c.actualHrs) || 0), 0);
+    return { cards, hours };
   },
 
   _figures() {
@@ -737,7 +767,12 @@ const Notifications = {
     }
     if (DATA.notifications) {
       const item = DATA.notifications.find(n => n.id === id);
-      if (item) item.unread = false;
+      if (item) {
+        item.unread = false;
+        if (item.fromServer && window.__AURUM_LIVE__ && window.API && API.notifications && API.notifications.markRead) {
+          API.notifications.markRead(id).catch(() => {});
+        }
+      }
     }
     this.updateBadge();
     const popover = document.getElementById("notificationsPopover");
@@ -1070,7 +1105,11 @@ const Notifications = {
       });
     } else if (role === "production") {
       // Production orders in progress or awaiting action
-      (DATA.cards || []).filter(c => !c.archived && (c.boardId === "b2" || ["queue", "cad", "wax", "casting", "setting", "polishing", "qc"].includes(c.status))).slice(0, 6).forEach(c => {
+      (DATA.cards || []).filter(c => {
+        if (c.archived) return false;
+        const prodBoard = typeof getProductionFloorBoard === "function" ? getProductionFloorBoard() : null;
+        return prodBoard ? c.boardId === prodBoard.id : (c.boardId === "b2");
+      }).slice(0, 6).forEach(c => {
         const isQc = c.status === "qc";
         const isHigh = c.priority === "high";
         list.push({
@@ -1157,6 +1196,10 @@ const Notifications = {
     // Append runtime custom notifications from DATA.notifications
     (DATA.notifications || []).forEach(n => {
       if (n.role && n.role !== role) return;
+      if (n.userId && typeof getCurrentUserId === "function") {
+        const uid = getCurrentUserId();
+        if (uid && n.userId !== uid) return;
+      }
       if (role === "client" && n.clientId && n.clientId !== myClientId) return;
       const id = n.id || `notif-dyn-${n.text}`;
       if (!list.some(existing => existing.id === id)) {
@@ -1247,6 +1290,7 @@ function renderNotifications() {
             else if (n.type === 'order') icon = '💎';
             else if (n.type === 'design') icon = '🎨';
             else if (n.type === 'assignment') icon = '👤';
+            else if (n.type === 'mention') icon = '@';
             else if (n.type === 'payment') icon = '💵';
             else if (n.type === 'qc') icon = '🔍';
             else if (n.type === 'production') icon = '🏭';
@@ -1259,6 +1303,8 @@ function renderNotifications() {
               clickAction = `Kanban.openCard('${esc(n.cardId)}','${esc(role)}'); Notifications.markRead('${n.id}');`;
             } else if (n.invoiceId) {
               clickAction = `navigate('finance'); Notifications.markRead('${n.id}');`;
+            } else if (n.task || n.link === "mytasks") {
+              clickAction = `navigate('mytasks'); Notifications.markRead('${n.id}');`;
             } else if (n.clientId) {
               clickAction = `Clients.openProfile('${esc(n.clientId)}','${esc(role)}'); Notifications.markRead('${n.id}');`;
             }
@@ -1351,12 +1397,15 @@ function renderMyTasks() {
   const todos = getMyTodos();
   const pendingTodos = todos.filter(t => !t.done);
   const doneTodos = todos.filter(t => t.done);
+  const sentTodos = (typeof TodoList !== "undefined" && TodoList.sent) ? TodoList.sent() : [];
+  const sentPending = sentTodos.filter(t => !t.done);
+  const sentDone = sentTodos.filter(t => t.done);
 
   const html = `
     <div class="page-header">
       <div>
         <h1 class="page-title">My Tasks</h1>
-        <div class="page-sub">${preview ? `${dept?.name || "Department"} · ${myCards.length} cards in this department` : `${user.name} · ${myCards.length} cards assigned · ${pendingTodos.length} personal to-do${pendingTodos.length === 1 ? "" : "s"} pending`}</div>
+        <div class="page-sub">${preview ? `${dept?.name || "Department"} · ${myCards.length} cards in this department` : `${user.name} · ${myCards.length} cards assigned · ${pendingTodos.length} to-do${pendingTodos.length === 1 ? "" : "s"} pending${sentPending.length ? ` · ${sentPending.length} assigned out` : ""}`}</div>
       </div>
     </div>
 
@@ -1381,7 +1430,7 @@ function renderMyTasks() {
                           <span style="font-size:20px;">${c.icon}</span>
                           <div>
                             <strong>${c.title}</strong>
-                            <div style="font-size:11px;color:var(--color-text-muted);">${c.id} · ${clientLabel(c.clientId) || c.clientName}</div>
+                            <div style="font-size:11px;color:var(--color-text-muted);">${c.id}${role === "designer" ? "" : ` · ${clientLabel(c.clientId) || c.clientName}`}</div>
                           </div>
                         </div>
                       </td>
@@ -1400,7 +1449,7 @@ function renderMyTasks() {
       <div>
         <div class="card-title" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
           <span>✅ My To-Do (${pendingTodos.length})</span>
-          <span style="font-size:11px;color:var(--color-text-muted);font-weight:normal;">Personal · only you see this</span>
+          <span style="font-size:11px;color:var(--color-text-muted);font-weight:normal;">Assign by post · @ to mention</span>
         </div>
         <div class="card">
           <div id="todo_composer_wrap">
@@ -1408,7 +1457,7 @@ function renderMyTasks() {
           </div>
 
           <div style="margin-top:10px;">
-            ${pendingTodos.length === 0 && doneTodos.length === 0 ? `<div class="empty" style="padding:20px;"><div class="empty-icon">📝</div>No personal tasks yet.<br><span style="font-size:11px;">Add one above to get started.</span></div>` : ""}
+            ${pendingTodos.length === 0 && doneTodos.length === 0 && sentTodos.length === 0 ? `<div class="empty" style="padding:20px;"><div class="empty-icon">📝</div>No tasks yet.<br><span style="font-size:11px;">Add one above. Assign it by your post, or mention someone with @.</span></div>` : ""}
             ${pendingTodos.map(t => TodoList.renderItem(t)).join("")}
 
             ${doneTodos.length > 0 ? `
@@ -1420,6 +1469,16 @@ function renderMyTasks() {
                 <button class="btn btn-sm btn-ghost" onclick="TodoList.clearCompleted()" style="margin-top:6px;">Clear completed</button>
               </div>
             ` : ""}
+
+            ${sentTodos.length > 0 ? `
+              <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--color-border);">
+                <div style="font-size:11px;color:var(--color-text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;">
+                  Assigned by you (${sentPending.length})
+                </div>
+                ${sentPending.map(t => TodoList.renderItem(t, true)).join("")}
+                ${sentDone.length ? sentDone.map(t => TodoList.renderItem(t, true)).join("") : ""}
+              </div>
+            ` : ""}
           </div>
         </div>
       </div>
@@ -1429,18 +1488,183 @@ function renderMyTasks() {
 }
 
 // ===== Personal To-Do list =====
+// Assign and @mention follow the person's post:
+//   Owner and Sales → anyone, or everyone at once
+//   A head / department manager → their team
+//   Everyone else → people in their department, not a head or above
 const TodoList = {
   composerOpen: false,
+  _saving: false,
+  _mention: { start: -1, items: [], active: -1 },
+
+  currentUser() {
+    const id = typeof getCurrentUserId === "function" ? getCurrentUserId() : null;
+    if (id) {
+      const u = (DATA.users || []).find(x => x.id === id);
+      if (u) return u;
+    }
+    const role = (typeof AppState !== "undefined" && AppState.role) || "";
+    return (DATA.users || []).find(x => (x.roleId || x.role) === role) || null;
+  },
+
+  postOf(u) {
+    return (u && (u.roleId || u.role)) || "";
+  },
+
+  isHead(u) {
+    if (!u) return false;
+    const role = TodoList.postOf(u);
+    if (role === "hod") return true;
+    const label = (typeof roleLabelFor === "function" ? roleLabelFor(role) : role) || "";
+    if (/head/i.test(String(label))) return true;
+    return (DATA.departments || []).some(d => d.manager === u.id || d.manager_id === u.id);
+  },
+
+  // People this post is allowed to assign a task to, or @mention.
+  assignScope() {
+    const me = TodoList.currentUser();
+    const myId = me && me.id;
+    const role = (me && TodoList.postOf(me)) || (typeof AppState !== "undefined" && AppState.role) || "";
+    const internal = (DATA.users || []).filter(u => TodoList.postOf(u) !== "client" && u.id !== myId);
+    if (role === "client") {
+      return { kind: "self", allLabel: "", people: [], hint: "This list is only yours." };
+    }
+    if (role === "owner" || role === "sales") {
+      return {
+        kind: "everyone",
+        allLabel: "Everyone",
+        people: internal,
+        hint: "Owner and Sales can assign a task to anyone, or to everyone. Type @ to mention someone.",
+      };
+    }
+    const managed = (DATA.departments || []).filter(d => me && (d.manager === me.id || d.manager_id === me.id));
+    if ((me && TodoList.isHead(me)) || managed.length) {
+      const deptIds = new Set([me && me.departmentId, ...managed.map(d => d.id)].filter(Boolean));
+      const people = internal.filter(u => deptIds.has(u.departmentId));
+      return {
+        kind: "team",
+        allLabel: "My team",
+        people,
+        hint: people.length
+          ? "As a head you can assign a task to your team, or mention them with @."
+          : "No one else is in your team yet. This task stays on your list.",
+      };
+    }
+    const dept = me && me.departmentId;
+    const managerId = dept && ((DATA.departments || []).find(d => d.id === dept) || {}).manager;
+    const senior = new Set(["owner", "sales", "hod"]);
+    const people = internal.filter(u =>
+      dept &&
+      u.departmentId === dept &&
+      !senior.has(TodoList.postOf(u)) &&
+      u.id !== managerId &&
+      !TodoList.isHead(u)
+    );
+    return {
+      kind: "post",
+      allLabel: "My department",
+      people,
+      hint: people.length
+        ? "You can assign to people on your post in your department. Type @ to mention them."
+        : "Your post keeps this task on your own list.",
+    };
+  },
+
+  personName(id) {
+    const u = (DATA.users || []).find(x => x.id === id);
+    return u ? u.name : "";
+  },
+
+  sent() {
+    const uid = typeof getCurrentUserId === "function" ? getCurrentUserId() : null;
+    if (!DATA.sentTodos) DATA.sentTodos = {};
+    return DATA.sentTodos[uid] || (DATA.sentTodos[uid] = []);
+  },
+
+  mapRow(t) {
+    return {
+      id: t.id,
+      text: t.text,
+      done: !!t.done,
+      priority: t.priority || "medium",
+      dueDate: t.due_date || t.dueDate || null,
+      createdAt: String(t.created_at || t.createdAt || "").slice(0, 10),
+      userId: t.user_id || t.userId || null,
+      assignedTo: t.assigned_to || t.assignedTo || t.user_id || t.userId || null,
+      assignedBy: t.assigned_by || t.assignedBy || null,
+      mentions: t.mentions || [],
+    };
+  },
+
+  placeRow(item) {
+    const me = typeof getCurrentUserId === "function" ? getCurrentUserId() : null;
+    if (!item.userId || item.userId === me || item.assignedTo === me) getMyTodos().unshift(item);
+    else TodoList.sent().unshift(item);
+  },
+
+  mentionIdsIn(text) {
+    return TodoList.assignScope().people.filter(u => {
+      const token = "@" + String(u.name || "").replace(/\s+/g, "");
+      return token.length > 1 && text.includes(token);
+    }).map(u => u.id);
+  },
+
+  renderTodoText(text) {
+    const safe = typeof esc === "function" ? esc(text || "") : String(text || "");
+    const allowed = new Set(
+      (DATA.users || [])
+        .filter(u => TodoList.postOf(u) !== "client")
+        .map(u => String(u.name || "").replace(/\s+/g, ""))
+    );
+    return safe.replace(/@([A-Za-z][A-Za-z0-9]*)/g, (all, name) =>
+      allowed.has(name) ? `<span class="mention-chip">@${name}</span>` : all
+    );
+  },
+
+  notifyUser(userId, { title, text }) {
+    const u = (DATA.users || []).find(x => x.id === userId);
+    if (!u || !text) return;
+    if (!DATA.notifications) DATA.notifications = [];
+    DATA.notifications.unshift({
+      id: "NTF-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+      type: title === "Mention" ? "mention" : "assignment",
+      role: TodoList.postOf(u),
+      userId: u.id,
+      level: "info",
+      title,
+      text,
+      unread: true,
+      time: "Just now",
+      createdAt: new Date().toISOString(),
+      task: true,
+    });
+    if (typeof playNotificationSound === "function") playNotificationSound();
+    if (typeof persistNotifications === "function") persistNotifications();
+    if (window.Notifications) Notifications.updateBadge();
+  },
 
   composer() {
     if (!TodoList.composerOpen) {
       return `<button class="btn btn-primary" style="width:100%;" onclick="TodoList.openComposer()">+ Add a task</button>`;
     }
+    const scope = TodoList.assignScope();
+    const people = scope.people || [];
+    const opts = people.map(u => {
+      const post = typeof roleLabelFor === "function" ? roleLabelFor(TodoList.postOf(u)) : TodoList.postOf(u);
+      return `<option value="${u.id}">${esc(u.name)} · ${esc(post)}</option>`;
+    }).join("");
+    const allOpt = people.length
+      ? `<option value="all">${esc(scope.allLabel)} (${people.length})</option>`
+      : "";
     return `
       <div class="todo-composer">
-        <textarea id="todo_input"
-                  placeholder="What needs doing?"
-                  onkeydown="TodoList.composerKey(event)"></textarea>
+        <div class="todo-mention-wrap">
+          <textarea id="todo_input"
+                    placeholder="What needs doing? Type @ to mention someone"
+                    oninput="TodoList.onMentionInput(event)"
+                    onkeydown="TodoList.composerKey(event)"></textarea>
+          <div id="todo_mention_menu" class="mention-menu" style="display:none;"></div>
+        </div>
         <div class="todo-composer-actions">
           <select id="todo_priority" title="Priority">
             <option value="low">Low</option>
@@ -1448,10 +1672,19 @@ const TodoList = {
             <option value="high">High</option>
             <option value="urgent">Urgent</option>
           </select>
-          <input id="todo_due" type="date" title="Due date" />
-          <button class="btn btn-sm btn-primary" onclick="TodoList.submit()">Add</button>
-          <button class="btn-ghost composer-close" onclick="TodoList.closeComposer()">✕</button>
+          <input id="todo_due" type="date" min="${todayISODate()}" title="Due date, today or later" />
+          <label class="todo-assign-label">Assign
+            <select id="todo_assign" title="Assign to">
+              <option value="">Just me</option>
+              ${allOpt}
+              ${opts}
+            </select>
+          </label>
+          <button type="button" class="btn btn-sm" onclick="TodoList.insertMention()">@ Mention</button>
+          <button type="button" class="btn btn-sm btn-primary" onclick="TodoList.submit()">Add</button>
+          <button type="button" class="btn-ghost composer-close" onclick="TodoList.closeComposer()">✕</button>
         </div>
+        <div class="todo-assign-hint">${esc(scope.hint || "")}</div>
       </div>
     `;
   },
@@ -1468,6 +1701,7 @@ const TodoList = {
   },
 
   composerKey(e) {
+    if (TodoList.onMentionKeydown(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       TodoList.submit();
@@ -1476,56 +1710,246 @@ const TodoList = {
     }
   },
 
+  insertMention() {
+    const ta = document.getElementById("todo_input");
+    if (!ta) return;
+    if (!TodoList.assignScope().people.length) {
+      showToast("No one to mention from your post");
+      return;
+    }
+    const pos = ta.selectionStart ?? ta.value.length;
+    const before = ta.value.slice(0, pos);
+    const after = ta.value.slice(pos);
+    const insert = before && !/\s$/.test(before) ? " @" : "@";
+    ta.value = before + insert + after;
+    const caret = (before + insert).length;
+    ta.focus();
+    ta.setSelectionRange(caret, caret);
+    TodoList.onMentionInput({ target: ta });
+  },
+
+  onMentionInput(e) {
+    const ta = e.target;
+    const menu = document.getElementById("todo_mention_menu");
+    if (!ta || !menu) return;
+    const pos = ta.selectionStart;
+    const upto = ta.value.slice(0, pos);
+    const m = upto.match(/@([\w]*)$/);
+    if (!m) { menu.style.display = "none"; TodoList._mention.start = -1; return; }
+    const q = m[1].toLowerCase();
+    const users = TodoList.assignScope().people.filter(u =>
+      (u.name || "").toLowerCase().includes(q) || (u.code || "").toLowerCase().includes(q)
+    ).slice(0, 8);
+    TodoList._mention = { start: pos - m[0].length, items: users, active: 0 };
+    if (!users.length) { menu.style.display = "none"; return; }
+    menu.innerHTML = users.map((u, i) => {
+      const post = typeof roleLabelFor === "function" ? roleLabelFor(TodoList.postOf(u)) : TodoList.postOf(u);
+      const initials = u.initials || String(u.name || "?").slice(0, 2).toUpperCase();
+      return `
+        <div class="mention-item ${i === 0 ? "active" : ""}" onmousedown="event.preventDefault(); TodoList.pickMention(${i})">
+          <div class="kcard-avatar" style="background:${u.color || "#1e2a5e"};border:none;width:22px;height:22px;font-size:9px;">${esc(initials)}</div>
+          <span>${esc(u.name)}</span>
+          <span style="color:var(--color-text-muted);font-size:11px;margin-left:auto;">${esc(post)}</span>
+        </div>`;
+    }).join("");
+    menu.style.display = "block";
+  },
+
+  onMentionKeydown(e) {
+    const st = TodoList._mention;
+    const menu = document.getElementById("todo_mention_menu");
+    if (st.start < 0 || !menu || menu.style.display === "none" || !st.items.length) return false;
+    if (e.key === "ArrowDown") { e.preventDefault(); st.active = (st.active + 1) % st.items.length; TodoList._paintMention(); return true; }
+    if (e.key === "ArrowUp") { e.preventDefault(); st.active = (st.active - 1 + st.items.length) % st.items.length; TodoList._paintMention(); return true; }
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); TodoList.pickMention(st.active); return true; }
+    if (e.key === "Escape") { menu.style.display = "none"; st.start = -1; return true; }
+    return false;
+  },
+
+  _paintMention() {
+    const menu = document.getElementById("todo_mention_menu");
+    if (!menu) return;
+    [...menu.querySelectorAll(".mention-item")].forEach((el, i) => el.classList.toggle("active", i === TodoList._mention.active));
+  },
+
+  pickMention(idx) {
+    const st = TodoList._mention;
+    const u = st.items[idx];
+    const ta = document.getElementById("todo_input");
+    const menu = document.getElementById("todo_mention_menu");
+    if (!u || !ta) return;
+    const pos = ta.selectionStart;
+    const before = ta.value.slice(0, st.start);
+    const after = ta.value.slice(pos);
+    const mentionText = "@" + String(u.name || "").replace(/\s+/g, "");
+    ta.value = before + mentionText + " " + after;
+    const caret = (before + mentionText + " ").length;
+    ta.focus();
+    ta.setSelectionRange(caret, caret);
+    if (menu) menu.style.display = "none";
+    st.start = -1;
+  },
+
+  chosenTargets(choice, scope) {
+    if (!choice) return ["self"];
+    if (choice === "all") return (scope.people || []).map(u => u.id);
+    if ((scope.people || []).some(u => u.id === choice)) return [choice];
+    return null;
+  },
+
   async submit() {
+    if (TodoList._saving) return;
     const ta = document.getElementById("todo_input");
     if (!ta || !ta.value.trim()) return;
-    const todos = getMyTodos();
     const text = ta.value.trim();
     const priority = document.getElementById("todo_priority")?.value || "medium";
     const dueDate = document.getElementById("todo_due")?.value || null;
-    ta.value = "";
-    if (document.getElementById("todo_due")) document.getElementById("todo_due").value = "";
-
-    if (window.__AURUM_LIVE__ && window.API && (typeof Session === "undefined" || !Session.isClient())) {
-      try {
-        const row = await API.todos.create({ text, priority, due_date: dueDate });
-        todos.unshift({ id: row.id, text: row.text, done: row.done, priority: row.priority, dueDate: row.due_date, createdAt: (row.created_at||"").slice(0,10) });
-        showToast("✓ Task saved");
-        AppState.refresh();
-        setTimeout(() => document.getElementById("todo_input")?.focus(), 0);
-        return;
-      } catch (e) { showToast("✗ " + e.message); }
+    const choice = document.getElementById("todo_assign")?.value || "";
+    if (typeof dueDateIsPast === "function" && dueDateIsPast(dueDate)) {
+      showToast("Due date cannot be before today");
+      return;
     }
+    const scope = TodoList.assignScope();
+    const targets = TodoList.chosenTargets(choice, scope);
+    if (!targets || !targets.length) {
+      showToast("You can't assign to that person from your post");
+      return;
+    }
+    const actor = TodoList.currentUser();
+    const actorId = actor?.id || getCurrentUserId();
+    const mentions = TodoList.mentionIdsIn(text);
+    const previewing = typeof Session !== "undefined" && Session.isPreviewing && Session.isPreviewing();
+    const live = window.__AURUM_LIVE__ && window.API && !previewing && (typeof Session === "undefined" || !Session.isClient());
 
-    todos.unshift({ id: "t" + Date.now(), text, done: false, priority, dueDate, createdAt: "2026-06-10" });
-    showToast("✓ Task added");
-    AppState.refresh();
-    setTimeout(() => document.getElementById("todo_input")?.focus(), 0);
+    TodoList._saving = true;
+    try {
+      if (live) {
+        const payload = {
+          text, priority, due_date: dueDate,
+          mentions: mentions.filter(id => /^[0-9a-f-]{36}$/i.test(id)),
+        };
+        if (choice === "all") payload.assigned_to = "all";
+        else if (choice && /^[0-9a-f-]{36}$/i.test(choice)) payload.assigned_to = choice;
+        try {
+          const res = await API.todos.create(payload);
+          const rows = Array.isArray(res?.todos) ? res.todos : (res?.id ? [res] : []);
+          rows.map(TodoList.mapRow).forEach(TodoList.placeRow);
+          TodoList._toastAssigned(targets, actorId);
+          AppState.refresh();
+          setTimeout(() => document.getElementById("todo_input")?.focus(), 0);
+        } catch (e) {
+          showToast("✗ " + e.message);
+        }
+        return;
+      }
+
+      const me = getCurrentUserId();
+      const created = [];
+      for (const targetId of targets) {
+        const isSelf = targetId === "self";
+        const ownerId = isSelf ? (me || actorId) : targetId;
+        const item = {
+          id: "t" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+          text, done: false, priority, dueDate,
+          createdAt: new Date().toISOString().slice(0, 10),
+          userId: ownerId,
+          assignedTo: isSelf ? actorId : targetId,
+          assignedBy: actorId,
+          mentions,
+        };
+        created.push(item);
+        if (isSelf) getMyTodos().unshift(item);
+        else {
+          if (!DATA.personalTodos[targetId]) DATA.personalTodos[targetId] = [];
+          DATA.personalTodos[targetId].unshift(item);
+          TodoList.sent().unshift(item);
+          const from = TodoList.personName(actorId) || "Someone";
+          TodoList.notifyUser(targetId, { title: "Task assigned", text: `${from} assigned you a task: ${text}` });
+        }
+      }
+      const mentioned = mentions.filter(id => id !== actorId && !targets.includes(id));
+      const from = TodoList.personName(actorId) || "Someone";
+      mentioned.forEach(id => TodoList.notifyUser(id, { title: "Mention", text: `${from} mentioned you: ${text}` }));
+      TodoList._toastAssigned(targets, actorId);
+      AppState.refresh();
+      setTimeout(() => document.getElementById("todo_input")?.focus(), 0);
+    } finally {
+      TodoList._saving = false;
+    }
   },
 
-  // Load the logged-in user's todos from Supabase
+  _toastAssigned(targets, actorId) {
+    const others = targets.filter(id => id !== "self" && id !== actorId);
+    if (!others.length) showToast("✓ Task added");
+    else if (others.length === 1) showToast("✓ Assigned to " + (TodoList.personName(others[0]) || "them"));
+    else showToast("✓ Assigned to " + others.length + " people");
+  },
+
+  // Load the logged-in user's todos, plus tasks they assigned, from Supabase.
   async loadFromServer() {
     if (!window.__AURUM_LIVE__ || !window.API) return;
     if (typeof Session !== "undefined" && Session.isClient && Session.isClient()) return;
     try {
       const { todos } = await API.todos.list();
       const uid = getCurrentUserId();
-      DATA.personalTodos[uid] = (todos || []).map(t => ({
-        id: t.id, text: t.text, done: t.done, priority: t.priority,
-        dueDate: t.due_date, createdAt: (t.created_at||"").slice(0,10),
-      }));
+      const mine = [];
+      const sent = [];
+      (todos || []).map(TodoList.mapRow).forEach(t => {
+        if (!t.userId || t.userId === uid || t.assignedTo === uid) mine.push(t);
+        else if (t.assignedBy === uid) sent.push(t);
+      });
+      DATA.personalTodos[uid] = mine;
+      if (!DATA.sentTodos) DATA.sentTodos = {};
+      DATA.sentTodos[uid] = sent;
     } catch (e) { /* keep seeded todos */ }
+    await TodoList.loadNotices();
   },
 
-  renderItem(t) {
+  async loadNotices() {
+    if (!window.__AURUM_LIVE__ || !window.API || !API.notifications) return;
+    try {
+      const { notifications } = await API.notifications.list();
+      const uid = getCurrentUserId();
+      const role = (typeof AppState !== "undefined" && AppState.role) || "";
+      const mapped = (notifications || []).map(n => ({
+        id: n.id,
+        fromServer: true,
+        type: /mentioned/i.test(n.body || "") ? "mention" : "assignment",
+        role,
+        userId: uid,
+        level: n.level || "info",
+        title: /mentioned/i.test(n.body || "") ? "Mention" : "Task",
+        text: n.body,
+        unread: !n.read,
+        createdAt: n.created_at,
+        task: n.link === "mytasks",
+      }));
+      DATA.notifications = (DATA.notifications || []).filter(n => !n.fromServer);
+      DATA.notifications = [...mapped, ...DATA.notifications].slice(0, 200);
+      if (window.Notifications) Notifications.updateBadge();
+    } catch (e) { /* local notices still show */ }
+  },
+
+  renderItem(t, sent) {
     const overdue = t.dueDate && daysFromNow(t.dueDate) < 0 && !t.done;
+    const me = typeof getCurrentUserId === "function" ? getCurrentUserId() : null;
+    const actorId = TodoList.currentUser()?.id;
+    let who = "";
+    if (sent && t.assignedTo && t.assignedTo !== me && t.assignedTo !== actorId) {
+      const name = TodoList.personName(t.assignedTo);
+      if (name) who = `<span class="todo-who">To ${esc(name)}</span>`;
+    } else if (!sent && t.assignedBy && t.assignedBy !== me && t.assignedBy !== actorId) {
+      const name = TodoList.personName(t.assignedBy);
+      if (name) who = `<span class="todo-who">From ${esc(name)}</span>`;
+    }
     return `
       <div class="todo-item ${t.done ? 'done' : ''}">
         <input type="checkbox" ${t.done ? 'checked' : ''} onchange="TodoList.toggle('${t.id}')" />
         <div class="todo-text">
-          <div>${t.text}</div>
+          <div>${TodoList.renderTodoText(t.text)}</div>
           <div class="todo-meta">
-            <span class="todo-priority prio-${t.priority}">${t.priority}</span>
+            <span class="todo-priority prio-${t.priority}">${esc(t.priority)}</span>
+            ${who}
             ${t.dueDate ? `<span class="todo-due ${overdue ? 'overdue' : ''}">📅 ${fmtDate(t.dueDate)}${overdue ? ' (overdue)' : ''}</span>` : ""}
           </div>
         </div>
@@ -1537,10 +1961,20 @@ const TodoList = {
     `;
   },
 
+  locate(id) {
+    const mine = getMyTodos();
+    let idx = mine.findIndex(x => x.id === id);
+    if (idx >= 0) return { list: mine, idx };
+    const sent = TodoList.sent();
+    idx = sent.findIndex(x => x.id === id);
+    if (idx >= 0) return { list: sent, idx, sent: true };
+    return null;
+  },
+
   async toggle(id) {
-    const todos = getMyTodos();
-    const t = todos.find(x => x.id === id);
-    if (!t) return;
+    const loc = TodoList.locate(id);
+    if (!loc) return;
+    const t = loc.list[loc.idx];
     t.done = !t.done;
     if (t.done) showToast("✓ Completed");
     if (window.__AURUM_LIVE__ && window.API && /^[0-9a-f-]{36}$/i.test(id)) {
@@ -1550,9 +1984,19 @@ const TodoList = {
   },
 
   async remove(id) {
-    const todos = getMyTodos();
-    const idx = todos.findIndex(x => x.id === id);
-    if (idx >= 0) todos.splice(idx, 1);
+    const loc = TodoList.locate(id);
+    if (loc) {
+      const t = loc.list[loc.idx];
+      loc.list.splice(loc.idx, 1);
+      if (t.assignedTo && DATA.personalTodos[t.assignedTo]) {
+        DATA.personalTodos[t.assignedTo] = DATA.personalTodos[t.assignedTo].filter(x => x.id !== id);
+      }
+      if (DATA.sentTodos) {
+        Object.keys(DATA.sentTodos).forEach(k => {
+          DATA.sentTodos[k] = (DATA.sentTodos[k] || []).filter(x => x.id !== id);
+        });
+      }
+    }
     showToast("🗑 Deleted");
     if (window.__AURUM_LIVE__ && window.API && /^[0-9a-f-]{36}$/i.test(id)) {
       try { await API.todos.delete(id); } catch (e) {}
@@ -1561,9 +2005,9 @@ const TodoList = {
   },
 
   async edit(id) {
-    const todos = getMyTodos();
-    const t = todos.find(x => x.id === id);
-    if (!t) return;
+    const loc = TodoList.locate(id);
+    if (!loc) return;
+    const t = loc.list[loc.idx];
     const newText = prompt("Edit task:", t.text);
     if (newText && newText.trim()) {
       t.text = newText.trim();
@@ -1894,6 +2338,7 @@ function openModal(message) {
 }
 
 function closeModal() {
+  if (typeof BoardView !== "undefined" && BoardView) BoardView._editingComment = null;
   const backdrop = document.getElementById("modalBackdrop");
   const modal = document.getElementById("modal");
 

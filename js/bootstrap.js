@@ -289,13 +289,15 @@
       const actualHrs = (timelogsByCard[c.id] || []).reduce((s, t) => s + Number(t.hours), 0);
 
       const coverFile = c.cover_file_id ? filesById.get(c.cover_file_id) : null;
-      const voiceFile = c.voice_note_file_id ? filesById.get(c.voice_note_file_id) : null;
+      const voiceNotes = typeof collectVoiceNotes === "function"
+        ? collectVoiceNotes(filesByCard[c.id] || [], c.voice_note_file_id)
+        : [];
+      const voiceIds = new Set(voiceNotes.map(v => v.fileId).filter(Boolean));
       // Everything else uploaded to this card (via the multi-photo "+ Add"
-      // button) becomes a regular attachment - excluding whichever files
-      // are already shown as the cover photo / voice note, so they don't
-      // appear twice.
+      // button) becomes a regular attachment. Voice messages are listed on
+      // their own, so every audio file on the card is returned together.
       const attachments = (filesByCard[c.id] || [])
-        .filter(f => f.id !== c.cover_file_id && f.id !== c.voice_note_file_id)
+        .filter(f => f.id !== c.cover_file_id && !voiceIds.has(f.id))
         .map(f => ({
           name: f.filename,
           type: f.content_type?.startsWith("image/") ? "image"
@@ -335,6 +337,7 @@
         // entirely instead of showing in the right place).
         approvalStatus: c.approval_status ?? null,
         rejectionReason: c.rejection_reason ?? null,
+        productStep: c.product_step || null,
         diamondType: c.diamond_type,
         gemstone: c.gemstone,
         size: c.size,
@@ -345,8 +348,9 @@
         attachments,
         coverImage: coverFile?.url || null,
         coverFileId: c.cover_file_id || null,
-        voiceNote: voiceFile?.url || null,
-        voiceFileId: c.voice_note_file_id || null,
+        voiceNotes,
+        voiceNote: voiceNotes[0]?.url || null,
+        voiceFileId: c.voice_note_file_id || voiceNotes[0]?.fileId || null,
         checklists,
         comments: (commentsByCard[c.id] || []).map(cm => {
           // ROOT-CAUSE FIX: this used to be `cm.author_kind === "client" ?
@@ -369,6 +373,8 @@
             authorId: cm.author_id || null,
             author: authorLabel,
             time: relativeTime(cm.created_at),
+            createdAt: cm.created_at || null,
+            updatedAt: cm.updated_at || null,
             text: cm.body,
           };
         }),
@@ -573,6 +579,7 @@
         case "voice_note_added":      return "added a voice recording";
         case "voice_note_removed":    return "removed the voice recording";
         case "comment_added":         return "added a comment";
+        case "comment_edited":        return "edited a comment";
         case "comment_deleted":       return "deleted a comment";
         case "checklist_added":       return meta.name ? `added checklist "${meta.name}"` : "added a checklist";
         case "label_added":           return meta.label ? `added label "${meta.label}"` : "added a label";

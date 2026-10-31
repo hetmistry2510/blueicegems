@@ -9,6 +9,7 @@
 import { serviceClient } from "../supabase.js";
 import config from "../config.js";
 import { clientIdForUser } from "../helpers.js";
+import { syncClientProductBoards } from "../services/product-steps.js";
 import { getSignedDownloadUrl, publicUrlFor, localFileUrl } from "../spaces.js";
 
 export default async function bootstrapRoutes(fastify) {
@@ -127,6 +128,25 @@ export default async function bootstrapRoutes(fastify) {
     // URLs require Spaces credentials the browser doesn't have). Done once
     // here at bootstrap time rather than per-card on demand.
     if (isClient) {
+      // Their order board must list every product step (Queue, CAD, Wax,
+      // Casting, ...) and each order must sit on the step production reached.
+      const myClientIdForSteps = await clientIdForUser(user);
+      if (myClientIdForSteps) {
+        if (!boardColumns.data) boardColumns.data = [];
+        if (!cards.data) cards.data = [];
+        try {
+          await syncClientProductBoards({
+            clientId: myClientIdForSteps,
+            boards: boards.data ?? [],
+            columns: boardColumns.data,
+            cards: cards.data,
+          });
+        } catch (err) {
+          req.log.error({ err }, "client product steps sync failed");
+        }
+        outCards = cards.data;
+        outBoardColumns = boardColumns.data;
+      }
       // Resolve their client id and filter everything to their own data.
       // A missing link must return nothing — `client_id === null` would
       // otherwise match internal cards that have no client.

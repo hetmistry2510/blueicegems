@@ -1567,7 +1567,7 @@ const Dashboard = {
               <div style="width:60px;height:60px;border-radius:8px;background:linear-gradient(135deg,#eaecef,#b8bdc7);display:grid;place-items:center;font-size:28px;">${c.icon}</div>
               <div style="flex:1;">
                 <div style="font-weight:600;">${esc(c.title)}</div>
-                <div style="font-size:11.5px;color:var(--color-text-muted);">${esc(c.id)} · ${esc(clientLabel(c.clientId) || c.clientName || "")}</div>
+                <div style="font-size:11.5px;color:var(--color-text-muted);">${esc(c.id)}</div>
                 <div style="margin-top:6px;">
                   <div class="progress"><div class="progress-bar ${pct > 100 ? 'danger' : pct > 80 ? 'warn' : ''}" style="width:${Math.min(pct, 100)}%"></div></div>
                   <div style="font-size:11px;margin-top:3px;color:var(--color-text-soft);">${actHrs}h / ${estHrs}h estimated</div>
@@ -1585,7 +1585,7 @@ const Dashboard = {
             <div style="padding:8px 0;border-bottom:1px solid var(--color-border);font-size:13px;">
               <div style="display:flex;justify-content:space-between;">
                 <strong>${esc(t.cardId)}</strong>
-                <span>${t.hours}h ${t.billable ? '· 💰' : ''}</span>
+                <span>${t.hours}h</span>
               </div>
               <div style="font-size:11px;color:var(--color-text-muted);">${fmtDate(t.date)} · ${esc(t.note || "")}</div>
             </div>

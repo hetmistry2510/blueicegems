@@ -306,7 +306,7 @@ border-radius:5px;padding:4px 6px;cursor:pointer;transition:transform 0.15s, box
                     <span>${escapeHtml(c.title || c.id)}</span>
                   </div>
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;font-size:10.5px;">
-                    <span style="color:#64748b;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:80px;">${escapeHtml(c.clientName || 'Internal')}</span>
+                    ${(AppState.role || "").toLowerCase() === "designer" ? "" : `<span style="color:#64748b;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:80px;">${escapeHtml(c.clientName || 'Internal')}</span>`}
                     ${isOwner ? (cardPrice > 0 ? `<span style="font-weight:800;color:#0f172a;font-size:10.5px;">💰${inr(cardPrice)}</span>` : `<span style="font-weight:700;color:#2563eb;font-size:9.5px;">💰Set Price</span>`) : ''}
                   </div>
                 </div>
@@ -399,8 +399,7 @@ border-radius:5px;padding:4px 6px;cursor:pointer;transition:transform 0.15s, box
             <div class="schedule-info-box">
               <div class="schedule-card-title">${escapeHtml(c.title || "Untitled Card")}</div>
               <div class="schedule-card-meta">
-                <span>👤 ${escapeHtml(c.clientName || 'Internal')}</span>
-                <span class="meta-dot">·</span>
+                ${(AppState.role || "").toLowerCase() === "designer" ? "" : `<span>👤 ${escapeHtml(c.clientName || 'Internal')}</span><span class="meta-dot">·</span>`}
                 <span class="schedule-card-id">${escapeHtml(c.id)}</span>
                 ${board ? `<span class="meta-dot">·</span><span>${board.icon || '📋'} ${escapeHtml(board.name)}</span>` : ''}
               </div>

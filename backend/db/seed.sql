@@ -34,8 +34,8 @@ insert into public.role_permissions(role_id, permission_key) values
   ('hod','view_all_boards'),('hod','create_cards'),('hod','edit_cards'),('hod','assign_designers'),('hod','manage_columns'),
   ('hod','view_clients'),('hod','view_catalog'),('hod','view_reports'),('hod','export_data'),
 
-  -- Designer
-  ('designer','view_all_boards'),('designer','create_cards'),('designer','edit_cards'),('designer','view_catalog'),
+  -- Designer (workspace only: boards, cards. No catalog, clients, orders, or finance.)
+  ('designer','view_all_boards'),('designer','create_cards'),('designer','edit_cards'),
 
   -- Accountant
   ('accountant','view_invoices'),('accountant','create_invoices'),('accountant','edit_invoices'),('accountant','record_payment'),
@@ -46,6 +46,10 @@ insert into public.role_permissions(role_id, permission_key) values
   -- Client
   ('client','view_catalog')
 on conflict do nothing;
+
+-- Designers must not keep catalog access from an older seed.
+delete from public.role_permissions
+where role_id = 'designer' and permission_key = 'view_catalog';
 
 -- Owner: grant every permission ever referenced
 insert into public.role_permissions(role_id, permission_key)

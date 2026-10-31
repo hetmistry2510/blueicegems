@@ -1215,17 +1215,91 @@ body.client-mode .sidebar-footer { display: none; }
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.card-title-edit {
-  flex-shrink: 0;
-  margin-left: auto;
-  min-height: 24px;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
-  gap: 4px;
+.card-detail-title-row .modal-title.card-title-editable {
+  cursor: text;
+  border-radius: 6px;
+  padding: 2px 6px;
+  margin-left: -6px;
+}
+.card-detail-title-row .modal-title.card-title-editable:hover {
   background: var(--color-surface-2);
 }
+.card-detail-title-row .modal-title.card-title-editable.is-editing {
+  background: transparent;
+  padding: 0;
+  margin-left: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+.card-title-input {
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--color-primary);
+  background: var(--color-surface);
+}
+.card-title-menu-wrap {
+  position: relative;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.card-title-menu-btn {
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  border-radius: 8px;
+  color: var(--color-text-soft);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.card-title-menu-btn:hover {
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+.card-title-dots {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 -5px 0 currentColor, 0 5px 0 currentColor;
+}
+.card-title-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 160px;
+  padding: 6px;
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border, #eef2f7);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+}
+.card-title-menu[hidden] { display: none; }
+.card-title-menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 8px 10px;
+  font-size: 13px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--color-text, #0f172a);
+}
+.card-title-menu-item:hover { background: var(--color-surface-2, #f1f3f8); }
+.card-title-menu-item-danger { color: var(--color-danger, #b91c1c); }
 .card-detail-header {
   z-index: 4;
   background: var(--color-surface);
@@ -1450,6 +1524,50 @@ body.client-mode .sidebar-footer { display: none; }
   font-weight: 600;
   cursor: pointer;
 }
+.card-comment-audio {
+  margin-left: auto;
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.card-comment-audio.is-recording {
+  background: #b91c1c;
+  color: #fff;
+  border-color: #b91c1c;
+}
+.comment-attachments {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+}
+.comment-audio {
+  display: block;
+  width: min(100%, 280px);
+  height: 36px;
+}
+.comment-audio-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.comment-audio-chip audio {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+}
+.comment-audio-remove {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 6px;
+}
 .comment-heading { font-weight: 700; font-size: 14px; margin: 2px 0; }
 .comment-list-items { margin: 4px 0 4px 18px; padding: 0; }
 .comment-list-items li { margin: 2px 0; }
@@ -1520,6 +1638,9 @@ body.client-mode .sidebar-footer { display: none; }
 }
 .comment-author { font-weight: 600; }
 .comment-time { color: var(--color-text-muted); font-size: 11px; margin-left: 6px; }
+.comment-edited { color: var(--color-text-muted); font-size: 11px; margin-left: 6px; }
+.comment-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.comment-edit,
 .comment-delete {
   flex-shrink: 0;
   border: 0;
@@ -1531,6 +1652,26 @@ body.client-mode .sidebar-footer { display: none; }
   border-radius: 6px;
   cursor: pointer;
 }
+.comment-edit:hover {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.comment-edit-form { margin-top: 8px; }
+.comment-edit-box {
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+  font-family: inherit;
+  background: #fff;
+  color: var(--color-text);
+}
+.comment-edit-box:focus { outline: none; border-color: var(--color-primary); }
+.comment-edit-actions { display: flex; gap: 8px; margin-top: 8px; }
 .comment-delete:hover {
   color: var(--color-danger);
   background: var(--color-danger-soft);
@@ -2645,15 +2786,36 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
   width: 100%;
   min-width: 0;
 }
-.board-header-main { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.board-header-main { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1; }
 .board-header-title {
   margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.2px;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.board-back, .board-header-action, .board-tab {
+.board-header-tools {
+  display: flex; align-items: center; gap: 6px;
+  margin-left: auto; flex-shrink: 0;
+}
+.board-back {
   display: inline-flex; align-items: center; gap: 5px;
 }
-.board-header .board-star { position: static; font-size: 18px; flex-shrink: 0; }
+.board-header .board-star {
+  position: static; font-size: 16px; flex-shrink: 0;
+  width: 34px; height: 34px;
+}
+.board-settings {
+  background: rgba(0,0,0,0.2);
+  border: none; color: #fff;
+  width: 34px; height: 34px;
+  border-radius: 50%;
+  padding: 0; cursor: pointer;
+  display: grid; place-items: center;
+  flex-shrink: 0;
+}
+.board-settings:hover { background: rgba(255,255,255,0.22); }
+.board-settings svg { display: block; }
 /* Badge stays with the title; avatars sit with the action buttons. */
 .board-header-meta { display: contents; }
 .board-visibility {
@@ -2661,11 +2823,6 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
   font-size: 10px; padding: 3px 8px; border-radius: 10px;
   text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;
   order: 1;
-}
-.board-header-actions {
-  order: 3;
-  display: flex; align-items: center; gap: 2px;
-  flex-wrap: wrap;
 }
 .board-members { display: flex; align-items: center; order: 2; margin-left: auto; }
 .board-members .kcard-avatar {
@@ -2688,16 +2845,6 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
   min-width: 0;
   box-sizing: border-box;
 }
-.board-tabs { display: flex; gap: 4px; min-width: 0; }
-.board-tab {
-  background: transparent; border: none;
-  padding: 5px 10px; border-radius: 6px;
-  font-size: 12.5px; font-weight: 500; color: var(--color-text-soft);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.board-tab:hover { background: var(--color-surface-2); color: var(--color-text); }
-.board-tab.active { background: var(--color-primary); color: white; }
 .board-toolbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .board-toolbar input, .board-toolbar select {
   padding: 5px 9px; font-size: 12px;
@@ -2965,6 +3112,7 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
 .todo-composer-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
 }
@@ -2974,6 +3122,34 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
   border-radius: 6px;
   border: 1px solid var(--color-border);
   font-size: 12px;
+  background: white;
+}
+.todo-assign-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  letter-spacing: 0.2px;
+}
+.todo-assign-label select {
+  max-width: 190px;
+}
+.todo-assign-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--color-text-muted);
+}
+.todo-mention-wrap { position: relative; }
+.todo-mention-wrap .mention-menu { bottom: auto; top: calc(100% + 4px); }
+.todo-who {
+  font-weight: 700;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  padding: 1px 6px;
+  border-radius: 6px;
 }
 
 .todo-item {
@@ -3733,8 +3909,7 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
     margin-left: 0;
     justify-content: flex-start;
   }
-  .kanban-zoom-tab { display: inline-flex; }
-  .kanban-zoom-btn { display: none; }
+  .kanban-zoom-btn { display: flex; }
 
   /* Boards landing — single column on small phones */
   .boards-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -3742,17 +3917,14 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
   .board-card-name { font-size: 13px; }
   .roles-grid, .dept-grid, .catalog-grid { grid-template-columns: 1fr; gap: 10px; }
 
-  /* Board header — one card.
-     Row 1: back / title / star
-     Row 2: visibility badge on the left, member avatars on the right
-     Row 3: action buttons, equal width
-     View tabs share the width so Calendar and Members both stay visible. */
+  /* Board header — title row only. The view-tab strip is gone on phones,
+     so the gold bar is a complete rounded card by itself. */
   .board-header {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
     padding: 12px;
-    border-radius: 12px 12px 0 0;
+    border-radius: 12px;
   }
   .board-header-main {
     display: grid;
@@ -3805,98 +3977,12 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
     flex-shrink: 0;
   }
   .board-members .kcard-avatar:first-child { margin-left: 0; }
-  .board-header-actions,
-  .board-header-actions.actions-2 {
-    grid-area: actions;
-    order: 0;
-    margin-left: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-    justify-content: stretch;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-  }
-  .board-header-action {
-    display: flex;
-    width: 100%;
-    min-width: 0;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    min-height: 46px;
-    padding: 6px 4px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.15;
-    white-space: nowrap;
-    overflow: hidden;
-    background: rgba(255,255,255,0.16);
-    border-radius: 10px;
-    color: #fff;
-  }
-  .board-header-action:hover { background: rgba(255,255,255,0.28); }
-  .bha-icon { font-size: 16px; line-height: 1; }
-  .bha-label {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    text-align: center;
-  }
-  /* Two actions fit on one short line. Three stay stacked so the labels
-     do not run into each other. */
-  .board-header-actions.actions-2 .board-header-action {
-    flex-direction: row;
-    min-height: 34px;
-    padding: 4px 8px;
-    font-size: 13px;
-    gap: 6px;
-  }
-  .board-subnav {
-    display: block;
-    padding: 6px;
-    overflow: hidden;
-    border-radius: 0 0 12px 12px;
-  }
-  .board-tabs {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    width: 100%;
-    overflow: visible;
-  }
-  .board-tab {
-    display: flex;
-    width: 100%;
-    flex-direction: column;
-    justify-content: center;
-    gap: 2px;
-    padding: 7px 2px;
-    min-height: 48px;
-    min-width: 0;
-    font-size: 11px;
-    line-height: 1.15;
-    border-radius: 8px;
-  }
-  .kanban-zoom-tab {
-    grid-column: 1 / -1;
-    flex-direction: row;
-    min-height: 36px;
-    gap: 6px;
-  }
-  .bt-icon { font-size: 15px; line-height: 1; }
-  .bt-label {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* Filter/search toolbar (Filter cards, All priorities, All members, All
-     labels) hidden on mobile — on a narrow board view these took up a
-     full stacked row each before you even reach the cards. Filtering is
-     still available on desktop/tablet where there's room for it. */
-  .board-toolbar { display: none; }
+  .board-header-tools { margin-left: 0; gap: 4px; }
+  .board-header .board-star,
+  .board-settings { width: 36px; height: 36px; }
+  /* The Board / List / Calendar / Members strip, and the filter toolbar
+     under it, are both hidden on a phone. Filters stay on wider screens. */
+  .board-subnav { display: none; }
 
   /* Modal — fullscreen on mobile */
   .modal-backdrop { padding: 0; }
@@ -3924,6 +4010,11 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .card-detail-title-row .modal-title.is-editing {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
   .card-detail-header .modal-close {
     flex-shrink: 0;
     margin-top: -4px;
@@ -3935,7 +4026,7 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
   .modal-body { padding: 14px; }
 
   /* Detail cover smaller in modals on mobile. The hint stays inside the
-     gold box, under the title, instead of covering Edit. */
+     gold box, under the title. */
   .detail-cover {
     height: 148px !important;
     min-height: 148px;
@@ -4749,5 +4840,77 @@ body.dark-bg .notif-footer {
   min-height: 44px;
   justify-content: center;
   font-weight: 600;
+}
+
+.product-steps {
+  margin-top: 10px;
+}
+.product-steps-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--color-text);
+}
+.product-steps-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.product-steps-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 4px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.product-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.product-step.is-done {
+  color: var(--color-text-soft);
+}
+.product-step.is-now {
+  color: var(--color-text);
+  font-weight: 700;
+}
+.product-step-mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1.5px solid var(--color-border);
+  background: var(--color-surface);
+  flex-shrink: 0;
+}
+.product-step.is-done .product-step-mark {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #fff;
+}
+.product-step.is-now .product-step-mark {
+  background: #a87a1e;
+  border-color: #a87a1e;
+  color: #fff;
+  box-shadow: 0 0 0 3px rgba(168, 122, 30, 0.22);
+}
+.product-step-here {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #a87a1e;
+}
+.product-step-arrow {
+  color: var(--color-border);
+  font-size: 12px;
+  margin-left: 2px;
 }
 

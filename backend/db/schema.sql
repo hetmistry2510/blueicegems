@@ -248,8 +248,12 @@ create table if not exists public.card_comments (
   author_id  uuid references public.profiles(id) on delete set null,
   author_kind text check (author_kind in ('staff','client')) default 'staff',
   body       text not null,
-  created_at timestamptz default now()
+  created_at timestamptz default now(),
+  updated_at timestamptz
 );
+-- Existing databases were created before updated_at. CREATE TABLE above
+-- does not add it to a table that already exists.
+alter table public.card_comments add column if not exists updated_at timestamptz;
 
 create table if not exists public.card_activity (
   id         uuid primary key default uuid_generate_v4(),
@@ -395,16 +399,27 @@ end $$;
 -- 8. PERSONAL TO-DO LIST (per user)
 -- =====================================================================
 create table if not exists public.personal_todos (
-  id         uuid primary key default uuid_generate_v4(),
-  user_id    uuid not null references public.profiles(id) on delete cascade,
-  text       text not null,
-  done       boolean default false,
-  priority   text check (priority in ('low','medium','high','urgent')) default 'medium',
-  due_date   date,
-  created_at timestamptz default now(),
-  updated_at timestamptz default now()
+  id          uuid primary key default uuid_generate_v4(),
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  text        text not null,
+  done        boolean default false,
+  priority    text check (priority in ('low','medium','high','urgent')) default 'medium',
+  due_date    date,
+  -- Who the task is for, who sent it, and who was @mentioned.
+  -- user_id stays the person who must do the task (their My To-Do list).
+  assigned_to uuid references public.profiles(id) on delete set null,
+  assigned_by uuid references public.profiles(id) on delete set null,
+  mentions    uuid[] default '{}',
+  created_at  timestamptz default now(),
+  updated_at  timestamptz default now()
 );
+-- Existing databases: CREATE TABLE IF NOT EXISTS will not add new columns.
+alter table public.personal_todos add column if not exists assigned_to uuid references public.profiles(id) on delete set null;
+alter table public.personal_todos add column if not exists assigned_by uuid references public.profiles(id) on delete set null;
+alter table public.personal_todos add column if not exists mentions uuid[] default '{}';
 create index if not exists personal_todos_user_idx on public.personal_todos(user_id, done);
+create index if not exists personal_todos_assigned_to_idx on public.personal_todos(assigned_to);
+create index if not exists personal_todos_assigned_by_idx on public.personal_todos(assigned_by);
 
 -- =====================================================================
 -- 9. NOTIFICATIONS

@@ -210,6 +210,13 @@ function getDesignerBoard() {
 // is only created if no such board exists at all.
 function _ensureProductionFloorBoardExists() {
   let board = DATA.boards.find(b => b.name === "Production Floor");
+  if (board && !board.visibleToRoles) {
+    board.visibleToRoles = ["owner", "sales", "hod", "production"];
+  }
+  if (board && !(board.columns || []).some(col => normalizeBoardColumnName(col.name) === "order confirmed")) {
+    board.columns = board.columns || [];
+    board.columns.unshift({ id: "order_confirmed", name: "Order Confirmed", color: "#16a34a", wipLimit: null });
+  }
   if (!board) {
     board = {
       id: "b2",
@@ -290,13 +297,69 @@ function isClientSyncAllowedPhase(columnName) {
   return CLIENT_SYNC_ALLOWED_PHASES.includes(normalizeBoardColumnName(columnName));
 }
 
-// Production Floor board (b2) columns are granular manufacturing steps
-// (Queue, CAD, Wax Model, Casting, Stone Setting, Polishing...) and don't
-// share names with the client's simplified production-facing phases - so
-// unlike syncLinkedClientCard below (which matches by normalized column
-// NAME), this maps to the client phase it mirrors onto. Any Production
-// Floor column not listed here simply doesn't sync - safe default, same
-// reasoning as CLIENT_SYNC_ALLOWED_PHASES above.
+// The designer confirms the order, and that finishes her work. Order
+// Confirmed stays on her board. Every column after it (production, QC,
+// shipping, delivery) is hidden, including names that do not match this
+// list but sit after the confirm column on the same board.
+function isOrderConfirmedPhase(columnName) {
+  const n = normalizeBoardColumnName(columnName);
+  return n === "order confirmed" || n === "confirmed order";
+}
+
+function isDesignerSidePhase(columnName) {
+  const n = normalizeBoardColumnName(columnName);
+  return n === "on hold" || n === "cancelled" || n === "canceled";
+}
+
+const DESIGNER_POST_CONFIRM_PHASES = [
+  "production",
+  "in production",
+  "quality check",
+  "ready to ship",
+  "shipped",
+  "shipping",
+  "shipping details",
+  "delivered",
+  "queue",
+  "cad",
+  "wax model",
+  "casting",
+  "stone setting",
+  "polishing",
+].map(normalizeBoardColumnName);
+
+function isDesignerPostConfirmPhase(columnName) {
+  return DESIGNER_POST_CONFIRM_PHASES.includes(normalizeBoardColumnName(columnName));
+}
+
+// True when this column is past the designer's last step. On Hold and
+// Cancelled stay available. Order Confirmed itself stays visible.
+function columnIsAfterOrderConfirm(columns, col) {
+  if (!col) return false;
+  if (isDesignerSidePhase(col.name) || isOrderConfirmedPhase(col.name)) return false;
+  const list = columns || [];
+  const confirmIdx = list.findIndex(c => isOrderConfirmedPhase(c.name));
+  if (confirmIdx >= 0) {
+    const idx = list.findIndex(c => c.id === col.id);
+    if (idx > confirmIdx) return true;
+    if (idx >= 0 && idx < confirmIdx) return false;
+  }
+  return isDesignerPostConfirmPhase(col.name);
+}
+
+function isDesignerFinishedPhase(columnName) {
+  return isDesignerPostConfirmPhase(columnName);
+}
+
+function designerSelectableColumns(columns, currentId) {
+  const list = columns || [];
+  return list.filter(col => col.id === currentId || !columnIsAfterOrderConfirm(list, col));
+}
+
+// Production Floor steps are mirrored onto the client board one-for-one
+// (Queue, CAD, Wax Model, Casting, Stone Setting, Polishing, ...) so the
+// client can see exactly where the product is. Older client boards that
+// still have a single "Production" column fall back to that column.
 //
 // IMPORTANT: keyed by normalized column NAME, not id. Column ids here
 // ("cad", "wax", "queue"...) only exist in this file's hardcoded demo
@@ -310,14 +373,24 @@ function isClientSyncAllowedPhase(columnName) {
 // the hardcoded "b2". Names are stable across demo and live data; ids are not.
 const PRODUCTION_TO_CLIENT_PHASE_NAME = {
   "order confirmed": "Order Confirmed",
-  "queue":            "Production",
-  "cad":              "Production",
-  "wax model":        "Production",
-  "casting":          "Production",
-  "stone setting":    "Production",
-  "polishing":        "Production",
+  "queue":            "Queue",
+  "cad":              "CAD",
+  "wax model":        "Wax Model",
+  "casting":          "Casting",
+  "stone setting":    "Stone Setting",
+  "polishing":        "Polishing",
   "quality check":    "Quality Check",
   "ready to ship":    "Ready to Ship",
+};
+
+// Boards created before each product step had its own column.
+const PRODUCTION_COLLAPSED_PHASE = {
+  "queue":         "Production",
+  "cad":           "Production",
+  "wax model":     "Production",
+  "casting":       "Production",
+  "stone setting": "Production",
+  "polishing":     "Production",
 };
 
 // Production Floor → Client direction. The production team (Owner/Sales/
@@ -360,6 +433,15 @@ function syncLinkedProductionCard(card, board, column, options = {}) {
     if (clientPhaseName) {
       targetColumn = targetBoard.columns?.find(
         col => normalizeBoardColumnName(col.name) === normalizeBoardColumnName(clientPhaseName)
+      );
+    }
+  }
+
+  if (!targetColumn) {
+    const collapsed = PRODUCTION_COLLAPSED_PHASE[normalizeBoardColumnName(column.name)];
+    if (collapsed) {
+      targetColumn = targetBoard.columns?.find(
+        col => normalizeBoardColumnName(col.name) === normalizeBoardColumnName(collapsed)
       );
     }
   }
@@ -584,29 +666,36 @@ function syncLinkedClientCard(card, board, column, options = {}) {
   return { linked, targetBoard, targetColumn };
 }
 
-// One-time hand-off: once a design reaches "Order Confirmed", it moves onto
-// Production Floor's own "Order Confirmed" column as a fresh card, and the
-// old Designer Board card is archived (removing it from the Designer's view
-// and from the client-mirror system, which already skips archived cards).
-// The Production Floor card is deliberately hidden from the Designer role
-// (see BoardView.render's role filter in kanban.js) - Owner, Sales, HOD,
-// and the Client can all see it; the Designer's involvement ends here.
+// One-time hand-off: once a design reaches "Order Confirmed", a copy is
+// placed on Production Floor's "Order Confirmed" column. The client still
+// tracks the original. Confirming is the designer's last step, so every
+// phase after it is hidden on her board. The production copy is flagged
+// hiddenFromDesigner.
 function handOffToProductionFloor(sourceCard, designerCard) {
   if (!sourceCard) return null;
   const productionBoard = getProductionFloorBoard(); // "Production Floor"
   if (!productionBoard) return null;
+  if (sourceCard.boardId === productionBoard.id) return null;
   const targetColumn = productionBoard.columns.find(col => normalizeBoardColumnName(col.name) === normalizeBoardColumnName("Order Confirmed"))
     || productionBoard.columns[0];
   if (!targetColumn) return null;
 
+  const marker = sourceCard.dbId ? `handoff:${sourceCard.dbId}` : null;
   const productionCardId = (sourceCard.id || "CARD") + "-PROD";
-  let productionCard = DATA.cards.find(c => c.id === productionCardId);
+  let productionCard = DATA.cards.find(c => c.id === productionCardId)
+    || (marker ? DATA.cards.find(c => c.boardId === productionBoard.id && (c.labels || []).includes(marker)) : null);
 
   const productionData = {
-    id: productionCardId,
-    dbId: sourceCard.dbId || null,
+    id: productionCard?.id || productionCardId,
+    // Never reuse the client's dbId. Dragging this copy used to move the
+    // client's real order off their board. The server creates its own row
+    // when the order is confirmed; this local copy is only for the current
+    // session until that row loads.
+    dbId: productionCard?.dbId && productionCard.dbId !== sourceCard.dbId ? productionCard.dbId : null,
     boardId: productionBoard.id,
-    status: targetColumn.id,
+    status: productionCard?.status && productionBoard.columns.some(col => col.id === productionCard.status)
+      ? productionCard.status
+      : targetColumn.id,
     sourceCardId: sourceCard.id,
     linkedCardId: sourceCard.id,
     clientBoardId: sourceCard.boardId,
@@ -617,55 +706,78 @@ function handOffToProductionFloor(sourceCard, designerCard) {
     priority: sourceCard.priority,
     metal: sourceCard.metal,
     icon: sourceCard.icon,
+    labels: marker ? [marker, ...(sourceCard.labels || []).filter(l => l !== marker)] : (sourceCard.labels || []),
     budget: sourceCard.budget,
     dueDate: sourceCard.dueDate,
     approvalStatus: "approved",
     accepted: true,
     archived: false,
-    assignees: [], // never auto-assigned to a designer - this is now HOD/production territory
+    assignees: [], // never auto-assigned to a designer - this is now production territory
     hiddenFromDesigner: true,
     coverImage: sourceCard.coverImage || null,
     voiceNote: sourceCard.voiceNote || null,
+    voiceFileId: sourceCard.voiceFileId || null,
+    voiceNotes: Array.isArray(sourceCard.voiceNotes) ? sourceCard.voiceNotes.map(v => ({ ...v })) : [],
     attachments: sourceCard.attachments || [],
     comments: sourceCard.comments || [],
     orderDetails: sourceCard.orderDetails || null,
   };
 
-  if (!productionCard) {
-    productionData.activity = [{ time: "just now", text: `Order ${sourceCard.id} confirmed - handed off to Production Floor` }];
-    DATA.cards.push(productionData);
-    productionCard = DATA.cards[DATA.cards.length - 1];
-    bringCardToColumnTop(productionCard);
-  } else {
-    productionData.activity = productionCard.activity || [];
-    productionData.activity.unshift({ time: "just now", text: `Order ${sourceCard.id} confirmed - handed off to Production Floor` });
-    Object.assign(productionCard, productionData, { id: productionCard.id });
+  if (productionCard) {
+    sourceCard.linkedCardId = productionCard.id;
+    return productionCard;
   }
+
+  productionData.activity = [{ time: "just now", text: `Order ${sourceCard.id} confirmed - handed off to Production Floor` }];
+  DATA.cards.push(productionData);
+  productionCard = DATA.cards[DATA.cards.length - 1];
+  bringCardToColumnTop(productionCard);
 
   // Repoint the client's card at Production Floor - the Designer Board is
   // no longer part of this design's future, so future lookups (findLinkedCard)
   // should resolve to the Production Floor card, not the old Designer card.
-  sourceCard.linkedCardId = productionCardId;
+  sourceCard.linkedCardId = productionCard.id;
 
-  // NOTE: the Designer Board card is intentionally NOT archived here.
-  // Per business requirement, "Order Confirmed" must stay visible on BOTH
-  // the Client Board and the Designer Board - archiving used to remove it
-  // from cardsOnBoard()/cardsVisibleOnBoard() (both skip archived cards)
-  // before the Designer's screen ever re-rendered, so the phase change was
-  // never actually seen. It now simply remains on the Designer Board in
-  // its "Order Confirmed" column (already set by syncLinkedClientCard just
-  // before this function runs) while a separate card is also created on
-  // Production Floor for the production team to pick up from here.
-  if (designerCard) {
+  // Confirming the order is the designer's last step. The card stays on
+  // the client board, a copy goes to Production Floor, and she does not
+  // see Production, Quality Check, shipping, or delivery.
+  if (designerCard && designerCard !== sourceCard) {
     designerCard.activity = designerCard.activity || [];
-    designerCard.activity.unshift({ time: "just now", text: "Order confirmed - also handed off to Production Floor" });
+    designerCard.activity.unshift({ time: "just now", text: "Order confirmed - handed off to Production Floor. Design work is complete." });
   }
 
   if (typeof persistProductionHandoff === "function") {
     persistProductionHandoff(sourceCard, productionCard);
   }
+  if (typeof notifyRoles === "function") {
+    notifyRoles(["production"], {
+      title: "Order confirmed",
+      text: `"${sourceCard.title}" (${sourceCard.id}) is on Production Floor, ready to start`,
+      cardId: productionCard.id,
+      clientId: sourceCard.clientId || null,
+      type: "production",
+      level: "info",
+    });
+  }
 
   return productionCard;
+}
+
+// Call after any move into "Order Confirmed", including cards that have no
+// designer/client link. syncLinkedClientCard also calls the hand-off; running
+// it twice is safe because the production copy is matched by id.
+function maybeHandOffConfirmedOrder(card, column) {
+  if (!card || !column || !isOrderConfirmedPhase(column.name)) return null;
+  const productionBoard = typeof getProductionFloorBoard === "function" ? getProductionFloorBoard() : null;
+  if (productionBoard && card.boardId === productionBoard.id) return null;
+  const source = card.sourceCardId
+    ? ((DATA.cards || []).find(c => c.id === card.sourceCardId) || card)
+    : card;
+  if (productionBoard && source.boardId === productionBoard.id) return null;
+  const designer = card.sourceCardId
+    ? card
+    : (DATA.cards || []).find(c => c.sourceCardId === source.id && c.id !== source.id && !c.hiddenFromDesigner) || null;
+  return handOffToProductionFloor(source, designer);
 }
 
 function ensureDesignerBoardCard(card, options = {}) {
@@ -711,6 +823,10 @@ function ensureDesignerBoardCard(card, options = {}) {
   designerCard.accepted = true;
   designerCard.coverImage = card.coverImage || designerCard.coverImage || null;
   designerCard.voiceNote = card.voiceNote || designerCard.voiceNote || null;
+  designerCard.voiceFileId = card.voiceFileId || designerCard.voiceFileId || null;
+  if (Array.isArray(card.voiceNotes) && card.voiceNotes.length) {
+    designerCard.voiceNotes = card.voiceNotes.map(v => ({ ...v }));
+  }
   designerCard.attachments = Array.isArray(card.attachments) && card.attachments.length
     ? [...card.attachments]
     : (Array.isArray(designerCard.attachments) ? designerCard.attachments : []);

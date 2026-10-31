@@ -37,7 +37,7 @@ const Auth = {
     // the original token forever, and requests start failing with 401 once
     // that original token expires - even though Supabase's own session is fine.
     Auth.supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN") {
+      if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN" || event === "INITIAL_SESSION") {
         if (session?.access_token) API.setToken(session.access_token);
       }
       if (event === "SIGNED_OUT") {
