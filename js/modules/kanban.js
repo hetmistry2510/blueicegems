@@ -904,11 +904,12 @@ const ProjectsView = {
             </div>
 
             ${voiceCaptureBoxHTML()}
+            ${cardAttachBoxHTML()}
 
             <div class="composer-actions">
               <button class="btn btn-sm btn-primary" onclick="BoardView.submitComposer('${col.id}')">Add Card</button>
               <button type="button" class="btn btn-sm composer-close" onclick="BoardView.closeComposer()">Cancel</button>
-              <button type="button" class="btn btn-sm composer-full" onclick="BoardView.closeComposer();Forms.newCard('${col.id}','${board.id}')" title="Open the full form">Full form</button>
+              <button type="button" class="btn btn-sm composer-full" onclick="BoardView.closeComposer({keepFiles:true});Forms.newCard('${col.id}','${board.id}',{keepFiles:true})" title="Open the full form">Full form</button>
             </div>
           </div>
         ` : (canAddCard ? `
@@ -928,7 +929,10 @@ const ProjectsView = {
 
   // ---------- Inline quick-add composer ----------
   openComposer(colId) {
-    if (typeof Forms !== "undefined") Forms._voiceBlob = null;
+    if (typeof Forms !== "undefined") {
+      Forms._voiceBlob = null;
+      if (Forms.clearPendingFiles) Forms.clearPendingFiles();
+    }
     Kanban.composerColId = colId;
     AppState.refresh();
     setTimeout(() => {
@@ -937,8 +941,10 @@ const ProjectsView = {
     }, 0);
   },
 
-  closeComposer() {
+  closeComposer(opts) {
+    const keepFiles = !!(opts && opts.keepFiles);
     Kanban.composerColId = null;
+    if (!keepFiles && typeof Forms !== "undefined" && Forms.clearPendingFiles) Forms.clearPendingFiles();
     AppState.refresh();
   },
 
@@ -1003,9 +1009,18 @@ const ProjectsView = {
             voiceNote = " Voice note could not be saved.";
           }
         }
+        const pendingFiles = (typeof Forms !== "undefined" && Forms._pendingAttachments) || [];
+        let fileNote = "";
+        if (pendingFiles.length && typeof Forms !== "undefined" && Forms._applyAttachments) {
+          const failedFiles = await Forms._applyAttachments(local, pendingFiles);
+          fileNote = failedFiles
+            ? " Some files could not be saved."
+            : ` ${pendingFiles.length} file${pendingFiles.length === 1 ? "" : "s"} attached.`;
+          Forms.clearPendingFiles();
+        }
         if (typeof Forms !== "undefined") Forms._voiceBlob = null;
         DATA.cards.push(local);
-        showToast(`✓ ${row.code || "Card"} saved${voiceNote}`);
+        showToast(`✓ ${row.code || "Card"} saved${voiceNote}${fileNote}`);
         Kanban.composerColId = null;
         AppState.refresh();
         return;
@@ -1017,6 +1032,7 @@ const ProjectsView = {
 
     // PROTOTYPE MODE - in-memory only
     const voiceBlob = (typeof Forms !== "undefined") ? Forms._voiceBlob : null;
+    const pendingFiles = (typeof Forms !== "undefined" && Forms._pendingAttachments) ? Forms._pendingAttachments.slice() : [];
     if (typeof Forms !== "undefined") Forms._voiceBlob = null;
     const prefix = (board.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const card = {
@@ -1030,8 +1046,12 @@ const ProjectsView = {
       position: topPositionForColumn(board.id, colId),
       voiceNote: voiceBlob ? URL.createObjectURL(voiceBlob) : null,
     };
+    if (typeof Forms !== "undefined" && Forms._applyAttachments) {
+      await Forms._applyAttachments(card, pendingFiles);
+      Forms.clearPendingFiles();
+    }
     DATA.cards.push(card);
-    showToast(`✓ ${card.id} added`);
+    showToast(pendingFiles.length ? `✓ ${card.id} added. ${pendingFiles.length} file${pendingFiles.length === 1 ? "" : "s"} attached.` : `✓ ${card.id} added`);
     Kanban.composerColId = null;
     AppState.refresh();
   },
@@ -1173,17 +1193,9 @@ const ProjectsView = {
           </div>
 
           <!-- Bottom / Footer Row (Like Image 1: ☰, 💬 1, 📎 2) -->
-          <div style="
-            display:flex;
-            align-items:center;
-            justify-content:space-between;
-            padding-top:6px;
-            margin-top:2px;
-            font-size:11.5px;
-            color:#94a3b8;
-          ">
+          <div class="kcard-foot">
             <!-- Left icons: ☰, 💬, 📎 -->
-            <div style="display:flex;align-items:center;gap:10px;">
+            <div class="kcard-foot-icons">
               ${hasDesc ? `
                 <span title="Has description" style="display:inline-flex;align-items:center;color:#64748b;">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1224,34 +1236,19 @@ const ProjectsView = {
             </div>
 
             <!-- Right icons: Due date & Owner Price -->
-            <div style="display:flex;align-items:center;gap:6px;">
+            <div class="kcard-foot-side">
               ${c.dueDate ? `
-                <span style="
-                  font-size:10.5px;
-                  font-weight:600;
-                  padding:1.5px 6px;
-                  border-radius:5px;
+                <span class="kcard-due" style="
                   background:${isOverdue ? '#fef2f2' : '#f8fafc'};
                   color:${isOverdue ? '#dc2626' : '#64748b'};
                   border:1px solid ${isOverdue ? '#fecaca' : '#e2e8f0'};
-                  white-space:nowrap;
                 ">
                   📅 ${fmtDate(c.dueDate)}
                 </span>
               ` : ""}
 
               ${isOwner && priceVal > 0 ? `
-                <span class="owner-only-inline" style="
-                  font-size:11px;
-                  font-weight:700;
-                  color:#854d0e;
-                  background:#fef9c3;
-                  border:1px solid #fde68a;
-                  padding:1.5px 6px;
-                  border-radius:5px;
-                  white-space:nowrap;
-                  cursor:pointer;
-                " title="Order Budget / Price (Click to edit)" onclick="event.stopPropagation(); BoardView.quickSetBudget('${c.id}')">
+                <span class="kcard-price owner-only-inline" title="Order Budget / Price (Click to edit)" onclick="event.stopPropagation(); BoardView.quickSetBudget('${c.id}')">
                   💰 ${inr(priceVal)}
                 </span>
               ` : ""}
@@ -1938,11 +1935,43 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     return result;
   },
 
-  // Escape comment text, then highlight @Mentions as chips.
+  // Escape comment text, then show bold, italic, lists, links, and @mentions.
+  _formatCommentInline(safe) {
+    let s = safe;
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/~~([^~]+)~~/g, "<s>$1</s>");
+    s = s.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    s = s.replace(/@([A-Za-z][A-Za-z0-9]*)/g, '<span class="mention-chip">@$1</span>');
+    return s;
+  },
   _renderCommentText(text) {
-    let safe = escapeHtml(text || "");
-    safe = safe.replace(/@([A-Za-z][A-Za-z0-9]*)/g, '<span class="mention-chip">@$1</span>');
-    return safe.replace(/\n/g, "<br>");
+    const lines = String(text || "").split("\n");
+    const html = [];
+    let list = null;
+    const close = () => { if (list) { html.push(`</${list}>`); list = null; } };
+    lines.forEach(line => {
+      const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+      const num = line.match(/^\s*\d+\.\s+(.*)$/);
+      const heading = line.match(/^#\s+(.*)$/);
+      if (bullet) {
+        if (list !== "ul") { close(); html.push('<ul class="comment-list-items">'); list = "ul"; }
+        html.push(`<li>${BoardView._formatCommentInline(escapeHtml(bullet[1]))}</li>`);
+      } else if (num) {
+        if (list !== "ol") { close(); html.push('<ol class="comment-list-items">'); list = "ol"; }
+        html.push(`<li>${BoardView._formatCommentInline(escapeHtml(num[1]))}</li>`);
+      } else if (heading) {
+        close();
+        html.push(`<div class="comment-heading">${BoardView._formatCommentInline(escapeHtml(heading[1]))}</div>`);
+      } else if (!line.trim()) {
+        close();
+      } else {
+        close();
+        html.push(`<div>${BoardView._formatCommentInline(escapeHtml(line))}</div>`);
+      }
+    });
+    close();
+    return html.join("") || "";
   },
 
   // ────────────────────────────────────────────────────────────
@@ -2582,18 +2611,15 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 
     // Status dropdown - all columns on this board
     const statusOpts = board.columns.map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${co.name}</option>`).join("");
+    const myWatchId = (typeof Session !== "undefined" && Session.userId) ? Session.userId() : "";
+    const watchingThis = !!(myWatchId && (c.watchers || []).includes(myWatchId));
 
     const html = `
       <div class="modal-header card-detail-header">
         <div class="card-detail-head">
-          <div class="card-detail-crumb">
-            <span class="card-detail-crumb-item">${board.icon} ${board.name}</span>
-            <span class="card-detail-crumb-item" style="color:${col?.color};font-weight:600;">› ${col?.name}</span>
-            <span class="card-detail-crumb-item">· ${c.id}</span>
-            ${c.archived ? '<span class="status-pill status-hold">ARCHIVED</span>' : ''}
-          </div>
           <div class="card-detail-title-row">
             <h2 class="modal-title" id="cardDetailTitle_${c.id}">${c.title}</h2>
+            ${c.archived ? '<span class="status-pill status-hold">ARCHIVED</span>' : ''}
             ${canEdit ? `<button class="btn card-title-edit" title="Edit title" onclick="BoardView.editCardTitle('${c.id}')">✏️ Edit</button>` : ''}
           </div>
         </div>
@@ -2817,20 +2843,6 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                     ` : ""}
                   </div>`).join("")}
               </div>
-              <div style="position:relative;">
-                <textarea id="newComment_${c.id}" class="card-comment-box" placeholder="Write a comment..."
-                  oninput="BoardView.onMentionInput(event,'${c.id}')"
-                  onkeydown="BoardView.onMentionKeydown(event,'${c.id}')"></textarea>
-                <div id="mentionMenu_${c.id}" class="mention-menu" style="display:none;"></div>
-              </div>
-              <div class="card-comment-actions">
-                <label class="btn">
-                  📎 Attach to comment
-                  <input type="file" multiple style="display:none;" onchange="BoardView.stageCommentFiles('${c.id}', this)" />
-                </label>
-                <div id="commentFileChips_${c.id}" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
-                <button class="btn btn-primary" onclick="BoardView.addComment('${c.id}')">Post comment</button>
-              </div>
             </div>
 
             <div style="min-width:0;">
@@ -2879,6 +2891,73 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                 ? `<button class="btn" onclick="BoardView.unarchive('${c.id}')">↩️ Unarchive</button>`
                 : `<button class="btn" onclick="BoardView.archiveCard('${c.id}')">📥 Archive</button>`;
             })()}
+          </div>
+        </div>
+      </div>
+      <div class="card-comment-dock" id="commentDock_${c.id}" data-card-id="${c.id}">
+        <button type="button" class="card-comment-prompt" onclick="BoardView.openCommentEditor('${c.id}')">Write a comment...</button>
+        <div class="card-comment-editor" hidden>
+          <div class="card-comment-tools">
+            <div class="card-comment-tools-left">
+              <div class="card-comment-tool-wrap">
+                <button type="button" class="card-comment-tool" title="Text style" onmousedown="event.preventDefault()" onclick="BoardView.toggleCommentMenu('${c.id}','style')">Aa</button>
+                <div class="card-comment-menu" data-menu="style" hidden>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','paragraph')">Paragraph</button>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','heading')">Heading</button>
+                </div>
+              </div>
+              <button type="button" class="card-comment-tool" title="Bold" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','bold')"><b>B</b></button>
+              <div class="card-comment-tool-wrap">
+                <button type="button" class="card-comment-tool" title="Italic" onmousedown="event.preventDefault()" onclick="BoardView.toggleCommentMenu('${c.id}','style2')"><i>I</i></button>
+                <div class="card-comment-menu" data-menu="style2" hidden>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','italic')">Italic</button>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','strike')">Strikethrough</button>
+                </div>
+              </div>
+              <div class="card-comment-tool-wrap">
+                <button type="button" class="card-comment-tool" title="List" onmousedown="event.preventDefault()" onclick="BoardView.toggleCommentMenu('${c.id}','list')">☰</button>
+                <div class="card-comment-menu" data-menu="list" hidden>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','bullet')">Bulleted list</button>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','number')">Numbered list</button>
+                </div>
+              </div>
+              <div class="card-comment-tool-wrap">
+                <button type="button" class="card-comment-tool" title="Insert" onmousedown="event.preventDefault()" onclick="BoardView.toggleCommentMenu('${c.id}','insert')">+</button>
+                <div class="card-comment-menu" data-menu="insert" hidden>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','link')">Link</button>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="BoardView.formatComment('${c.id}','mention')">Mention</button>
+                </div>
+              </div>
+            </div>
+            <div class="card-comment-tools-right">
+              <label class="card-comment-tool" title="Attach a file">
+                📎
+                <input type="file" multiple hidden onchange="BoardView.stageCommentFiles('${c.id}', this)" />
+              </label>
+              <div class="card-comment-tool-wrap align-end">
+                <button type="button" class="card-comment-tool" title="Comment help" onmousedown="event.preventDefault()" onclick="BoardView.toggleCommentMenu('${c.id}','help')">?</button>
+                <div class="card-comment-menu card-comment-help" data-menu="help" hidden>
+                  Select text, then use Bold, Italic, or Strikethrough. Use the list menu for bullets. Type @ to mention someone, or use + to insert a link. The paperclip attaches a file.
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card-comment-compose">
+            <textarea id="newComment_${c.id}" class="card-comment-box" rows="3" placeholder="Write a comment..."
+              oninput="BoardView.onMentionInput(event,'${c.id}'); BoardView._syncCommentSave('${c.id}')"
+              onkeydown="BoardView.onMentionKeydown(event,'${c.id}')"
+              onmouseup="BoardView._rememberCommentSel('${c.id}', this)"
+              onkeyup="BoardView._rememberCommentSel('${c.id}', this)"
+              onselect="BoardView._rememberCommentSel('${c.id}', this)"></textarea>
+            <div id="mentionMenu_${c.id}" class="mention-menu" style="display:none;"></div>
+          </div>
+          <div id="commentFileChips_${c.id}" class="card-comment-chips"></div>
+          <div class="card-comment-editor-foot">
+            <button type="button" class="btn card-comment-save" id="commentSave_${c.id}" disabled onclick="BoardView.addComment('${c.id}')">Save</button>
+            <label class="card-comment-watch">
+              <input id="commentWatch_${c.id}" type="checkbox" ${watchingThis ? "checked" : ""} onchange="BoardView.setCommentWatch('${c.id}', this.checked)" />
+              Watch
+            </label>
           </div>
         </div>
       </div>
@@ -3151,12 +3230,13 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   // does not create a second one) with a reference to this attachment.
   commentOnAttachment(cardId, name) {
     document.querySelectorAll(".attachment-menu").forEach(el => el.hidden = true);
+    BoardView.openCommentEditor(cardId);
     const box = document.getElementById(`newComment_${cardId}`);
     if (!box) return;
     if (!box.value.trim()) box.value = `Regarding ${name}: `;
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
-    box.scrollIntoView({ behavior: "smooth", block: "center" });
+    BoardView._syncCommentSave(cardId);
   },
 
   deleteAttachment(cardId, idx) {
@@ -3644,19 +3724,176 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   },
 
   _pendingCommentFiles: {},
+  _commentSel: {},
+
+  openCommentEditor(cardId) {
+    const dock = document.getElementById("commentDock_" + cardId);
+    if (!dock) return;
+    dock.classList.add("is-open");
+    const prompt = dock.querySelector(".card-comment-prompt");
+    const editor = dock.querySelector(".card-comment-editor");
+    if (prompt) prompt.hidden = true;
+    if (editor) editor.hidden = false;
+    BoardView._ensureCommentOutsideClose();
+    const ta = document.getElementById("newComment_" + cardId);
+    if (ta) ta.focus();
+  },
+
+  closeCommentEditor(cardId) {
+    const dock = document.getElementById("commentDock_" + cardId);
+    if (!dock) return;
+    dock.classList.remove("is-open");
+    dock.querySelectorAll(".card-comment-menu").forEach(m => { m.hidden = true; });
+    const prompt = dock.querySelector(".card-comment-prompt");
+    const editor = dock.querySelector(".card-comment-editor");
+    if (prompt) prompt.hidden = false;
+    if (editor) editor.hidden = true;
+  },
+
+  _ensureCommentOutsideClose() {
+    if (BoardView._commentOutsideBound) return;
+    BoardView._commentOutsideBound = true;
+    document.addEventListener("mousedown", (e) => {
+      document.querySelectorAll(".card-comment-dock.is-open").forEach(open => {
+        const cardId = open.getAttribute("data-card-id");
+        if (open.contains(e.target)) {
+          if (!e.target.closest(".card-comment-tool-wrap")) {
+            open.querySelectorAll(".card-comment-menu").forEach(m => { m.hidden = true; });
+          }
+          return;
+        }
+        const ta = document.getElementById("newComment_" + cardId);
+        const files = BoardView._pendingCommentFiles[cardId] || [];
+        if ((ta && ta.value.trim()) || files.length) return;
+        BoardView.closeCommentEditor(cardId);
+      });
+    });
+  },
+
+  toggleCommentMenu(cardId, name) {
+    const dock = document.getElementById("commentDock_" + cardId);
+    if (!dock) return;
+    BoardView.openCommentEditor(cardId);
+    const menu = dock.querySelector(`[data-menu="${name}"]`);
+    const willOpen = !!(menu && menu.hidden);
+    dock.querySelectorAll(".card-comment-menu").forEach(m => { m.hidden = true; });
+    if (menu && willOpen) menu.hidden = false;
+  },
+
+  _rememberCommentSel(cardId, ta) {
+    if (!ta) return;
+    BoardView._commentSel[cardId] = { start: ta.selectionStart, end: ta.selectionEnd };
+  },
+
+  _syncCommentSave(cardId) {
+    const ta = document.getElementById("newComment_" + cardId);
+    const btn = document.getElementById("commentSave_" + cardId);
+    if (!ta || !btn) return;
+    const files = BoardView._pendingCommentFiles[cardId] || [];
+    const ready = !!ta.value.trim() || files.length > 0;
+    btn.disabled = !ready;
+    btn.classList.toggle("btn-primary", ready);
+  },
+
+  formatComment(cardId, kind) {
+    const ta = document.getElementById("newComment_" + cardId);
+    if (!ta) return;
+    BoardView.openCommentEditor(cardId);
+    const dock = document.getElementById("commentDock_" + cardId);
+    if (dock) dock.querySelectorAll(".card-comment-menu").forEach(m => { m.hidden = true; });
+    const saved = BoardView._commentSel[cardId];
+    const focused = document.activeElement === ta;
+    const start = focused ? ta.selectionStart : (saved ? saved.start : ta.value.length);
+    const end = focused ? ta.selectionEnd : (saved ? saved.end : (saved ? saved.start : ta.value.length));
+    const selected = ta.value.slice(start, end);
+
+    const replace = (next, selStart, selEnd) => {
+      ta.value = ta.value.slice(0, start) + next + ta.value.slice(end);
+      const a = selStart == null ? start + next.length : selStart;
+      const b = selEnd == null ? a : selEnd;
+      ta.focus();
+      ta.setSelectionRange(a, b);
+      BoardView._rememberCommentSel(cardId, ta);
+      BoardView._syncCommentSave(cardId);
+    };
+    const wrap = (before, after, fallback) => {
+      const inner = selected || fallback;
+      const next = before + inner + after;
+      const from = start + before.length;
+      replace(next, from, from + inner.length);
+    };
+    const prefixLines = (mapLine) => {
+      const value = ta.value;
+      const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+      const lineEndIdx = value.indexOf("\n", end);
+      const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+      const block = value.slice(lineStart, lineEnd);
+      const next = block.split("\n").map(mapLine).join("\n");
+      ta.value = value.slice(0, lineStart) + next + value.slice(lineEnd);
+      ta.focus();
+      ta.setSelectionRange(lineStart, lineStart + next.length);
+      BoardView._rememberCommentSel(cardId, ta);
+      BoardView._syncCommentSave(cardId);
+    };
+
+    if (kind === "bold") wrap("**", "**", "bold");
+    else if (kind === "italic") wrap("*", "*", "italic");
+    else if (kind === "strike") wrap("~~", "~~", "text");
+    else if (kind === "link") wrap("[", "](https://)", "link");
+    else if (kind === "mention") replace((selected ? "@" + selected.replace(/\s+/g, "") : "@"), start + 1, start + 1);
+    else if (kind === "heading") prefixLines(line => /^#\s/.test(line) ? line.replace(/^#\s+/, "") : `# ${line}`);
+    else if (kind === "paragraph") prefixLines(line => line.replace(/^#\s+/, ""));
+    else if (kind === "bullet") prefixLines(line => /^\s*[-*]\s/.test(line) ? line.replace(/^\s*[-*]\s+/, "") : `- ${line}`);
+    else if (kind === "number") prefixLines((line, i) => /^\s*\d+\.\s/.test(line) ? line.replace(/^\s*\d+\.\s+/, "") : `${i + 1}. ${line}`);
+  },
+
+  async setCommentWatch(cardId, on) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    const box = document.getElementById("commentWatch_" + cardId);
+    const uid = (typeof Session !== "undefined" && Session.userId) ? Session.userId() : null;
+    if (!c || !uid) {
+      if (box) box.checked = false;
+      showToast("Sign in to watch this card");
+      return;
+    }
+    c.watchers = c.watchers || [];
+    const has = c.watchers.includes(uid);
+    if (on && !has) c.watchers.push(uid);
+    if (!on && has) c.watchers = c.watchers.filter(w => w !== uid);
+    if (window.__AURUM_LIVE__ && window.API && c.dbId && on !== has) {
+      try {
+        if (on) await API.cards.watch(c.dbId);
+        else await API.cards.unwatch(c.dbId);
+      } catch (e) {
+        if (on) c.watchers = c.watchers.filter(w => w !== uid);
+        else c.watchers.push(uid);
+        if (box) box.checked = !on;
+        showToast("Could not update watch");
+        return;
+      }
+    }
+    showToast(on ? "👀 Watching this card" : "Stopped watching");
+  },
 
   stageCommentFiles(cardId, input) {
     const files = Array.from(input.files || []);
     if (!files.length) return;
     BoardView._pendingCommentFiles[cardId] = BoardView._pendingCommentFiles[cardId] || [];
     files.forEach(file => {
-      BoardView._pendingCommentFiles[cardId].push({
+      const item = {
         name: file.name,
         file,
         type: file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "voice" : "file",
-      });
+        dataUrl: null,
+      };
+      BoardView._pendingCommentFiles[cardId].push(item);
+      const reader = new FileReader();
+      reader.onload = () => { item.dataUrl = reader.result; };
+      reader.readAsDataURL(file);
     });
+    BoardView.openCommentEditor(cardId);
     BoardView._renderCommentFileChips(cardId);
+    BoardView._syncCommentSave(cardId);
     input.value = "";
   },
 

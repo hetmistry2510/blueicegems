@@ -37,6 +37,44 @@ function voiceCaptureBoxHTML() {
   `;
 }
 
+// File picker for a card that does not exist yet. Chosen files stay in
+// Forms._pendingAttachments until the card is created, then get uploaded.
+function pendingFilesListHTML() {
+  const files = (typeof Forms !== "undefined" && Forms._pendingAttachments) || [];
+  if (!files.length) return "";
+  return files.map((f, i) => {
+    const thumb = f.type === "image" && f.previewUrl
+      ? `<img class="card-attach-thumb" src="${esc(f.previewUrl)}" alt="" />`
+      : `<span class="card-attach-badge">${f.type === "pdf" ? "PDF" : f.type === "voice" ? "AUDIO" : "FILE"}</span>`;
+    return `
+      <div class="card-attach-item">
+        ${thumb}
+        <span class="card-attach-name">${esc(f.name)}</span>
+        <span class="card-attach-size">${esc(f.size)}</span>
+        <button type="button" class="card-attach-remove" title="Remove file" onclick="Forms.removePendingFile(${i})">×</button>
+      </div>`;
+  }).join("");
+}
+
+function cardAttachBoxHTML() {
+  return `
+    <div class="card-attach"
+      ondragenter="Forms.cardFilesDrag(event)"
+      ondragover="Forms.cardFilesDrag(event)"
+      ondragleave="Forms.cardFilesLeave(event)"
+      ondrop="Forms.cardFilesDrop(event)">
+      <button type="button" class="card-attach-btn" onclick="Forms.pickCardFiles()">
+        <svg class="card-attach-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+        </svg>
+        <span>Attach files</span>
+      </button>
+      <input id="f_cardfiles" class="order-photo-input" type="file" multiple onchange="Forms.addPendingFiles(this)" />
+      <div id="f_cardfiles_list" class="card-attach-list">${pendingFilesListHTML()}</div>
+    </div>
+  `;
+}
+
 // iPhone records audio/mp4. Labeling that file as webm makes Safari reject Play.
 function preferredVoiceMime() {
   const types = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
@@ -173,9 +211,10 @@ const Forms = {
   },
 
   // ---------- New Design Card ----------
-  newCard(presetStatus = null, boardId = null) {
+  newCard(presetStatus = null, boardId = null, opts) {
     Forms._pendingOrderImage = null;
     Forms._voiceBlob = null;
+    if (!opts || !opts.keepFiles) Forms.clearPendingFiles();
     const targetBoardId = boardId || Kanban.currentBoardId || DATA.boards?.[0]?.id;
     const board = DATA.boards.find(b => b.id === targetBoardId);
     const firstCol = board && board.columns && board.columns.length ? board.columns[0].id : "new";
@@ -288,6 +327,10 @@ const Forms = {
             <textarea id="f_desc" rows="3" placeholder="Describe the design requirements..."></textarea>
           </div>
           <div class="form-field full">
+            <label>Attachments</label>
+            ${cardAttachBoxHTML()}
+          </div>
+          <div class="form-field full">
             <label>Voice instructions</label>
             ${voiceCaptureBoxHTML()}
           </div>
@@ -319,10 +362,11 @@ const Forms = {
   // The heading is the list that was opened (Design Revision, Production, …),
   // so it does not stay stuck on "New Order" for every list.
   // Stores everything in card.orderDetails so the card detail view can
-  // show it back nicely, and supports attaching one reference image.
+  // show it back nicely, and supports a reference image plus other files.
   newClientOrderCard(colId, boardId) {
     Forms._pendingOrderImage = null; // holds { name, dataUrl } until submit
     Forms._voiceBlob = null;
+    Forms.clearPendingFiles();
     const board = getBoard(boardId);
     const col = board?.columns?.find(c => c.id === colId);
     const listName = col ? Forms._plainLabel(col.name) : "";
@@ -427,6 +471,11 @@ const Forms = {
                 <input id="f_ogrill" placeholder="e.g. Open back, Closed back" />
               </div>
             </div>
+          </section>
+
+          <section class="order-form-block">
+            <h3>Attachments</h3>
+            ${cardAttachBoxHTML()}
           </section>
 
           <section class="order-form-block">
@@ -551,6 +600,78 @@ const Forms = {
     if (!image?.file) return null;
     if (!image.prepared) return image.file;
     try { return await image.prepared; } catch (e) { return image.file; }
+  },
+
+  // Files chosen before the card exists. Uploaded once the card has an id.
+  _pendingAttachments: [],
+
+  pickCardFiles() {
+    document.getElementById("f_cardfiles")?.click();
+  },
+
+  cardFilesDrag(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget?.classList.add("is-dragover");
+  },
+
+  cardFilesLeave(event) {
+    event.preventDefault();
+    const box = event.currentTarget;
+    if (!box) return;
+    if (event.relatedTarget && box.contains(event.relatedTarget)) return;
+    box.classList.remove("is-dragover");
+  },
+
+  cardFilesDrop(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget?.classList.remove("is-dragover");
+    Forms._queuePendingFiles(event.dataTransfer?.files);
+  },
+
+  addPendingFiles(input) {
+    Forms._queuePendingFiles(input?.files);
+    if (input) {
+      try { input.value = ""; } catch (e) { /* some browsers lock the control */ }
+    }
+  },
+
+  _queuePendingFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    if (!Array.isArray(Forms._pendingAttachments)) Forms._pendingAttachments = [];
+    files.forEach(file => {
+      const type = file.type.startsWith("image/") ? "image"
+        : file.type === "application/pdf" ? "pdf"
+        : file.type.startsWith("audio/") ? "voice" : "file";
+      const sizeStr = file.size > 1048576
+        ? (file.size / 1048576).toFixed(1) + " MB"
+        : Math.round(file.size / 1024) + " KB";
+      const previewUrl = type === "image" ? URL.createObjectURL(file) : "";
+      Forms._pendingAttachments.push({ file, name: file.name, type, size: sizeStr, previewUrl });
+    });
+    Forms._renderPendingFiles();
+  },
+
+  removePendingFile(index) {
+    const list = Forms._pendingAttachments || [];
+    const removed = list.splice(index, 1)[0];
+    if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+    Forms._renderPendingFiles();
+  },
+
+  _renderPendingFiles() {
+    const el = document.getElementById("f_cardfiles_list");
+    if (el) el.innerHTML = pendingFilesListHTML();
+  },
+
+  clearPendingFiles() {
+    (Forms._pendingAttachments || []).forEach(f => {
+      if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+    });
+    Forms._pendingAttachments = [];
+    Forms._renderPendingFiles();
   },
 
   playPendingOrderVoice() {
@@ -713,6 +834,10 @@ const Forms = {
             showToast("✓ Order created - voice note upload failed: " + voiceErr.message);
           }
         }
+        const pendingFiles = Forms._pendingAttachments || [];
+        const fileCount = pendingFiles.length;
+        const failedFiles = await Forms._applyAttachments(local, pendingFiles);
+        Forms.clearPendingFiles();
         if (typeof notifyRoles === "function") {
           notifyRoles(["owner", "sales"], {
             type: "design_request",
@@ -723,7 +848,10 @@ const Forms = {
           });
         }
         closeModal();
-        showToast(`✓ Order added`);
+        const fileNote = fileCount
+          ? (failedFiles ? ` ${fileCount - failedFiles} of ${fileCount} files attached.` : ` ${fileCount} file${fileCount === 1 ? "" : "s"} attached.`)
+          : "";
+        showToast(`✓ Order added.${fileNote}`);
         Kanban.render();
       } catch (e) {
         showToast("✗ Could not create order: " + e.message);
@@ -750,6 +878,9 @@ const Forms = {
       position: typeof topPositionForColumn === "function" ? topPositionForColumn(board.id, colId) : 0,
     };
     DATA.cards.push(card);
+    const pendingFiles = (Forms._pendingAttachments || []).slice();
+    await Forms._applyAttachments(card, pendingFiles);
+    Forms.clearPendingFiles();
     if (typeof notifyRoles === "function") {
       notifyRoles(["owner", "sales"], {
         type: "design_request",
@@ -760,7 +891,7 @@ const Forms = {
       });
     }
     closeModal();
-    showToast(`✓ Order added`);
+    showToast(pendingFiles.length ? `✓ Order added. ${pendingFiles.length} file${pendingFiles.length === 1 ? "" : "s"} attached.` : `✓ Order added`);
     Kanban.render();
   },
 
@@ -1028,6 +1159,60 @@ const Forms = {
     AppState.refresh();
   },
 
+  // Returns how many files could not be stored on the server. Those still
+  // stay on the card in this browser so the user does not lose them.
+  async _applyAttachments(localCard, pending) {
+    const list = Array.isArray(pending) ? pending : [];
+    if (!list.length || !localCard) return 0;
+    localCard.attachments = Array.isArray(localCard.attachments) ? localCard.attachments : [];
+    const live = !!(window.__AURUM_LIVE__ && window.API?.files?.upload && localCard.dbId);
+    let failed = 0;
+    for (const entry of list) {
+      const file = entry?.file;
+      if (!file) continue;
+      const item = {
+        name: entry.name || file.name || "attachment",
+        type: entry.type || "file",
+        size: entry.size || "",
+      };
+      if (live) {
+        try {
+          const uploaded = await API.files.upload({
+            file,
+            ownerType: "card",
+            ownerId: localCard.dbId,
+            visibility: "private",
+          });
+          item.url = uploaded.url;
+          item.fileId = uploaded.id;
+          if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+          entry.previewUrl = "";
+          localCard.attachments.push(item);
+          continue;
+        } catch (e) {
+          console.warn("[attachments] upload failed, keeping a local copy", e);
+          failed++;
+        }
+      }
+      if (item.type === "image" && entry.previewUrl) {
+        item.url = entry.previewUrl;
+        entry.previewUrl = "";
+      } else {
+        item.dataUrl = await new Promise(resolve => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => resolve("");
+          reader.readAsDataURL(file);
+        });
+        if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+        entry.previewUrl = "";
+      }
+      localCard.attachments.push(item);
+    }
+    if (typeof persistClientCardMedia === "function") persistClientCardMedia(localCard);
+    return failed;
+  },
+
   // Saves the photo chosen on New Card as that card's cover. Same path the
   // client order form uses, so Owner, Sales, and the rest can attach one too.
   async _applyCover(localCard, image) {
@@ -1142,6 +1327,14 @@ const Forms = {
             extraNote += " Voice note could not be saved.";
           }
         }
+        const pendingFiles = Forms._pendingAttachments || [];
+        if (pendingFiles.length) {
+          const failedFiles = await Forms._applyAttachments(localCard, pendingFiles);
+          extraNote += failedFiles
+            ? " Some files could not be saved."
+            : ` ${pendingFiles.length} file${pendingFiles.length === 1 ? "" : "s"} attached.`;
+          Forms.clearPendingFiles();
+        }
         DATA.cards.push(localCard);
         Forms._pendingOrderImage = null;
         Forms._voiceBlob = null;
@@ -1156,12 +1349,13 @@ const Forms = {
 
     const image = Forms._pendingOrderImage;
     const voiceBlob = Forms._voiceBlob;
+    const pendingFiles = (Forms._pendingAttachments || []).slice();
     Forms._pendingOrderImage = null;
     Forms._voiceBlob = null;
 
     const prefix = (board?.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const nextId = prefix + "-" + (500 + DATA.cards.length);
-    DATA.cards.push({
+    const created = {
       id: nextId, boardId, clientId, clientName: client?.name || "Internal",
       status: Forms.val("f_status"), assignees: designer ? [designer] : [],
       watchers: designer ? [designer] : [], createdAt: "2026-06-10",
@@ -1171,9 +1365,12 @@ const Forms = {
       coverImage: image?.dataUrl || null,
       voiceNote: voiceBlob ? URL.createObjectURL(voiceBlob) : null,
       ...common,
-    });
+    };
+    await Forms._applyAttachments(created, pendingFiles);
+    Forms.clearPendingFiles();
+    DATA.cards.push(created);
     closeModal();
-    showToast(`✓ ${nextId} created`);
+    showToast(pendingFiles.length ? `✓ ${nextId} created. ${pendingFiles.length} file${pendingFiles.length === 1 ? "" : "s"} attached.` : `✓ ${nextId} created`);
     AppState.refresh();
   },
 
@@ -2868,7 +3065,7 @@ const Forms = {
   },
 
   _readInvoiceLines() {
-    const rows = document.querySelectorAll("#invLineBody tr");
+    const rows = document.querySelectorAll("#invLineBody .inv-line");
     const prev = Forms._invoiceLines || [];
     const lines = [];
     rows.forEach((tr, i) => {
@@ -2896,7 +3093,7 @@ const Forms = {
 
   _invoicePhotoCell(line, i) {
     const src = Forms._usableImageUrl(line.imageUrl);
-    return `<td class="inv-photo">
+    return `<div class="inv-photo">
         <div class="inv-photo-wrap">
           <div class="inv-photo-pick" title="${src ? "Change this product photo" : "Add a photo for this product"}">
             ${src ? `<img src="${esc(src)}" alt="" />` : `<span class="inv-photo-plus">+</span>`}
@@ -2904,7 +3101,7 @@ const Forms = {
           </div>
           ${src ? `<button type="button" class="inv-photo-clear" title="Remove photo" onclick="Forms._clearInvoiceLineImage(${i})">×</button>` : ""}
         </div>
-      </td>`;
+      </div>`;
   },
 
   _setInvoiceLineImage(index, input) {
@@ -2948,17 +3145,17 @@ const Forms = {
     if (!body) return;
     const lines = Forms._invoiceLines || [];
     body.innerHTML = lines.map((line, i) => `
-      <tr>
-        <td style="width:28px;color:var(--color-text-muted);">${i + 1}</td>
+      <div class="inv-line">
+        <div class="inv-line-num">${i + 1}</div>
         ${Forms._invoicePhotoCell(line, i)}
-        <td><input data-f="item" value="${esc(line.item || "")}" placeholder="RING" oninput="Forms._readInvoiceLines()" /></td>
-        <td><input data-f="desc" value="${esc(line.description || "")}" placeholder="Style name" oninput="Forms._readInvoiceLines()" /></td>
-        <td style="width:80px;"><input data-f="qty" type="number" min="0" step="0.001" value="${line.qty ?? 1}" oninput="Forms._readInvoiceLines()" /></td>
-        <td style="width:64px;"><input data-f="unit" value="${esc(line.unit || "pcs")}" oninput="Forms._readInvoiceLines()" /></td>
-        <td style="width:110px;"><input data-f="rate" type="number" min="0" step="0.01" value="${line.rate || ""}" placeholder="0.00" oninput="Forms._readInvoiceLines()" /></td>
-        <td class="amt" data-amt style="width:100px;">${Forms._money2((line.qty || 0) * (line.rate || 0))}</td>
-        <td style="width:36px;"><button type="button" class="btn btn-sm" title="Remove" onclick="Forms._removeInvoiceLine(${i})">×</button></td>
-      </tr>`).join("");
+        <label class="inv-line-item"><span>Item</span><input data-f="item" value="${esc(line.item || "")}" placeholder="RING" oninput="Forms._readInvoiceLines()" /></label>
+        <label class="inv-line-desc"><span>Description</span><input data-f="desc" value="${esc(line.description || "")}" placeholder="Style name" oninput="Forms._readInvoiceLines()" /></label>
+        <label class="inv-line-qty"><span>Qty</span><input data-f="qty" type="number" min="0" step="0.001" inputmode="decimal" value="${line.qty ?? 1}" oninput="Forms._readInvoiceLines()" /></label>
+        <label class="inv-line-unit"><span>Unit</span><input data-f="unit" value="${esc(line.unit || "pcs")}" oninput="Forms._readInvoiceLines()" /></label>
+        <label class="inv-line-rate"><span>Rate</span><input data-f="rate" type="number" min="0" step="0.01" inputmode="decimal" value="${line.rate || ""}" placeholder="0.00" oninput="Forms._readInvoiceLines()" /></label>
+        <div class="inv-line-amt"><span>Amount</span><strong class="amt" data-amt>${Forms._money2((line.qty || 0) * (line.rate || 0))}</strong></div>
+        <button type="button" class="btn btn-sm inv-line-remove" title="Remove" onclick="Forms._removeInvoiceLine(${i})">×</button>
+      </div>`).join("");
     Forms._paintInvoiceTotals();
   },
 
@@ -3089,7 +3286,7 @@ const Forms = {
       "New Invoice",
       "One invoice for this client, with every product, quantity, and price",
       `
-        <div class="form-grid">
+        <div class="form-grid inv-form">
           <div class="form-field full">
             <label>Client *</label>
             <select id="f_client" required onchange="Forms._onInvoiceClient()">${clientOpts}</select>
@@ -3119,18 +3316,16 @@ const Forms = {
               <button type="button" id="invStartOrders" class="chip active" onclick="Forms._setInvoiceStart('orders')">From this client's orders</button>
               <button type="button" id="invStartBlank" class="chip" onclick="Forms._setInvoiceStart('blank')">Blank invoice</button>
             </div>
-            <div id="invStartHint" style="font-size:12px;color:var(--color-text-soft);margin-bottom:8px;">Priced orders for this client are filled in, with that order's photo when it has one. Add or change the photo on a product. Amount is quantity × rate.</div>
-            <div style="overflow-x:auto;">
-              <table class="inv-editor">
-                <thead>
-                  <tr>
-                    <th>#</th><th>Photo</th><th>Item</th><th>Description</th><th>Qty</th><th>Unit</th><th>Rate</th><th>Amount</th><th></th>
-                  </tr>
-                </thead>
-                <tbody id="invLineBody"></tbody>
-              </table>
+            <div id="invStartHint" class="inv-start-hint">Priced orders for this client are filled in, with that order's photo when it has one. Add or change the photo on a product. Amount is quantity × rate.</div>
+            <div class="inv-lines">
+              <div class="inv-editor">
+                <div class="inv-head">
+                  <span>#</span><span>Photo</span><span>Item</span><span>Description</span><span>Qty</span><span>Unit</span><span>Rate</span><span>Amount</span><span></span>
+                </div>
+                <div id="invLineBody"></div>
+              </div>
             </div>
-            <button type="button" class="btn btn-sm" style="margin-top:8px;" onclick="Forms._addInvoiceLine()">+ Add product</button>
+            <button type="button" class="btn btn-sm inv-add-product" onclick="Forms._addInvoiceLine()">+ Add product</button>
           </div>
 
           <div class="form-field">
