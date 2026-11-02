@@ -9,6 +9,8 @@
 
    Auth: after Supabase login, call API.setToken(jwt). Every request
    automatically sends "Authorization: Bearer <jwt>".
+   The JWT is kept in localStorage so a refresh, a new tab, or reopening
+   the browser stays signed in until the user chooses Sign out.
    ============================================================= */
 
 const API_BASE =
@@ -16,10 +18,33 @@ const API_BASE =
   (typeof window !== "undefined" ? window.location.origin : "");
 
 const TOKEN_KEY = "aurum_jwt";
-const getToken = () => sessionStorage.getItem(TOKEN_KEY);
-const setToken = (t) => t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY);
+function readStoredToken() {
+  try {
+    const saved = localStorage.getItem(TOKEN_KEY);
+    if (saved) return saved;
+    // Older builds kept the JWT only for this tab. Move it so it survives.
+    const legacy = sessionStorage.getItem(TOKEN_KEY);
+    if (legacy) {
+      localStorage.setItem(TOKEN_KEY, legacy);
+      sessionStorage.removeItem(TOKEN_KEY);
+      return legacy;
+    }
+  } catch (e) {}
+  return null;
+}
+const getToken = () => readStoredToken();
+const setToken = (t) => {
+  try {
+    if (t) {
+      localStorage.setItem(TOKEN_KEY, t);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch (e) {}
+};
 
-// The copy in sessionStorage can expire while Supabase still has a valid
+// The saved access token can expire while Supabase still has a valid
 // refresh token. One shared refresh so parallel 401s don't each start one.
 let refreshInFlight = null;
 function refreshAccessToken() {

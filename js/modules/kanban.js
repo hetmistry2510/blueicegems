@@ -260,6 +260,10 @@ function mapApiCardToLocal(row) {
     diamondType: row.diamond_type || "-",
     gemstone: row.gemstone || "-",
     size: row.size || "-",
+    length: row.length || "",
+    width: row.width || "",
+    height: row.height || "",
+    weight: row.weight || "",
     estimateHrs: Number(row.estimate_hours) || 0,
     actualHrs: Number(row.actual_hours) || 0,
     archived: !!row.archived,
@@ -619,7 +623,6 @@ const ProjectsView = {
         </div>
         <div class="page-actions">
           <button class="btn" onclick="ProjectsView.toggleFilter()">${ProjectsView.filter === "starred" ? "★ Starred only" : "Show all"}</button>
-          <button class="btn">📋 Templates</button>
           <button class="btn btn-primary" onclick="Forms.newBoard()">+ Create Board</button>
         </div>
       </div>
@@ -651,21 +654,6 @@ const ProjectsView = {
               <div style="font-size:11px;color:var(--color-text-muted);margin-top:4px;">From template or blank</div>
             </div>
           </div>
-        </div>
-      </div>
-
-      <div class="boards-section" style="margin-top:24px;">
-        <div class="boards-section-title">📁 Templates</div>
-        <div class="boards-grid">
-          ${Object.entries(COLUMN_TEMPLATES).map(([name, cols]) => `
-            <div class="board-card" style="background:linear-gradient(135deg,#475569,#64748b);" onclick="Forms.newBoard('${name}')">
-              <div class="board-card-inner">
-                <div style="font-size:22px;">📋</div>
-                <div class="board-card-name">${name}</div>
-                <div class="board-card-meta">Template · ${cols.length} columns</div>
-              </div>
-            </div>
-          `).join("")}
         </div>
       </div>
     `;
@@ -1247,7 +1235,7 @@ const ProjectsView = {
         return;
       } catch (e) {
         showToast("✗ Could not save card: " + e.message);
-        if (e.status === 401 && window.Auth?.showLogin) Auth.showLogin();
+        if (e.status === 401 && window.Auth?.recoverOrLogin) Auth.recoverOrLogin();
         return;
       }
     }
@@ -1378,7 +1366,7 @@ const ProjectsView = {
             overflow:hidden;
             position:relative;
           ">
-            <img src="${cardPhotos[0]}" alt="${esc(c.title || c.id)}" style="width:100%;height:145px;object-fit:cover;display:block;" onerror="this.parentElement.style.display='none'" />
+            <img src="${cardPhotos[0]}" alt="${esc(c.title || c.id)}" draggable="false" style="width:100%;height:145px;object-fit:cover;display:block;pointer-events:none;-webkit-user-drag:none;" onerror="this.parentElement.style.display='none'" />
           </div>
         ` : ""}
 
@@ -1653,6 +1641,9 @@ const ProjectsView = {
       el.classList.remove("dragover");
     });
   },
+  _rememberDropColumn(colId) {
+    if (colId) BoardView._hoverColId = colId;
+  },
   // Which column the pointer is actually over. On a phone the board scrolls
   // sideways, and the drop event often lands on the first column even when
   // the finger is over a later one. The column rectangles are in screen
@@ -1689,6 +1680,7 @@ const ProjectsView = {
     const index = BoardView._dropIndex(colId, y, ignoreId);
     const cards = [...body.querySelectorAll(".kcard[data-card-id]")].filter(el => el.dataset.cardId !== ignoreId);
     if (cards[index]) cards[index].classList.add("drop-before");
+    BoardView._rememberDropColumn(colId);
     return colId;
   },
   cardDragOver(e, colId) {
@@ -1708,6 +1700,7 @@ const ProjectsView = {
     const index = BoardView._dropIndex(colId, e.clientY, ignoreId);
     const cards = [...body.querySelectorAll(".kcard[data-card-id]")].filter(el => el.dataset.cardId !== ignoreId);
     if (cards[index]) cards[index].classList.add("drop-before");
+    BoardView._rememberDropColumn(colId);
   },
   cardDragLeave(e) {
     if (e.currentTarget.contains(e.relatedTarget)) return;
@@ -1718,6 +1711,8 @@ const ProjectsView = {
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.parentElement?.classList.add("dragover");
+    const col = e.currentTarget.closest ? e.currentTarget.closest(".kanban-col") : null;
+    if (col?.dataset.colId) BoardView._rememberDropColumn(col.dataset.colId);
   },
   // index is a slot in the column with `card` removed. Persists `position`.
   async _applyColumnOrder(card, colId, index, opts = {}) {
@@ -1749,18 +1744,33 @@ const ProjectsView = {
   },
   cardDragStart(e, cardId) {
     BoardView._dragCardId = cardId;
+    BoardView._hoverColId = null;
     e.dataTransfer.setData("text/cardId", cardId);
     e.dataTransfer.effectAllowed = "move";
     e.stopPropagation();
     const cardEl = e.target.closest ? e.target.closest(".kcard") : e.target;
-    if (cardEl) cardEl.classList.add("dragging");
+    if (cardEl) {
+      cardEl.classList.add("dragging");
+      if (e.dataTransfer.setDragImage) {
+        const rect = cardEl.getBoundingClientRect();
+        const x = Math.max(12, Math.min(rect.width - 12, (e.clientX || 0) - rect.left));
+        const y = Math.max(12, Math.min(rect.height - 12, (e.clientY || 0) - rect.top));
+        e.dataTransfer.setDragImage(cardEl, x, y);
+      }
+    }
   },
   cardDragEnd(e) {
     const cardEl = e.target.closest ? e.target.closest(".kcard") : e.target;
     if (cardEl) cardEl.classList.remove("dragging");
     BoardView._suppressClick = true;
-    setTimeout(() => { BoardView._suppressClick = false; BoardView._dragCardId = null; }, 80);
-    BoardView._clearDropMarks();
+    // Drop fires before dragend in the spec, but some browsers reverse that.
+    // Keep the card id and the highlighted column until after drop can read them.
+    setTimeout(() => {
+      BoardView._suppressClick = false;
+      BoardView._dragCardId = null;
+      BoardView._hoverColId = null;
+      BoardView._clearDropMarks();
+    }, 80);
   },
 
   // Phone drag. The browser's own drag lands on the first column because the
@@ -1870,8 +1880,8 @@ const ProjectsView = {
       BoardView._releaseTouchCard(s.cardEl);
       return;
     }
-    setTimeout(() => { BoardView._suppressClick = false; BoardView._dragCardId = null; }, 400);
-    const colId = BoardView._columnIdAt(s.x, s.y);
+    setTimeout(() => { BoardView._suppressClick = false; BoardView._dragCardId = null; BoardView._hoverColId = null; }, 400);
+    const colId = BoardView._columnIdAt(s.x, s.y) || BoardView._hoverColId;
     const el = s.cardEl;
     if (!colId) {
       BoardView._releaseTouchCard(el);
@@ -1885,15 +1895,113 @@ const ProjectsView = {
       dataTransfer: { getData: () => s.cardId },
     }, colId)).finally(() => BoardView._releaseTouchCard(el));
   },
+  _stageBlocked(col) {
+    if (typeof Session === "undefined" || !Session.can) return false;
+    if (col?.name === "Design" && !Session.can("move_to_design")) return true;
+    if (col?.name === "Production" && !Session.can("move_to_production")) return true;
+    if (col?.name === "Delivered" && !Session.can("mark_delivered")) return true;
+    return false;
+  },
+  _revealColumn(colId) {
+    if (!colId) return;
+    const col = document.querySelector(`.kanban-col[data-col-id="${colId}"]`);
+    if (col && col.scrollIntoView) col.scrollIntoView({ inline: "nearest", block: "nearest" });
+  },
+  // One move for drag and for the status menu. Both must leave the card in
+  // the chosen column, save that column, and keep the saved snapshot in
+  // step so a later refresh does not put the card back.
+  async _moveCardToColumn(c, colId, dropIndex, opts = {}) {
+    const col = getBoardColumn(c.boardId, colId);
+    const viewerRole = (typeof AppState !== "undefined" && AppState.role || "").toLowerCase();
+    if (!col) {
+      showToast("That stage is not on this board");
+      BoardView._clearDropMarks();
+      AppState.refresh();
+      return false;
+    }
+    if (viewerRole === "designer" && typeof columnIsAfterOrderConfirm === "function" && columnIsAfterOrderConfirm(getBoard(c.boardId)?.columns, col)) {
+      showToast("Your work ends when the order is confirmed");
+      BoardView._clearDropMarks();
+      AppState.refresh();
+      return false;
+    }
+    if (BoardView._stageBlocked(col)) {
+      showToast("Permission denied");
+      BoardView._clearDropMarks();
+      return false;
+    }
+    const previousStatus = c.status;
+    const previousBoardId = c.boardId;
+    if (previousStatus === colId) {
+      await BoardView._applyColumnOrder(c, colId, dropIndex);
+      return true;
+    }
+    c.status = colId;
+    c.activity = c.activity || [];
+    c.activity.unshift({ time: "just now", text: `Moved to ${col.name}` });
+
+    let saved = true;
+    if (isLiveMode() && c.dbId && isUuid(colId)) {
+      try {
+        await API.cards.move(c.dbId, { columnId: colId });
+      } catch (err) {
+        saved = false;
+        c.status = previousStatus;
+        c.activity.shift();
+        showToast("✗ Could not move card: " + err.message);
+      }
+    }
+    if (!saved) {
+      BoardView._clearDropMarks();
+      AppState.refresh();
+      return false;
+    }
+
+    if (typeof _persistClientOrderDecisionForCard === "function") _persistClientOrderDecisionForCard(c);
+    else if (typeof persistClientOrderDecision === "function") persistClientOrderDecision(c.id);
+    if (typeof persistProductionCardStatus === "function") persistProductionCardStatus(c);
+
+    if (typeof syncLinkedClientCard === "function" && c.linkedCardId) {
+      syncLinkedClientCard(c, getBoard(c.boardId), col, {
+        activityText: `Moved to ${col.name}`,
+      });
+    }
+    if (typeof maybeHandOffConfirmedOrder === "function") {
+      maybeHandOffConfirmedOrder(c, col);
+    }
+    if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
+      notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
+    }
+    if (typeof announceCardMoved === "function") {
+      announceCardMoved(c, previousBoardId, previousStatus, c.boardId, colId);
+    }
+    const designerConfirmed = viewerRole === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(col.name);
+    showToast(designerConfirmed ? "Order confirmed. Your design work is complete." : `✓ Moved to ${BoardView._plainColumnName(col.name) || col.name}`);
+    await BoardView._applyColumnOrder(c, colId, dropIndex, { fromColumn: previousStatus });
+    if (opts.reveal) {
+      setTimeout(() => BoardView._revealColumn(colId), 90);
+    }
+    return true;
+  },
   async cardDrop(e, colId, forcedIndex) {
     e.preventDefault();
     e.stopPropagation();
     const pointed = BoardView._columnIdAt(e.clientX, e.clientY);
-    if (pointed) {
-      colId = pointed;
+    const hovered = BoardView._hoverColId;
+    const resolved = pointed || hovered;
+    if (resolved && resolved !== colId) {
+      colId = resolved;
       forcedIndex = null;
+    } else if (resolved) {
+      colId = resolved;
     }
-    const cardId = e.dataTransfer.getData("text/cardId") || BoardView._dragCardId;
+    let carriedId = "";
+    try {
+      carriedId = e.dataTransfer && e.dataTransfer.getData ? (e.dataTransfer.getData("text/cardId") || "") : "";
+    } catch (err) {
+      carriedId = "";
+    }
+    const cardId = carriedId || BoardView._dragCardId;
     if (!cardId) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
@@ -1907,97 +2015,15 @@ const ProjectsView = {
       colId = homeColId;
     }
     const dropIndex = forcedIndex == null ? BoardView._dropIndex(colId, e.clientY, cardId) : forcedIndex;
-    if (c.status === colId) {
-      await BoardView._applyColumnOrder(c, colId, dropIndex);
-      return;
-    }
-    const col = getBoardColumn(c.boardId, colId);
-    const viewerRole = (typeof AppState !== "undefined" && AppState.role || "").toLowerCase();
-    if (viewerRole === "designer" && typeof columnIsAfterOrderConfirm === "function" && columnIsAfterOrderConfirm(getBoard(c.boardId)?.columns, col)) {
-      showToast("Your work ends when the order is confirmed");
-      AppState.refresh();
-      return;
-    }
-    if (col?.name === "Design" && !Session.can("move_to_design")) {
-  showToast("Permission denied");
-  return;
-}
-
-if (col?.name === "Production" && !Session.can("move_to_production")) {
-  showToast("Permission denied");
-  return;
-}
-
-if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
-  showToast("Permission denied");
-  return;
-}
-    const previousStatus = c.status;
-    c.status = colId;
-    c.activity = c.activity || [];
-    c.activity.unshift({ time: "just now", text: `Moved to ${col?.name}` });
-
-    let saved = true;
-    if (isLiveMode() && c.dbId && isUuid(colId)) {
-      try {
-        await API.cards.move(c.dbId, { columnId: colId });
-      } catch (err) {
-        // Server didn't persist the move - roll back so the board (and the
-        // client's copy of this same card) don't show a phase that will
-        // disappear again on the next refresh, and don't notify the client
-        // about a move that didn't actually stick.
-        saved = false;
-        c.status = previousStatus;
-        c.activity.shift();
-        showToast("✗ Could not move card: " + err.message);
-      }
-    }
-    if (!saved) { AppState.refresh(); return; }
-
-    // Keep the local persistence snapshots for THIS card current on every
-    // move - not just for its linked counterpart. Two concrete bugs this
-    // fixes:
-    //  1) Client Board: a card approved/resubmitted earlier had its phase
-    //     snapshotted into CLIENT_ORDERS_KEY at that moment only. Every
-    //     later legitimate move (Sent to Customer → Awaiting Confirmation →
-    //     Order Confirmed) updated c.status in memory (and the backend, if
-    //     reachable) but never refreshed that snapshot - so
-    //     rehydrateClientOrderDecisions() kept reapplying the OLD phase on
-    //     every refresh, overwriting whatever the backend actually had.
-    //  2) Production Floor: this card is a synthetic hand-off card with no
-    //     real backend row of its own - its column ids aren't real UUIDs,
-    //     so the API.cards.move() above is silently skipped. Without
-    //     refreshing the hand-off snapshot here, every move the HOD makes
-    //     (CAD → Wax Model → Casting → ...) is lost on refresh and the card
-    //     resets to whatever phase it was handed off in ("Order Confirmed").
-    // Both calls are no-ops for cards that don't already have a matching
-    // saved record, so this is safe to run unconditionally on every move.
-    if (typeof _persistClientOrderDecisionForCard === "function") _persistClientOrderDecisionForCard(c);
-    else if (typeof persistClientOrderDecision === "function") persistClientOrderDecision(c.id);
-    if (typeof persistProductionCardStatus === "function") persistProductionCardStatus(c);
-
-    if (typeof syncLinkedClientCard === "function" && c.linkedCardId) {
-      syncLinkedClientCard(c, getBoard(c.boardId), col, {
-        activityText: `Moved to ${col?.name}`,
-      });
-    }
-    if (typeof maybeHandOffConfirmedOrder === "function") {
-      maybeHandOffConfirmedOrder(c, col);
-    }
-
-    // Notify the client by email that their order moved to the next phase.
-    if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
-      notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
-    }
-    if (typeof announceCardMoved === "function") {
-      announceCardMoved(c, c.boardId, previousStatus, c.boardId, colId);
-    }
-    const designerConfirmed = viewerRole === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(col?.name);
-    showToast(designerConfirmed ? "Order confirmed. Your design work is complete." : `✓ Moved to ${col?.name}`);
-    await BoardView._applyColumnOrder(c, colId, dropIndex, { fromColumn: previousStatus });
+    await BoardView._moveCardToColumn(c, colId, dropIndex);
   },
 
   colDragStart(e, colId) {
+    if (e.target && e.target.closest && e.target.closest(".kcard")) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     e.dataTransfer.setData("text/colId", colId);
     e.dataTransfer.effectAllowed = "move";
   },
@@ -2814,6 +2840,36 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   },
 
   // ---------- CARD DETAIL ----------
+  // A phone select scrolls the open card toward the top before the new
+  // metal or diamond is saved. Remember where the user was looking so the
+  // rebuild can put that same spot back.
+  holdCardDetailScroll() {
+    const body = document.querySelector("#modal > .modal-body");
+    if (!body) return;
+    const held = BoardView._cardDetailScrollHold;
+    if (held && Date.now() - held.at < 800) return;
+    BoardView._cardDetailScrollHold = { top: body.scrollTop, at: Date.now(), until: Date.now() + 20000 };
+  },
+
+  releaseCardDetailScroll() {
+    const held = BoardView._cardDetailScrollHold;
+    if (!held || Date.now() >= held.until) return;
+    BoardView._applyCardDetailScroll(held.top);
+  },
+
+  _applyCardDetailScroll(top) {
+    if (!top) return;
+    const apply = () => {
+      const body = document.querySelector("#modal > .modal-body");
+      if (body && body.scrollTop !== top) body.scrollTop = top;
+    };
+    apply();
+    requestAnimationFrame(apply);
+    setTimeout(apply, 60);
+    setTimeout(apply, 220);
+    setTimeout(apply, 450);
+  },
+
   openCardDetail(cardId, role) {
     if (BoardView._suppressClick) return;
     const c = DATA.cards.find(x => x.id === cardId);
@@ -2846,18 +2902,6 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
       if (!u) return "";
       return `<div class="kcard-avatar" style="background:${userColorForView(uid)}" title="${userTooltip(uid)}">${userInitialsForView(uid)}</div>`;
     }).join("");
-    const watcherAvatars = (c.watchers || []).map(uid => {
-      if (typeof uid === "string" && uid.startsWith("client:")) {
-        const cl = clientById(uid.slice(7));
-        if (!cl) return "";
-        const ini = (cl.contact || cl.name || "C").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
-        return `<div class="kcard-avatar" style="background:#c9a86c;width:24px;height:24px;font-size:10px;" title="Client watching: ${cl.name}">${ini}</div>`;
-      }
-      const u = userById(uid);
-      if (!u) return "";
-      return `<div class="kcard-avatar" style="background:${userColorForView(uid)};opacity:0.7;width:24px;height:24px;font-size:10px;" title="Watching: ${userTooltip(uid)}">${userInitialsForView(uid)}</div>`;
-    }).join("");
-
     // Status dropdown. A designer confirms the order and stops there, so
     // production, shipping, and delivery are not offered.
     const statusColumns = ((role || "").toLowerCase() === "designer" && typeof designerSelectableColumns === "function"
@@ -2867,6 +2911,14 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const statusOpts = statusColumns.map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${BoardView._columnStepLabel(co.name, (board.columns || []).indexOf(co))}</option>`).join("");
     const myWatchId = (typeof Session !== "undefined" && Session.userId) ? Session.userId() : "";
     const watchingThis = !!(myWatchId && (c.watchers || []).includes(myWatchId));
+    const modalEl = document.getElementById("modal");
+    const backdropEl = document.getElementById("modalBackdrop");
+    const sameCardOpen = !!(backdropEl && !backdropEl.hidden && modalEl?.querySelector(`#commentDock_${cardId}`));
+    const scroller = sameCardOpen ? modalEl.querySelector(":scope > .modal-body") : null;
+    const liveScroll = scroller ? scroller.scrollTop : 0;
+    const held = BoardView._cardDetailScrollHold;
+    const heldTop = held && Date.now() < held.until ? held.top : 0;
+    const restoreTop = sameCardOpen || heldTop ? Math.max(liveScroll, heldTop) : 0;
 
     const html = `
       <div class="modal-header card-detail-header">
@@ -2899,6 +2951,23 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               ${c.coverImage ? `<div class="detail-cover-actions"><button type="button" class="btn btn-sm" onclick="BoardView.removeCover('${c.id}')">✕ Remove</button></div>` : ""}
             </div>
 
+            <div class="detail-section card-desc-section" id="descSection_${c.id}">
+              <h4>Description</h4>
+              <div id="descView_${c.id}">
+                ${canEdit ? `
+                  <button type="button" class="card-desc-hit${c.description ? " has-text" : " is-empty"}" onclick="BoardView.editDescription('${c.id}')">
+                    ${c.description
+                      ? `<span class="card-desc-text">${escapeHtml(c.description)}</span>`
+                      : `<span class="card-desc-placeholder">Add a more detailed description…</span>`}
+                  </button>` : `
+                  <div class="card-desc-hit is-readonly${c.description ? " has-text" : " is-empty"}">
+                    ${c.description
+                      ? `<span class="card-desc-text">${escapeHtml(c.description)}</span>`
+                      : `<span class="card-desc-placeholder">No description</span>`}
+                  </div>`}
+              </div>
+            </div>
+
             <div class="detail-section">
               <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
                 <h4 style="margin:0;">Status</h4>
@@ -2907,14 +2976,6 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                 ${statusOpts}
               </select>
               ${(role === "client" || (typeof AppState !== "undefined" && AppState.role === "client")) && typeof ClientPortal !== "undefined" && ClientPortal.productTracker ? ClientPortal.productTracker(c) : ""}
-            </div>
-
-            <div class="detail-section" id="descSection_${c.id}">
-              <h4>Description</h4>
-              <div id="descView_${c.id}">
-                <p style="margin:0;white-space:pre-wrap;">${c.description ? escapeHtml(c.description) : '<span style="color:var(--color-text-muted);">No description</span>'}</p>
-                ${canEdit ? `<button class="btn btn-sm" style="margin-top:6px;" onclick="BoardView.editDescription('${c.id}')">✏️ Edit</button>` : ""}
-              </div>
             </div>
 
             ${c.changeNotes ? `
@@ -2935,8 +2996,11 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                     ["Stone Clarity", c.orderDetails.stoneClarity],
                     ["Pendant Type", c.orderDetails.pendantType],
                     ["Pendant Height", c.orderDetails.pendantHeight],
+                    ["Size", c.orderDetails.size],
                     ["Length", c.orderDetails.length],
                     ["Width", c.orderDetails.width],
+                    ["Height", c.orderDetails.height],
+                    ["Weight", c.orderDetails.weight],
                     ["Ring Size", c.orderDetails.ringSize],
                     ["Grill Type", c.orderDetails.grillType],
                   ].filter(([label, v]) => v && !((role || "").toLowerCase() === "designer" && /sales|affiliate/i.test(label))).map(([label, v]) => `
@@ -2980,15 +3044,6 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
             </div>
 
             <div class="detail-section">
-              <h4>👀 Watchers</h4>
-              <div style="display:flex;flex-wrap:wrap;gap:4px;">${watcherAvatars || "<span style='color:var(--color-text-muted);font-size:12px;'>No watchers</span>"}</div>
-              <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
-                <button class="btn btn-sm" onclick="BoardView.toggleWatch('${c.id}')">${(c.watchers || []).includes((typeof Session !== "undefined" && Session.userId()) || "") ? "Stop watching" : "Watch this card"}</button>
-                ${canEdit ? `<button class="btn btn-sm" onclick="BoardView.editWatchers('${c.id}')">+ Manage watchers</button>` : ""}
-              </div>
-            </div>
-
-            <div class="detail-section">
               <h4>🏷 Labels</h4>
               <div style="display:flex;flex-wrap:wrap;gap:4px;">${(c.labels || []).map(l => `<span class="label-pill ${l.toLowerCase()}">${l}</span>`).join("") || "<span style='color:var(--color-text-muted);font-size:12px;'>No labels</span>"}</div>
               ${canEdit ? `<button class="btn btn-sm" style="margin-top:6px;" onclick="BoardView.editLabels('${c.id}')">+ Edit labels</button>` : ""}
@@ -3022,7 +3077,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               <div class="detail-row">
                 <span class="label">Metal</span>
                 <span class="value">${canEdit
-                  ? `<select class="card-field" onchange="BoardView.saveMetal('${c.id}', this.value)">
+                  ? `<select class="card-field" onpointerdown="BoardView.holdCardDetailScroll()" onfocus="BoardView.holdCardDetailScroll()" onblur="BoardView.releaseCardDetailScroll()" onchange="BoardView.saveMetal('${c.id}', this.value)">
                       ${metalOptions(c.metal)}
                      </select>`
                   : esc(metalLabel(c.metal) || "-")}</span>
@@ -3030,8 +3085,8 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
               <div class="detail-row">
                 <span class="label">Diamond</span>
                 <span class="value">${canEdit
-                  ? `<select class="card-field" onchange="BoardView.saveDiamond('${c.id}', this.value)">
-                      ${["Natural","Lab-grown","Polki","Moissanite","None","-"].map(d => `<option ${c.diamondType===d?"selected":""}>${d}</option>`).join("")}
+                  ? `<select class="card-field" onpointerdown="BoardView.holdCardDetailScroll()" onfocus="BoardView.holdCardDetailScroll()" onblur="BoardView.releaseCardDetailScroll()" onchange="BoardView.saveDiamond('${c.id}', this.value)">
+                      ${diamondTypeOptions(c.diamondType || "-")}
                      </select>`
                   : (c.diamondType || "-")}</span>
               </div>
@@ -3046,6 +3101,30 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
                 <span class="value">${canEdit
                   ? `<input class="card-field" value="${escapeHtml(c.size || "")}" onchange="BoardView.saveSize('${c.id}', this.value)" placeholder="e.g. US 6.5" />`
                   : (c.size || "-")}</span>
+              </div>
+              <div class="detail-row">
+                <span class="label">Length</span>
+                <span class="value">${canEdit
+                  ? `<input class="card-field" value="${escapeHtml(c.length || "")}" onchange="BoardView.saveLength('${c.id}', this.value)" placeholder="e.g. 18 inch" />`
+                  : (c.length || "-")}</span>
+              </div>
+              <div class="detail-row">
+                <span class="label">Width</span>
+                <span class="value">${canEdit
+                  ? `<input class="card-field" value="${escapeHtml(c.width || "")}" onchange="BoardView.saveWidth('${c.id}', this.value)" placeholder="e.g. 4mm" />`
+                  : (c.width || "-")}</span>
+              </div>
+              <div class="detail-row">
+                <span class="label">Height</span>
+                <span class="value">${canEdit
+                  ? `<input class="card-field" value="${escapeHtml(c.height || "")}" onchange="BoardView.saveHeight('${c.id}', this.value)" placeholder="e.g. 12mm" />`
+                  : (c.height || "-")}</span>
+              </div>
+              <div class="detail-row">
+                <span class="label">Weight</span>
+                <span class="value">${canEdit
+                  ? `<input class="card-field" value="${escapeHtml(c.weight || "")}" onchange="BoardView.saveWeight('${c.id}', this.value)" placeholder="e.g. 5.2g" />`
+                  : (c.weight || "-")}</span>
               </div>
               <div class="detail-row">
                 <span class="label">Voice</span>
@@ -3238,6 +3317,7 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
 
     document.getElementById("modal").innerHTML = html;
     document.getElementById("modalBackdrop").hidden = false;
+    if (restoreTop) BoardView._applyCardDetailScroll(restoreTop);
   },
 
   renderChecklists(c) {
@@ -3822,24 +3902,51 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const hideBusiness = roleNow === "designer";
     const board = getBoard(c.boardId);
     const col = getBoardColumn(c.boardId, c.status);
+    const fromAttachments = (c.attachments || [])
+      .filter(a => a.type === "image" && (a.dataUrl || a.url || a.fileUrl))
+      .map(a => a.dataUrl || a.url || a.fileUrl);
+    const photos = [...new Set(c.coverImage ? [c.coverImage, ...fromAttachments] : fromAttachments)].filter(Boolean);
+    const photoHtml = photos.length
+      ? `<h2>Product</h2>
+         <img src="${escapeHtml(photos[0])}" alt="${escapeHtml(c.title || "Product")}" style="width:240px;height:240px;object-fit:cover;border:1px solid #d3d8e2;border-radius:10px;display:block;">
+         ${photos.length > 1 ? `<div style="margin-top:10px;">${Exporter.designCell(photos.slice(1))}</div>` : ""}`
+      : "";
+    const od = c.orderDetails || {};
+    const spec = (cardVal, detailVal) => {
+      const v = cardVal || detailVal;
+      return v && String(v).trim() && String(v).trim() !== "-" ? String(v).trim() : "";
+    };
+    const extraRows = [
+      ["Metal tone", od.metalTone],
+      ["Stone clarity", od.stoneClarity],
+      ["Pendant", od.pendantType],
+      ["Pendant height", od.pendantHeight],
+      ["Length", spec(c.length, od.length)],
+      ["Width", spec(c.width, od.width)],
+      ["Height", spec(c.height, od.height)],
+      ["Weight", spec(c.weight, od.weight)],
+      ["Ring size", od.ringSize],
+      ["Grill type", od.grillType],
+    ].filter(([, v]) => v && String(v).trim() && String(v).trim() !== "-");
     Exporter.print(c.id, `
       <h1>${escapeHtml(c.title)} <span class="pill">${col?.name || ""}</span></h1>
       <div class="muted">${c.id} · ${board?.name || ""}${hideBusiness ? "" : ` · ${clientLabel(c.clientId) || c.clientName || "Internal"}`}</div>
+      ${photoHtml}
       <h2>Details</h2>
       <table>
-        <tr><th>Priority</th><td>${c.priority}</td></tr>
+        <tr><th>Priority</th><td>${escapeHtml(c.priority || "-")}</td></tr>
         <tr><th>Due date</th><td>${fmtDate(c.dueDate) || "-"}</td></tr>
         <tr><th>Metal</th><td>${escapeHtml(metalLabel(c.metal) || "-")}</td></tr>
-        <tr><th>Diamond</th><td>${c.diamondType || "-"}</td></tr>
-        <tr><th>Gemstone</th><td>${c.gemstone || "-"}</td></tr>
-        <tr><th>Size</th><td>${c.size || "-"}</td></tr>
+        <tr><th>Diamond</th><td>${escapeHtml(c.diamondType || "-")}</td></tr>
+        <tr><th>Gemstone</th><td>${escapeHtml(c.gemstone || "-")}</td></tr>
+        <tr><th>Size</th><td>${escapeHtml(c.size || "-")}</td></tr>
+        ${extraRows.map(([label, v]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(String(v))}</td></tr>`).join("")}
         ${isOwner ? `<tr><th>Budget</th><td>${inr(c.budget)}</td></tr>` : ""}
         <tr><th>Estimate</th><td>${c.estimateHrs || 0}h</td></tr>
       </table>
       ${c.description ? `<h2>Description</h2><div>${escapeHtml(c.description).replace(/\n/g,"<br>")}</div>` : ""}
       ${(c.checklists||[]).length ? `<h2>Checklists</h2>${c.checklists.map(ck =>
         `<strong>${escapeHtml(ck.name)}</strong><table>${ck.items.map(it => `<tr><td>${it.done ? "☑" : "☐"} ${escapeHtml(it.text)}</td></tr>`).join("")}</table>`).join("")}` : ""}
-      ${(c.activity||[]).length ? `<h2>Recent activity</h2><table>${c.activity.slice(0,10).map(a => `<tr><td>${escapeHtml(a.text)}</td><td class="right muted">${a.time}</td></tr>`).join("")}</table>` : ""}
     `);
   },
 
@@ -3847,39 +3954,12 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   async changeCardStatus(cardId, newStatus) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
-    const col = getBoardColumn(c.boardId, newStatus);
-    const viewerRole = (AppState.role || "").toLowerCase();
-    if (viewerRole === "designer" && typeof columnIsAfterOrderConfirm === "function" && columnIsAfterOrderConfirm(getBoard(c.boardId)?.columns, col)) {
-      showToast("Your work ends when the order is confirmed");
+    if (c.status === newStatus) {
       BoardView.openCardDetail(cardId, AppState.role);
       return;
     }
-    const previousStatus = c.status;
-    const previousBoardId = c.boardId;
-    c.status = newStatus;
-    c.activity = c.activity || [];
-    c.activity.unshift({ time: "just now", text: `Status changed to ${col?.name}` });
-    if (isLiveMode() && c.dbId && isUuid(newStatus)) {
-      try { await API.cards.move(c.dbId, { columnId: newStatus }); }
-      catch (e) { showToast("Saved locally (" + e.message + ")"); }
-    }
-    if (typeof syncLinkedClientCard === "function" && c.linkedCardId) {
-      syncLinkedClientCard(c, getBoard(c.boardId), col, {
-        activityText: `Status changed to ${col?.name}`,
-      });
-    }
-    if (typeof maybeHandOffConfirmedOrder === "function") {
-      maybeHandOffConfirmedOrder(c, col);
-    }
-    // Notify the client by email that their order moved to the next phase.
-    if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
-      notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
-    }
-    if (typeof announceCardMoved === "function") {
-      announceCardMoved(c, previousBoardId, previousStatus, c.boardId, newStatus);
-    }
-    const designerConfirmed = viewerRole === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(col?.name);
-    showToast(designerConfirmed ? "Order confirmed. Your design work is complete." : `✓ Moved to ${col?.name}`);
+    const others = DATA.cards.filter(x => x.boardId === c.boardId && x.status === newStatus && !x.archived && x.id !== c.id);
+    await BoardView._moveCardToColumn(c, newStatus, others.length, { reveal: true });
     BoardView.openCardDetail(cardId, AppState.role);
   },
   // ---------- Edit permission + central persist/activity ----------
@@ -3937,6 +4017,18 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
   },
   saveSize(cardId, val) {
     BoardView.applyEdit(cardId, { size: val }, { size: val }, "Size set to " + (val || "-"));
+  },
+  saveLength(cardId, val) {
+    BoardView.applyEdit(cardId, { length: val }, { length: val }, "Length set to " + (val || "-"));
+  },
+  saveWidth(cardId, val) {
+    BoardView.applyEdit(cardId, { width: val }, { width: val }, "Width set to " + (val || "-"));
+  },
+  saveHeight(cardId, val) {
+    BoardView.applyEdit(cardId, { height: val }, { height: val }, "Height set to " + (val || "-"));
+  },
+  saveWeight(cardId, val) {
+    BoardView.applyEdit(cardId, { weight: val }, { weight: val }, "Weight set to " + (val || "-"));
   },
 
   _cardVoice: null,
@@ -4624,14 +4716,24 @@ if (col?.name === "Delivered" && !Session.can("mark_delivered")) {
     const wrap = document.getElementById("descView_" + cardId);
     if (!wrap) return;
     wrap.innerHTML = `
-      <textarea id="descEdit_${cardId}" style="width:100%;padding:10px;border-radius:8px;border:1px solid var(--color-border);min-height:90px;">${escapeHtml(c.description || "")}</textarea>
-      <div style="display:flex;gap:6px;margin-top:6px;">
-        <button class="btn btn-sm btn-primary" onclick="BoardView.saveDescription('${cardId}')">Save</button>
-        <button class="btn btn-sm" onclick="BoardView.openCardDetail('${cardId}','${AppState.role}')">Cancel</button>
+      <textarea id="descEdit_${cardId}" class="card-desc-input" placeholder="Add a more detailed description…">${escapeHtml(c.description || "")}</textarea>
+      <div class="card-desc-actions">
+        <button type="button" class="btn btn-sm btn-primary" onclick="BoardView.saveDescription('${cardId}')">Save</button>
+        <button type="button" class="btn btn-sm" onclick="BoardView.openCardDetail('${cardId}','${AppState.role}')">Cancel</button>
       </div>`;
     const ta = document.getElementById("descEdit_" + cardId);
+    if (!ta) return;
     ta.focus();
     ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        BoardView.openCardDetail(cardId, AppState.role);
+      } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        BoardView.saveDescription(cardId);
+      }
+    });
   },
   async saveDescription(cardId) {
     const c = DATA.cards.find(x => x.id === cardId);

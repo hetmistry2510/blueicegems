@@ -6,6 +6,7 @@ import { serviceClient, userClient } from "../supabase.js";
 import { notFound, audit, logCardActivity, clientIdForUser } from "../helpers.js";
 import { onCardApproved, onCardMoved } from "../services/automation.js";
 import { mirrorFromProductionMove } from "../services/product-steps.js";
+import { applyCardSpecs, insertCardRow, readCardSpecs, updateCardFields } from "../services/card-specs.js";
 
 function blankToNull(value) {
   if (value == null || value === "") return null;
@@ -89,6 +90,10 @@ async function handOffConfirmedOrderToProduction(source, log) {
     diamond_type: source.diamond_type,
     gemstone: source.gemstone,
     size: source.size,
+    length: source.length,
+    width: source.width,
+    height: source.height,
+    weight: source.weight,
     estimate_hours: source.estimate_hours ?? 0,
     cover_file_id: source.cover_file_id,
     voice_note_file_id: source.voice_note_file_id,
@@ -96,10 +101,10 @@ async function handOffConfirmedOrderToProduction(source, log) {
     position,
     created_by: null,
   };
-  let { data: card, error } = await serviceClient.from("cards").insert(row).select().single();
+  let { data: card, error } = await insertCardRow(serviceClient, row);
   if (error?.code === "23505") {
     const retry = await nextCardCode(boardPrefix("Production Floor"));
-    ({ data: card, error } = await serviceClient.from("cards").insert({ ...row, code: retry.code }).select().single());
+    ({ data: card, error } = await insertCardRow(serviceClient, { ...row, code: retry.code }));
   }
   if (error) throw error;
   await logCardActivity({
@@ -192,6 +197,10 @@ export default async function cardsRoutes(fastify) {
       diamondType: z.string().optional(),
       gemstone: z.string().optional(),
       size: z.string().optional(),
+      length: z.string().optional(),
+      width: z.string().optional(),
+      height: z.string().optional(),
+      weight: z.string().optional(),
       opportunityPct: z.preprocess(blankToNull, z.number().int().min(0).max(100).nullable().optional()),
       assignees: z.array(z.string().uuid()).optional(),
     });
@@ -231,19 +240,23 @@ export default async function cardsRoutes(fastify) {
       diamond_type:    body.diamondType,
       gemstone:        body.gemstone,
       size:            body.size,
+      length:          body.length,
+      width:           body.width,
+      height:          body.height,
+      weight:          body.weight,
       estimate_hours:  body.estimateHours ?? 0,
       opportunity_pct: body.opportunityPct ?? 0,
       position:        nextPos,
       created_by:      user.isDev ? null : user.id,
     };
-    let { data: card, error } = await serviceClient.from("cards").insert(row).select().single();
+    let { data: card, error } = await insertCardRow(serviceClient, row);
     if (error?.code === "23505") {
       issued = await nextCardCode(prefix);
       code = issued.code;
-      ({ data: card, error } = await serviceClient.from("cards").insert({ ...row, code }).select().single());
+      ({ data: card, error } = await insertCardRow(serviceClient, { ...row, code }));
     }
     if (error?.code === "23503" && /created_by/i.test(`${error.message} ${error.details || ""}`)) {
-      ({ data: card, error } = await serviceClient.from("cards").insert({ ...row, code, created_by: null }).select().single());
+      ({ data: card, error } = await insertCardRow(serviceClient, { ...row, code, created_by: null }));
     }
     if (error) {
       req.log.error({ err: error, code }, "card insert failed");
@@ -277,6 +290,10 @@ export default async function cardsRoutes(fastify) {
       diamond_type: z.string().optional(),
       gemstone: z.string().optional(),
       size: z.string().optional(),
+      length: z.string().optional(),
+      width: z.string().optional(),
+      height: z.string().optional(),
+      weight: z.string().optional(),
       client_id: z.string().uuid().nullable().optional(),
       clientId: z.string().uuid().nullable().optional(),
       estimate_hours: z.number().optional(),
@@ -303,8 +320,7 @@ export default async function cardsRoutes(fastify) {
     if (coverFileId !== undefined) patch.cover_file_id = coverFileId;
     if (voice_note_file_id !== undefined) patch.voice_note_file_id = voice_note_file_id;
     if (voiceNoteFileId !== undefined) patch.voice_note_file_id = voiceNoteFileId;
-    const { data, error } = await serviceClient.from("cards")
-      .update(patch).eq("id", req.params.id).select().single();
+    const { data, error } = await updateCardFields(serviceClient, req.params.id, patch);
     if (error) throw error;
     // Infer a specific, truthful label from whichever fields were actually
     // patched when the caller didn't supply one - covers cases like
@@ -414,9 +430,9 @@ export default async function cardsRoutes(fastify) {
     const { code, id, created_at, updated_at, ...rest } = src;
     const prefix = boardPrefix(String(code || "").split("-")[0]);
     const newCode = (await nextCardCode(prefix)).code;
-    const { data: copy, error } = await serviceClient.from("cards").insert({
+    const { data: copy, error } = await insertCardRow(serviceClient, {
       ...rest, code: newCode, title: rest.title + " (copy)", created_by: user.id,
-    }).select().single();
+    });
     if (error) throw error;
     return copy;
   });
@@ -508,7 +524,7 @@ export default async function cardsRoutes(fastify) {
     const labels = Array.from(new Set([...(c.labels ?? []), label]));
     await serviceClient.from("cards").update({ labels }).eq("id", req.params.id);
     await logCardActivity({ cardId: req.params.id, actorId: user.id, action: "label_added", meta: { label } });
-    return { labels };
+    return { labels: readCardSpecs(labels).labels };
   });
   fastify.delete("/:id/labels/:label", async (req) => {
     const user = req.requireAuth();
@@ -516,7 +532,7 @@ export default async function cardsRoutes(fastify) {
     if (!c) throw notFound();
     const labels = (c.labels ?? []).filter(l => l !== req.params.label);
     await serviceClient.from("cards").update({ labels }).eq("id", req.params.id);
-    return { labels };
+    return { labels: readCardSpecs(labels).labels };
   });
 
   // -------- COMMENTS --------
@@ -676,9 +692,9 @@ export default async function cardsRoutes(fastify) {
 
 // flatten nested arrays of {user_id} into [uuid, uuid, ...] for the client
 function flatten(card) {
-  return {
+  return applyCardSpecs({
     ...card,
     assignees: (card.assignees ?? []).map(a => a.user_id),
     watchers:  (card.watchers ?? []).map(w => w.user_id),
-  };
+  });
 }

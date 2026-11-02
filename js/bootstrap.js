@@ -28,7 +28,9 @@
     try {
       // Send the JWT when we have one - in production /api/bootstrap requires auth.
       const headers = {};
-      const jwt = sessionStorage.getItem("aurum_jwt");
+      const jwt = (window.API && typeof API.getToken === "function" && API.getToken())
+        || localStorage.getItem("aurum_jwt")
+        || sessionStorage.getItem("aurum_jwt");
       if (jwt) headers["Authorization"] = "Bearer " + jwt;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 20000);
@@ -341,6 +343,10 @@
         diamondType: c.diamond_type,
         gemstone: c.gemstone,
         size: c.size,
+        length: c.length || "",
+        width: c.width || "",
+        height: c.height || "",
+        weight: c.weight || "",
         estimateHrs: Number(c.estimate_hours) || 0,
         actualHrs,
         archived: c.archived,
@@ -664,10 +670,21 @@
   // Expose for re-hydration after login (production needs an authed fetch)
   window.hydrateLiveData = hydrate;
 
-  // Run when DOM is ready
+  // Run when DOM is ready. If nobody is signed in yet, wait — Auth.boot
+  // loads their data after login. Otherwise a signed-out visit flashes
+  // "Sign in to load your data" over the sign-in screen.
+  function schedule() {
+    setTimeout(() => {
+      const jwt = (window.API && typeof API.getToken === "function" && API.getToken())
+        || localStorage.getItem("aurum_jwt")
+        || sessionStorage.getItem("aurum_jwt");
+      if (!jwt) return;
+      hydrate();
+    }, 100);
+  }
   if (document.readyState === "loading") {
-    window.addEventListener("DOMContentLoaded", () => setTimeout(hydrate, 100));
+    window.addEventListener("DOMContentLoaded", schedule);
   } else {
-    setTimeout(hydrate, 100);
+    schedule();
   }
 })();

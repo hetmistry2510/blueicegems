@@ -9,8 +9,11 @@
 const Auth = {
   supabase: null,
   config: null,
+  PROFILE_KEY: "aurum_profile",
+  MEMBER_KEY: "aurum_member",
+  _booting: false,
 
-  // ---- Boot: decide login vs app ----
+  // ---- Boot: open the saved page, or the sign-in screen after Sign out ----
   async boot() {
     // Demo-only mode (no backend): skip auth entirely.
     if (!window.__AURUM_LIVE__) {
@@ -18,41 +21,193 @@ const Auth = {
       return;
     }
 
+    // A team member's saved login does not use Supabase. Open their page
+    // immediately and stay there until they sign out.
+    if (Auth._restoreMember()) return;
+
+    // Staff / client owner: reopen the last page from the saved login
+    // before any network call, so a refresh never dumps them on Sign in.
+    const opened = Auth._openSavedStaff();
+    if (!opened) Auth.showLogin();
+
+    Auth._booting = true;
     try {
-      Auth.config = await fetch(`${window.__AURUM_API_BASE__}/api/public-config`).then(r => r.json());
+      try {
+        Auth.config = await fetch(`${window.__AURUM_API_BASE__}/api/public-config`).then(r => r.json());
+      } catch (e) {
+        // Backend unreachable. Keep a saved login on their page.
+        // With no saved login, fall back to demo so the prototype still works.
+        console.warn("[auth] public-config failed, demo mode:", e.message);
+        if (opened) return;
+        Auth.hideLogin();
+        AppState.enterApp("owner");
+        return;
+      }
+
+      await Auth._loadSupabaseSdk();
+      Auth.supabase = window.supabase.createClient(Auth.config.supabaseUrl, Auth.config.supabaseAnonKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: false,
+          storage: window.localStorage,
+          storageKey: "aurum-auth",
+        },
+      });
+
+      // Keep api.js in sync whenever Supabase silently refreshes the JWT.
+      // The token lives in localStorage, so a new tab or a reopened browser
+      // is still signed in. A refresh during boot must not wipe that token.
+      Auth.supabase.auth.onAuthStateChange((event, session) => {
+        if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN" || event === "INITIAL_SESSION") {
+          if (session?.access_token) API.setToken(session.access_token);
+        }
+        if (event === "SIGNED_OUT" && !Auth._booting) {
+          API.setToken(null);
+        }
+      });
+
+      const token = await Auth._savedAccessToken();
+      if (token) {
+        const ok = await Auth._applyToken(token);
+        if (ok) return;
+      }
+
+      // Saved login is gone or the refresh token was rejected.
+      Auth._clearStaff();
+      Session.user = null;
+      Auth.showLogin();
+    } finally {
+      Auth._booting = false;
+    }
+  },
+
+  _openSavedStaff() {
+    const token = API.getToken() || Auth._tokenFromSupabaseStorage();
+    if (!token) return false;
+    API.setToken(token);
+    const me = Auth._readProfile();
+    if (!me) return "pending";
+    Auth.applyUser(me);
+    return "open";
+  },
+
+  _tokenFromSupabaseStorage() {
+    try {
+      const raw = localStorage.getItem("aurum-auth");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const session = parsed?.access_token ? parsed
+        : (parsed?.currentSession?.access_token ? parsed.currentSession
+        : (parsed?.session?.access_token ? parsed.session : null));
+      return session?.access_token || null;
     } catch (e) {
-      // Backend unreachable → fall back to demo so the prototype still works.
-      console.warn("[auth] public-config failed, demo mode:", e.message);
-      AppState.enterApp("owner");
-      return;
+      return null;
     }
+  },
 
-    await Auth._loadSupabaseSdk();
-    Auth.supabase = window.supabase.createClient(Auth.config.supabaseUrl, Auth.config.supabaseAnonKey, {
-      auth: { persistSession: true, autoRefreshToken: true, storageKey: "aurum-auth" },
-    });
+  _supabaseSessionFromStorage() {
+    try {
+      const raw = localStorage.getItem("aurum-auth");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed?.access_token && parsed?.refresh_token) return parsed;
+      if (parsed?.currentSession?.refresh_token) return parsed.currentSession;
+      if (parsed?.session?.refresh_token) return parsed.session;
+    } catch (e) {}
+    return null;
+  },
 
-    // Keep api.js in sync whenever Supabase silently refreshes the JWT in the
-    // background (autoRefreshToken above). Without this, sessionStorage keeps
-    // the original token forever, and requests start failing with 401 once
-    // that original token expires - even though Supabase's own session is fine.
-    Auth.supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN" || event === "INITIAL_SESSION") {
-        if (session?.access_token) API.setToken(session.access_token);
-      }
-      if (event === "SIGNED_OUT") {
-        API.setToken(null);
-      }
-    });
-
-    // Existing session?
+  async _savedAccessToken() {
     const { data } = await Auth.supabase.auth.getSession();
-    if (data?.session?.access_token) {
-      const ok = await Auth._applyToken(data.session.access_token);
-      if (ok) return; // entered app
+    let session = data?.session || null;
+    if (!session?.access_token) {
+      const cached = Auth._supabaseSessionFromStorage();
+      if (cached?.refresh_token) {
+        try {
+          const { data: revived, error } = await Auth.supabase.auth.setSession({
+            access_token: cached.access_token,
+            refresh_token: cached.refresh_token,
+          });
+          if (!error && revived?.session?.access_token) session = revived.session;
+        } catch (e) {}
+      }
     }
+    if (!session?.access_token) return null;
+    const expMs = (session.expires_at || 0) * 1000;
+    if (!expMs || expMs < Date.now() + 60 * 1000) {
+      const fresh = await Auth._refreshAccessToken();
+      if (fresh) return fresh;
+    }
+    return session.access_token;
+  },
 
+  async _refreshAccessToken() {
+    if (!Auth.supabase?.auth?.refreshSession) return null;
+    try {
+      const { data, error } = await Auth.supabase.auth.refreshSession();
+      const token = data?.session?.access_token;
+      if (error || !token) return null;
+      API.setToken(token);
+      return token;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  _readProfile() {
+    try {
+      const me = JSON.parse(localStorage.getItem(Auth.PROFILE_KEY) || "null");
+      if (me?.id && me?.roleId) return me;
+    } catch (e) {}
+    return null;
+  },
+
+  _saveProfile(me) {
+    try { localStorage.setItem(Auth.PROFILE_KEY, JSON.stringify(me)); } catch (e) {}
+  },
+
+  _clearProfile() {
+    try { localStorage.removeItem(Auth.PROFILE_KEY); } catch (e) {}
+  },
+
+  _clearStaff() {
+    API.setToken(null);
+    Auth._clearProfile();
+  },
+
+  _saveMember(member) {
+    try { localStorage.setItem(Auth.MEMBER_KEY, JSON.stringify(member)); } catch (e) {}
+  },
+
+  _clearMember() {
+    try { localStorage.removeItem(Auth.MEMBER_KEY); } catch (e) {}
+  },
+
+  _restoreMember() {
+    try {
+      const member = JSON.parse(localStorage.getItem(Auth.MEMBER_KEY) || "null");
+      if (!member?.id || !member?._clientId) return false;
+      Session.subUser = member;
+      Session.user = null;
+      Auth._clearStaff();
+      Auth.hideLogin();
+      AppState.enterApp("client");
+      return true;
+    } catch (e) {
+      return false;
+    }
+  },
+
+  // A request came back 401. Refresh the saved login and stay on the page.
+  // The sign-in screen is only shown when the saved login is actually dead.
+  async recoverOrLogin() {
+    const fresh = await Auth._refreshAccessToken();
+    if (fresh) return true;
+    Auth._clearStaff();
+    Session.user = null;
     Auth.showLogin();
+    return false;
   },
 
   async _loadSupabaseSdk() {
@@ -67,20 +222,29 @@ const Auth = {
   },
 
   // ---- Apply a JWT: store it, fetch /api/me, enter app ----
-  async _applyToken(token) {
+  async _applyToken(token, allowRefresh = true) {
     API.setToken(token);
     try {
       const me = await API.me();
-      Auth.applyUser(me);
+      Auth._saveProfile(me);
+      const same = Session.user && Session.user.id === me.id;
+      Auth.applyUser(me, { skipEnter: !!same });
       return true;
     } catch (e) {
+      if (e.status === 401 && allowRefresh) {
+        const fresh = await Auth._refreshAccessToken();
+        if (fresh) return Auth._applyToken(fresh, false);
+        return false;
+      }
+      // Network or server blip: stay on the page that was already opened
+      // from the saved login instead of sending them back to Sign in.
+      if (Session.user && e.status !== 401) return true;
       console.warn("[auth] /api/me failed:", e.message);
-      API.setToken(null);
       return false;
     }
   },
 
-  applyUser(me) {
+  applyUser(me, opts = {}) {
     console.log("applyUser called", me)
     Session.user = {
       id: me.id,
@@ -119,7 +283,12 @@ if (!alreadyMarked) {
   console.log("Attendance Added", DATA.attendance);
 }
     Auth.hideLogin();
-    AppState.enterApp(me.roleId);
+    if (opts.skipEnter) {
+      AppState.updateUserChip?.();
+      AppState.render?.();
+    } else {
+      AppState.enterApp(me.roleId);
+    }
     // Re-hydrate live data now that we have a JWT (production requires auth on /api/bootstrap)
     if (window.hydrateLiveData) {
       window.hydrateLiveData().then?.(() => AppState.refresh());
@@ -162,6 +331,8 @@ if (!alreadyMarked) {
           : error.message;
         throw new Error(friendly || "Login failed");
       }
+      Auth._clearMember();
+      Session.subUser = null;
       const ok = await Auth._applyToken(data.session.access_token);
       if (!ok) throw new Error("Could not load your profile.");
     } catch (e) {
@@ -172,7 +343,8 @@ if (!alreadyMarked) {
 
   async signOut() {
     try { await Auth.supabase?.auth.signOut(); } catch {}
-    API.setToken(null);
+    Auth._clearStaff();
+    Auth._clearMember();
     const today = new Date().toISOString().slice(0,10);
 
 const record = DATA.attendance.find(a =>
@@ -241,7 +413,10 @@ if(record){
           <label class="login-label">Company name or email</label>
           <input id="loginEmail" type="text" autocomplete="username" placeholder="Lotus Jewels or you@company.com" required />
           <label class="login-label">Password</label>
-          <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" required />
+          <div class="login-pass-wrap">
+            <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" required />
+            <button type="button" class="login-pass-toggle" aria-label="Show password" onclick="Auth.togglePassword('loginPass', this)">Show</button>
+          </div>
           <div id="loginError" class="login-error"></div>
           <button id="loginBtn" type="submit" class="login-btn">Sign in</button>
         </form>
@@ -280,7 +455,10 @@ if(record){
           <label class="login-label">Email</label>
           <input id="memberEmail" type="email" autocomplete="username" placeholder="you@company.com" required />
           <label class="login-label">Password</label>
-          <input id="memberPass" type="password" autocomplete="current-password" placeholder="••••••••" required />
+          <div class="login-pass-wrap">
+            <input id="memberPass" type="password" autocomplete="current-password" placeholder="••••••••" required />
+            <button type="button" class="login-pass-toggle" aria-label="Show password" onclick="Auth.togglePassword('memberPass', this)">Show</button>
+          </div>
           <div id="memberLoginError" class="login-error"></div>
           <button id="memberLoginBtn" type="submit" class="login-btn">Sign in</button>
         </form>
@@ -316,11 +494,31 @@ if(record){
     }
 
     if (btn) { btn.disabled = true; btn.textContent = "Signing in…"; }
-    Session.subUser = { ...found, _clientId: parent.id };
+    const member = {
+      id: found.id,
+      name: found.name,
+      email: found.email,
+      permissions: found.permissions || {},
+      active: found.active !== false,
+      _clientId: parent.id,
+    };
+    Auth._saveMember(member);
+    Auth._clearStaff();
+    try { localStorage.removeItem("aurum-auth"); } catch (e) {}
+    Session.subUser = member;
     Session.user = null;
     Auth.hideLogin();
     AppState.enterApp("client");
     showToast(`✓ Welcome, ${found.name.split(" ")[0]}`);
+  },
+
+  togglePassword(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input || !btn) return;
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.textContent = show ? "Hide" : "Show";
+    btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
   },
 
   hideLogin() {

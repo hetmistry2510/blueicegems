@@ -340,11 +340,7 @@ const Forms = {
           <div class="form-field">
             <label>Diamond Type</label>
             <select id="f_diamond">
-              <option>Natural</option>
-              <option>Lab-grown</option>
-              <option>Polki</option>
-              <option>Moissanite</option>
-              <option>None</option>
+              ${diamondTypeOptions("Natural")}
             </select>
           </div>
           <div class="form-field">
@@ -352,8 +348,24 @@ const Forms = {
             <input id="f_gemstone" placeholder="e.g. Emerald" value="None" />
           </div>
           <div class="form-field">
-            <label>Size / Measurements</label>
-            <input id="f_size" placeholder="e.g. US 6.5, 18&quot; chain" />
+            <label>Size</label>
+            <input id="f_size" placeholder="e.g. US 6.5" />
+          </div>
+          <div class="form-field">
+            <label>Length</label>
+            <input id="f_length" placeholder="e.g. 18 inch" />
+          </div>
+          <div class="form-field">
+            <label>Width</label>
+            <input id="f_width" placeholder="e.g. 4mm" />
+          </div>
+          <div class="form-field">
+            <label>Height</label>
+            <input id="f_height" placeholder="e.g. 12mm" />
+          </div>
+          <div class="form-field">
+            <label>Weight</label>
+            <input id="f_cardweight" placeholder="e.g. 5.2g" />
           </div>
           ${isDesigner ? "" : `<div class="form-field">
             <label>Budget ($) *</label>
@@ -490,7 +502,9 @@ const Forms = {
               </div>
               <div class="form-field">
                 <label>Stone type</label>
-                <input id="f_ostone" placeholder="e.g. Diamond, Ruby, Emerald" />
+                <select id="f_ostone">
+                  ${stoneTypeOptions("")}
+                </select>
               </div>
               <div class="form-field">
                 <label>Stone clarity</label>
@@ -503,12 +517,8 @@ const Forms = {
             <h3>Size</h3>
             <div class="form-grid">
               <div class="form-field">
-                <label>Pendant type</label>
-                <input id="f_opendtype" placeholder="e.g. Solitaire, Cluster" />
-              </div>
-              <div class="form-field">
-                <label>Pendant height</label>
-                <input id="f_opendheight" placeholder="e.g. 15mm" />
+                <label>Size</label>
+                <input id="f_osize" placeholder="e.g. US 6.5" />
               </div>
               <div class="form-field">
                 <label>Length</label>
@@ -517,6 +527,22 @@ const Forms = {
               <div class="form-field">
                 <label>Width</label>
                 <input id="f_owidth" placeholder="e.g. 4mm" />
+              </div>
+              <div class="form-field">
+                <label>Height</label>
+                <input id="f_oheight" placeholder="e.g. 12mm" />
+              </div>
+              <div class="form-field">
+                <label>Weight</label>
+                <input id="f_oweight" placeholder="e.g. 5.2g" />
+              </div>
+              <div class="form-field">
+                <label>Pendant type</label>
+                <input id="f_opendtype" placeholder="e.g. Solitaire, Cluster" />
+              </div>
+              <div class="form-field">
+                <label>Pendant height</label>
+                <input id="f_opendheight" placeholder="e.g. 15mm" />
               </div>
               <div class="form-field">
                 <label>Ring size</label>
@@ -839,8 +865,11 @@ const Forms = {
       stoneClarity:  Forms.val("f_oclarity"),
       pendantType:   Forms.val("f_opendtype"),
       pendantHeight: Forms.val("f_opendheight"),
+      size:          Forms.val("f_osize"),
       length:        Forms.val("f_olength"),
       width:         Forms.val("f_owidth"),
+      height:        Forms.val("f_oheight"),
+      weight:        Forms.val("f_oweight"),
       ringSize:      Forms.val("f_oringsize"),
       grillType:     Forms.val("f_ogrill"),
     };
@@ -857,9 +886,22 @@ const Forms = {
           boardId: board.id, columnId: colId, title, description,
           priority: "medium", metal: orderDetails.metalType || "14k",
           icon: "💍", clientId: board.clientId, budget: price, dueDate,
+          diamondType: orderDetails.stoneType || undefined,
+          gemstone: orderDetails.stoneType || undefined,
+          size: orderDetails.size || orderDetails.ringSize || orderDetails.length || undefined,
+          length: orderDetails.length || undefined,
+          width: orderDetails.width || undefined,
+          height: orderDetails.height || undefined,
+          weight: orderDetails.weight || undefined,
         });
         const local = (typeof mapApiCardToLocal === "function") ? mapApiCardToLocal(row) : row;
         local.orderDetails = orderDetails;
+        local.diamondType = orderDetails.stoneType || local.diamondType;
+        local.size = orderDetails.size || orderDetails.ringSize || orderDetails.length || local.size;
+        local.length = orderDetails.length || local.length || "";
+        local.width = orderDetails.width || local.width || "";
+        local.height = orderDetails.height || local.height || "";
+        local.weight = orderDetails.weight || local.weight || "";
         local.clientCode = clientById(board.clientId)?.code || null;
         local.approvalStatus = "pending"; // pending | approved | rejected
         DATA.cards.push(local);
@@ -955,7 +997,8 @@ const Forms = {
       status: colId, priority: "medium", metal: orderDetails.metalType || "14k", icon: "💍",
       labels: [], assignees: [], opportunity: 0, budget: price, dueDate,
       createdAt: new Date().toISOString().slice(0, 10), description, diamondType: orderDetails.stoneType || "-",
-      gemstone: orderDetails.stoneType || "-", size: orderDetails.ringSize || orderDetails.length || "-",
+      gemstone: orderDetails.stoneType || "-", size: orderDetails.size || orderDetails.ringSize || orderDetails.length || "-",
+      length: orderDetails.length || "", width: orderDetails.width || "", height: orderDetails.height || "", weight: orderDetails.weight || "",
       estimateHrs: 0, comments: [], attachments: [],
       coverImage: image?.dataUrl || null, // show the submitted photo as the card's cover only - not also listed in Attachments
       checklists: [], watchers: [], archived: false, orderDetails,
@@ -996,12 +1039,15 @@ const Forms = {
     f_oprice:      ["price", "cost", "budget", "amount"],
     f_ometal:      ["metal type", "metal"],
     f_otone:       ["metal tone", "tone", "colour", "color"],
-    f_ostone:      ["stone type", "stone", "diamond", "ruby", "emerald", "gem"],
+    f_ostone:      ["stone type", "stone", "diamond", "ruby", "emerald", "gem", "cz", "moissanite", "cvd"],
     f_oclarity:    ["clarity"],
     f_opendtype:   ["pendant type", "pendant"],
     f_opendheight: ["pendant height"],
+    f_osize:       ["size"],
     f_olength:     ["length"],
     f_owidth:      ["width"],
+    f_oheight:     ["height"],
+    f_oweight:     ["weight"],
     f_oringsize:   ["ring size", "size"],
     f_ogrill:      ["grill"],
     f_oduedate:    ["due date", "deadline", "delivery date"],
@@ -1064,19 +1110,17 @@ const Forms = {
           </div>
           <div class="form-field">
             <label>✅ Stone Type${lockNote("f_ostone")}</label>
-            <input id="f_ostone" value="${esc(od.stoneType || "")}" placeholder="e.g. Diamond, Ruby, Emerald" ${dis("f_ostone")} />
+            <select id="f_ostone" ${dis("f_ostone")}>
+              ${stoneTypeOptions(od.stoneType || "")}
+            </select>
           </div>
           <div class="form-field">
             <label>✅ Stone Clarity${lockNote("f_oclarity")}</label>
             <input id="f_oclarity" value="${esc(od.stoneClarity || "")}" placeholder="e.g. VS1, SI2" ${dis("f_oclarity")} />
           </div>
           <div class="form-field">
-            <label>✅ Pendant Type${lockNote("f_opendtype")}</label>
-            <input id="f_opendtype" value="${esc(od.pendantType || "")}" placeholder="e.g. Solitaire, Cluster" ${dis("f_opendtype")} />
-          </div>
-          <div class="form-field">
-            <label>✅ Pendant Height${lockNote("f_opendheight")}</label>
-            <input id="f_opendheight" value="${esc(od.pendantHeight || "")}" placeholder="e.g. 15mm" ${dis("f_opendheight")} />
+            <label>✅ Size${lockNote("f_osize")}</label>
+            <input id="f_osize" value="${esc(od.size || "")}" placeholder="e.g. US 6.5" ${dis("f_osize")} />
           </div>
           <div class="form-field">
             <label>✅ Length${lockNote("f_olength")}</label>
@@ -1085,6 +1129,22 @@ const Forms = {
           <div class="form-field">
             <label>✅ Width${lockNote("f_owidth")}</label>
             <input id="f_owidth" value="${esc(od.width || "")}" placeholder="e.g. 4mm" ${dis("f_owidth")} />
+          </div>
+          <div class="form-field">
+            <label>✅ Height${lockNote("f_oheight")}</label>
+            <input id="f_oheight" value="${esc(od.height || "")}" placeholder="e.g. 12mm" ${dis("f_oheight")} />
+          </div>
+          <div class="form-field">
+            <label>✅ Weight${lockNote("f_oweight")}</label>
+            <input id="f_oweight" value="${esc(od.weight || "")}" placeholder="e.g. 5.2g" ${dis("f_oweight")} />
+          </div>
+          <div class="form-field">
+            <label>✅ Pendant Type${lockNote("f_opendtype")}</label>
+            <input id="f_opendtype" value="${esc(od.pendantType || "")}" placeholder="e.g. Solitaire, Cluster" ${dis("f_opendtype")} />
+          </div>
+          <div class="form-field">
+            <label>✅ Pendant Height${lockNote("f_opendheight")}</label>
+            <input id="f_opendheight" value="${esc(od.pendantHeight || "")}" placeholder="e.g. 15mm" ${dis("f_opendheight")} />
           </div>
           <div class="form-field">
             <label>✅ Ring Size${lockNote("f_oringsize")}</label>
@@ -1144,8 +1204,11 @@ const Forms = {
       stoneClarity:  Forms.val("f_oclarity"),
       pendantType:   Forms.val("f_opendtype"),
       pendantHeight: Forms.val("f_opendheight"),
+      size:          Forms.val("f_osize"),
       length:        Forms.val("f_olength"),
       width:         Forms.val("f_owidth"),
+      height:        Forms.val("f_oheight"),
+      weight:        Forms.val("f_oweight"),
       ringSize:      Forms.val("f_oringsize"),
       grillType:     Forms.val("f_ogrill"),
     };
@@ -1158,6 +1221,12 @@ const Forms = {
     c.description = description;
     c.title = title;
     c.orderDetails = orderDetails;
+    c.diamondType = orderDetails.stoneType || c.diamondType;
+    c.size = orderDetails.size || orderDetails.ringSize || orderDetails.length || c.size;
+    c.length = orderDetails.length || "";
+    c.width = orderDetails.width || "";
+    c.height = orderDetails.height || "";
+    c.weight = orderDetails.weight || "";
     c.budget = price;
     c.dueDate = dueDate;
     c.rejectionReason = null;
@@ -1180,6 +1249,12 @@ const Forms = {
       // backend too, or it silently reverts to "rejected" after a refresh.
       API.cards.update(c.dbId, {
         title, description, budget: price, dueDate,
+        diamond_type: orderDetails.stoneType || "",
+        size: orderDetails.size || orderDetails.ringSize || orderDetails.length || "",
+        length: orderDetails.length || "",
+        width: orderDetails.width || "",
+        height: orderDetails.height || "",
+        weight: orderDetails.weight || "",
         approval_status: "pending", rejection_reason: null,
         _activity: "card_resubmitted",
       }).catch(e => showToast("Saved locally (" + e.message + ")"));
@@ -1385,6 +1460,10 @@ const Forms = {
       diamondType:  Forms.val("f_diamond"),
       gemstone:     Forms.val("f_gemstone") || "None",
       size:         Forms.val("f_size") || "Standard",
+      length:       Forms.val("f_length") || "",
+      width:        Forms.val("f_width") || "",
+      height:       Forms.val("f_height") || "",
+      weight:       Forms.val("f_cardweight") || "",
       estimateHrs:  parseFloat(Forms.val("f_hours")) || 0,
     };
 
@@ -1406,6 +1485,10 @@ const Forms = {
           diamondType:     common.diamondType,
           gemstone:        common.gemstone,
           size:            common.size,
+          length:          common.length,
+          width:           common.width,
+          height:          common.height,
+          weight:          common.weight,
           opportunityPct:  common.opportunity,
           assignees:       designer ? [designer] : [],
         });
@@ -1445,7 +1528,7 @@ const Forms = {
         AppState.refresh();
       } catch (e) {
         showToast("✗ Could not save: " + e.message);
-        if (e.status === 401 && window.Auth?.showLogin) Auth.showLogin();
+        if (e.status === 401 && window.Auth?.recoverOrLogin) Auth.recoverOrLogin();
       }
       return;
     }

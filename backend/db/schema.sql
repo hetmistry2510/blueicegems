@@ -206,6 +206,10 @@ create table if not exists public.cards (
   diamond_type    text,
   gemstone        text,
   size            text,
+  length          text,
+  width           text,
+  height          text,
+  weight          text,
   estimate_hours  numeric(6,2) default 0,
   cover_file_id   uuid,
   voice_note_file_id uuid,   -- FK added below after files table exists (see files section)
@@ -222,6 +226,10 @@ create index if not exists cards_board_column_idx on public.cards(board_id, colu
 -- does not add them to a table that already exists.
 alter table public.cards add column if not exists approval_status text;
 alter table public.cards add column if not exists rejection_reason text;
+alter table public.cards add column if not exists length text;
+alter table public.cards add column if not exists width text;
+alter table public.cards add column if not exists height text;
+alter table public.cards add column if not exists weight text;
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'cards_approval_status_check') then
     alter table public.cards

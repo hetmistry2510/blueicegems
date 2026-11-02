@@ -297,7 +297,7 @@ const VoiceOrder = {
           </div>
           <div class="form-field${low("stone")}">
             <label>Diamond type${f.confidence?.stone === "low" ? " · confirm" : ""}</label>
-            <select id="vo_diamond">${opt(["Lab-grown", "Natural", "Moissanite", "None"], f.diamondType || "None")}</select>
+            <select id="vo_diamond">${diamondTypeOptions(f.diamondType || "None")}</select>
           </div>
           <div class="form-field">
             <label>Gemstone</label>

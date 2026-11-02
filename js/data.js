@@ -508,3 +508,48 @@ function metalOptions(selected) {
     return `<option value="${safe}"${m.value === current ? " selected" : ""}>${m.label}</option>`;
   }).join("");
 }
+
+const STONE_TYPES = [
+  "CZ",
+  "Moissanite",
+  "CVD",
+  "Natural A3",
+  "Natural A4",
+  "Black Natural",
+];
+
+const DIAMOND_TYPES = [
+  "Natural",
+  "Lab-grown",
+  "Polki",
+  "Moissanite",
+  "CZ",
+  "CVD",
+  "Natural A3",
+  "Natural A4",
+  "Black Natural",
+  "None",
+];
+
+function _optionList(items, selected, placeholder) {
+  const current = selected || "";
+  const list = items.slice();
+  if (current && !list.includes(current)) list.unshift(current);
+  const blank = placeholder
+    ? `<option value=""${!current ? " selected" : ""}>${placeholder}</option>`
+    : "";
+  return blank + list.map(s => {
+    const safe = String(s).replace(/"/g, "&quot;");
+    return `<option value="${safe}"${s === current ? " selected" : ""}>${s}</option>`;
+  }).join("");
+}
+
+function stoneTypeOptions(selected) {
+  return _optionList(STONE_TYPES, selected, "Choose stone type");
+}
+
+function diamondTypeOptions(selected) {
+  const items = DIAMOND_TYPES.slice();
+  if (!items.includes("-")) items.push("-");
+  return _optionList(items, selected || "Natural");
+}

@@ -10,6 +10,7 @@ import { serviceClient } from "../supabase.js";
 import config from "../config.js";
 import { clientIdForUser } from "../helpers.js";
 import { syncClientProductBoards } from "../services/product-steps.js";
+import { applyCardSpecs } from "../services/card-specs.js";
 import { getSignedDownloadUrl, publicUrlFor, localFileUrl } from "../spaces.js";
 
 export default async function bootstrapRoutes(fastify) {
@@ -208,7 +209,7 @@ export default async function bootstrapRoutes(fastify) {
       boards:            outBoards,
       boardColumns:      outBoardColumns,
       boardMembers:      outBoardMembers,
-      cards:             outCards,
+      cards:             outCards.map(applyCardSpecs),
       cardFiles:         outFiles,
       cardAssignees:     outAssignees,
       cardWatchers:      outWatchers,
