@@ -228,6 +228,23 @@
     });
   }
 
+  function currentProfileId() {
+    if (typeof Session !== "undefined" && Session.user && Session.user.id) return String(Session.user.id);
+    return null;
+  }
+
+  // starred_by is the list of profile ids who starred this board. A refresh
+  // used to drop that and force starred:false, so the star vanished.
+  function boardStarredForMe(row) {
+    const me = currentProfileId();
+    if (!me) return false;
+    let list = row.starred_by;
+    if (typeof list === "string") list = list.replace(/[{}]/g, "").split(",");
+    if (!Array.isArray(list)) return false;
+    const mine = me.toLowerCase();
+    return list.some(id => String(id).trim().toLowerCase() === mine);
+  }
+
   function mapBoards(snap) {
     // Group columns by board
     const colsByBoard = {};
@@ -246,7 +263,7 @@
       icon: b.icon,
       background: b.background,
       color: b.color,
-      starred: false,
+      starred: boardStarredForMe(b),
       archived: b.archived,
       visibility: b.visibility,
       clientId: b.client_id || null,

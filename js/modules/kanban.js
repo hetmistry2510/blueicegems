@@ -470,6 +470,16 @@ moveCardDown(cardId) {
         Kanban.currentBoardId = prodBoard.id;
       }
     } else {
+      // The owner works from one board that holds every order. Back still
+      // opens the full board list.
+      if (r === "owner" && typeof getOwnerOrdersBoard === "function") {
+        const main = getOwnerOrdersBoard();
+        if (main && Kanban.view !== "board" && !Kanban._ownerGallery) {
+          Kanban.view = "board";
+          Kanban.currentBoardId = main.id;
+          Kanban.boardSubView = "kanban";
+        }
+      }
       // Sales, Owner, and the other departments still use the board list.
       // If currentBoardId was left pointing at the Designer Board, clear it.
       if (designerBoard && Kanban.currentBoardId === designerBoard.id && r !== "hod" && r !== "owner") {
@@ -521,6 +531,9 @@ moveCardDown(cardId) {
     }
     Kanban.view = "projects";
     Kanban.currentBoardId = null;
+    if (typeof AppState !== "undefined" && (AppState.role || "").toLowerCase() === "owner") {
+      Kanban._ownerGallery = true;
+    }
     if (typeof AppState !== "undefined" && AppState.role === "client") {
       navigate("client-boards");
       return;
@@ -575,6 +588,7 @@ const ProjectsView = {
     // other than owner/sales manage client orders through the Clients section.
     // Owner and Sales need visibility into new order boards clients create.
     const r = (role || "").toLowerCase();
+    if (r === "owner" && typeof getOwnerOrdersBoard === "function") getOwnerOrdersBoard();
 
     // Design Studio has no board gallery. Boards opens the one design board,
     // with necklace, ring, and every other design on it.
@@ -610,6 +624,11 @@ const ProjectsView = {
       const q = ProjectsView.search.trim().toLowerCase();
       boards = boards.filter(b => (b.name || "").toLowerCase().includes(q) || (b.description || "").toLowerCase().includes(q));
     }
+    boards.sort((a, b) => {
+      const ao = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(a) ? 0 : 1;
+      const bo = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(b) ? 0 : 1;
+      return ao - bo;
+    });
 
     const deptOpts = (DATA.departments || []).map(d => `<option value="${d.id}" ${ProjectsView.deptFilter === d.id ? "selected" : ""}>${d.icon} ${d.name}</option>`).join("");
     const primaryBoard = (DATA.boards || []).find(b => b.name === "Production Floor") || [...(DATA.boards || [])].sort((a,b) => cardsOnBoard(b.id).length - cardsOnBoard(a.id).length)[0] || DATA.boards?.[0];
@@ -676,7 +695,8 @@ const ProjectsView = {
   },
 
   boardCard(b) {
-    const total = cardsOnBoard(b.id).length;
+    const main = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(b);
+    const total = main && typeof cardsForOwnerOrders === "function" ? cardsForOwnerOrders(b).length : cardsOnBoard(b.id).length;
     const memberAvatars = (b.members || []).slice(0, 4).map(uid => {
       const u = userById(uid);
       return u ? `<div class="kcard-avatar" style="background:${u.color};width:20px;height:20px;font-size:9px;" title="${u.name}">${u.initials}</div>` : "";
@@ -690,6 +710,7 @@ const ProjectsView = {
           <div style="font-size:28px;">${b.icon}</div>
           <div class="board-card-name">${b.name}</div>
           <div class="board-card-meta">${total} cards · ${(b.columns || []).length} lists</div>
+          ${main ? `<div style="font-size:10px;margin-top:4px;padding:2px 8px;border-radius:10px;background:rgba(255,255,255,0.28);display:inline-block;">Main · all clients, all steps</div>` : ""}
           ${b.clientId ? `<div style="font-size:10px;margin-top:4px;padding:2px 8px;border-radius:10px;background:rgba(255,255,255,0.25);display:inline-block;">👤 Client order</div>` : ""}
         </div>
         <div class="board-card-footer">
@@ -703,12 +724,20 @@ const ProjectsView = {
   async toggleStar(boardId) {
     const b = getBoard(boardId);
     if (!b) return;
-    b.starred = !b.starred;
-    if (isLiveMode() && isUuid(boardId)) {
-      try { b.starred ? await API.boards.star(boardId) : await API.boards.unstar(boardId); } catch (e) {}
-    }
+    const next = !b.starred;
+    b.starred = next;
     AppState.refresh();
-    showToast(b.starred ? "★ Starred" : "Unstarred");
+    if (isLiveMode() && isUuid(boardId)) {
+      try {
+        next ? await API.boards.star(boardId) : await API.boards.unstar(boardId);
+      } catch (e) {
+        b.starred = !next;
+        AppState.refresh();
+        showToast(e.message || "Could not save the star");
+        return;
+      }
+    }
+    showToast(next ? "★ Starred" : "Unstarred");
   },
 };
 
@@ -751,23 +780,24 @@ const ProjectsView = {
     return match ? match.id : null;
   },
 
-  moveCardUp(cardId) {
+  moveCardUp(cardId) { BoardView._nudgeCard(cardId, -1); },
+  moveCardDown(cardId) { BoardView._nudgeCard(cardId, 1); },
+  // Move within the column that is on screen, then close the detail so the
+  // new spot is visible without a page refresh.
+  _nudgeCard(cardId, delta) {
     const card = DATA.cards.find(c => c.id === cardId);
     if (!card) return;
-    const board = getBoard(card.boardId);
-    const ordered = BoardView.columnOrder(board, DATA.cards.filter(c => c.boardId === card.boardId && c.status === card.status && !c.archived));
+    const viewBoard = getBoard(Kanban.currentBoardId) || getBoard(card.boardId);
+    const display = BoardView._displayCards(viewBoard);
+    const shown = display.find(c => c.id === card.id);
+    const screenColId = shown ? shown.status : card.status;
+    const ordered = BoardView.columnOrder(viewBoard, display.filter(c => c.status === screenColId));
     const index = ordered.findIndex(c => c.id === cardId);
-    if (index <= 0) return;
-    BoardView._applyColumnOrder(card, card.status, index - 1);
-  },
-  moveCardDown(cardId) {
-    const card = DATA.cards.find(c => c.id === cardId);
-    if (!card) return;
-    const board = getBoard(card.boardId);
-    const ordered = BoardView.columnOrder(board, DATA.cards.filter(c => c.boardId === card.boardId && c.status === card.status && !c.archived));
-    const index = ordered.findIndex(c => c.id === cardId);
-    if (index < 0 || index >= ordered.length - 1) return;
-    BoardView._applyColumnOrder(card, card.status, index + 1);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= ordered.length) return;
+    if (typeof closeModal === "function") closeModal();
+    BoardView._applyColumnOrder(card, card.status, target, { screenColumnId: screenColId, reveal: true });
+    showToast(delta < 0 ? "Moved up" : "Moved down");
   },
   render(role) {
     const board = getBoard(Kanban.currentBoardId);
@@ -791,7 +821,12 @@ const ProjectsView = {
       return ProjectsView.render(role);
     }
 
-    let cards = designerHome ? cardsForDesignStudio(board) : cardsOnBoard(board.id);
+    const ownerHome = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(board);
+    let cards = designerHome
+      ? cardsForDesignStudio(board)
+      : ownerHome && typeof cardsForOwnerOrders === "function"
+        ? cardsForOwnerOrders(board)
+        : cardsOnBoard(board.id);
 
     // Production Floor copies are flagged so they never appear in the
     // designer's list. Every other card on the Designer Board stays visible.
@@ -799,8 +834,9 @@ const ProjectsView = {
       cards = cards.filter(c => !c.hiddenFromDesigner);
     }
 
-    // Client board and Designer Board: arrange designs by card number, descending
-    if (board.clientId || board.name === "Designer Board") {
+    // Client board, Designer Board, and the owner's All Orders board:
+    // arrange designs by card number, descending
+    if (board.clientId || board.name === "Designer Board" || ownerHome) {
       cards = [...cards].sort((a, b) => {
         const numA = parseInt((String(a.id).match(/\d+/) || ["0"])[0], 10);
         const numB = parseInt((String(b.id).match(/\d+/) || ["0"])[0], 10);
@@ -810,12 +846,20 @@ const ProjectsView = {
 
     // Apply filters
     const f = Kanban.filter;
-    if (f.search) cards = cards.filter(c => (c.title + c.description + c.id).toLowerCase().includes(f.search.toLowerCase()));
+    if (f.search) {
+      const q = f.search.toLowerCase();
+      cards = cards.filter(c => {
+        const cl = c.clientId && typeof clientById === "function" ? clientById(c.clientId) : null;
+        const people = (c.assignees || []).map(id => (typeof userById === "function" ? userById(id)?.name : "") || "").join(" ");
+        const blob = [c.title, c.description, c.id, c.clientName, cl?.name, cl?.code, cl?.contact, cl?.email, cl?.phone, cl?.city, people].join(" ");
+        return blob.toLowerCase().includes(q);
+      });
+    }
     if (f.priority) cards = cards.filter(c => c.priority === f.priority);
     if (f.member) cards = cards.filter(c => (c.assignees || []).includes(f.member));
     if (f.label) cards = cards.filter(c => (c.labels || []).includes(f.label));
 
-    const labelSource = designerHome ? cards : DATA.cards.filter(c => c.boardId === board.id);
+    const labelSource = (designerHome || ownerHome) ? cards : DATA.cards.filter(c => c.boardId === board.id);
     const allLabels = [...new Set(labelSource.flatMap(c => c.labels || []))];
     const roleId = (role || "").toLowerCase();
     const isClient = roleId === "client";
@@ -826,9 +870,10 @@ const ProjectsView = {
         <div class="board-header-main">
           ${(r === "designer" || r === "hod") ? "" : `<button class="btn-ghost board-back" style="color:white;" onclick="Kanban.backToProjects()"><span aria-hidden="true">←</span><span class="board-back-label">Boards</span></button>`}
           <h1 class="board-header-title">${board.icon} ${board.name}</h1>
+          ${ownerHome ? `<div style="color:rgba(255,255,255,.9);font-size:12px;font-weight:600;">Every order · client details · members · all steps</div>` : ""}
           <div class="board-header-tools">
             ${isClient ? "" : `<button class="board-star ${board.starred ? "starred" : ""}" onclick="ProjectsView.toggleStar('${board.id}')" aria-label="Star board">★</button>`}
-            <button type="button" class="board-settings" onclick="Forms.editBoard('${board.id}')" aria-label="Board settings" title="Board settings">
+            <button type="button" class="board-settings" ${ownerHome ? "hidden" : ""} onclick="Forms.editBoard('${board.id}')" aria-label="Board settings" title="Board settings">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="3"></circle>
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -862,6 +907,47 @@ const ProjectsView = {
     const kept = BoardView._captureBoardScroll();
     document.getElementById("content").innerHTML = html;
     BoardView._restoreBoardScroll(kept);
+    BoardView._watchOwnerMoves();
+  },
+
+  // While a board is open, pick up column and order changes made by someone
+  // else (the owner dragging a card) and redraw. No page refresh.
+  _watchOwnerMoves() {
+    if (BoardView._liveTimer) return;
+    if (typeof isLiveMode !== "function" || !isLiveMode()) return;
+    if (!window.API || !API.cards || !API.cards.placement) return;
+    BoardView._liveTimer = setInterval(() => { BoardView._pullOwnerMoves(); }, 1500);
+  },
+  async _pullOwnerMoves() {
+    if (typeof isLiveMode !== "function" || !isLiveMode() || !window.API?.cards?.placement) return;
+    if (document.hidden) return;
+    if (BoardView._dragCardId || BoardView._touch?.dragging) return;
+    if (BoardView._holdLiveUntil && Date.now() < BoardView._holdLiveUntil) return;
+    const view = (typeof AppState !== "undefined" && AppState.view) || "";
+    if (view !== "kanban" && view !== "boards") return;
+    let res;
+    try { res = await API.cards.placement(); }
+    catch (e) { return; }
+    if (BoardView._dragCardId || BoardView._touch?.dragging) return;
+    if (BoardView._holdLiveUntil && Date.now() < BoardView._holdLiveUntil) return;
+    const rows = (res && res.cards) || [];
+    let changed = false;
+    for (const row of rows) {
+      if (!row || !row.id) continue;
+      const matches = (DATA.cards || []).filter(c => c && c.dbId === row.id);
+      for (const local of matches) {
+        const nextPos = Number(row.position ?? 0);
+        const pos = Number.isFinite(nextPos) ? nextPos : 0;
+        if (local.status !== row.column_id || local.boardId !== row.board_id || Number(local.position ?? 0) !== pos) {
+          local.status = row.column_id;
+          local.boardId = row.board_id;
+          local.position = pos;
+          if (BoardView._orderRank) BoardView._orderRank.delete(local.id);
+          changed = true;
+        }
+      }
+    }
+    if (changed) AppState.refresh();
   },
 
   // Rebuilding the board puts the phone scroller back at the first column.
@@ -1052,18 +1138,19 @@ const ProjectsView = {
     const wipBreached = col.wipLimit && cards.length > col.wipLimit;
     const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     const isClientSubUser = !!(board.clientId && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser());
-    const canAddCard = !isClientSubUser || Session.hasClientPerm("editor");
+    const lockedSteps = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(board);
+    const canAddCard = !lockedSteps && (!isClientSubUser || Session.hasClientPerm("editor"));
     const stepLabel = escapeHtml(BoardView._columnStepLabel(col.name, idx));
     return `
-      <div class="kanban-col" draggable="${coarse ? "false" : "true"}" data-col-id="${col.id}"
+      <div class="kanban-col" draggable="${coarse || lockedSteps ? "false" : "true"}" data-col-id="${col.id}"
            ondragstart="BoardView.colDragStart(event,'${col.id}')"
            ondragover="event.preventDefault();this.classList.add('dragover');"
            ondragleave="this.classList.remove('dragover')"
            ondrop="BoardView.colDrop(event,'${col.id}')">
         <div class="kanban-col-header">
-          <div class="kanban-col-name" ondblclick="BoardView.renameColumn('${board.id}','${col.id}')">${stepLabel}</div>
+          <div class="kanban-col-name"${lockedSteps ? "" : ` ondblclick="BoardView.renameColumn('${board.id}','${col.id}')"`}>${stepLabel}</div>
           <div class="kanban-col-count ${wipBreached ? 'wip-breached' : ''}" title="${col.wipLimit ? cards.length + '/' + col.wipLimit + ' (WIP limit)' : cards.length + ' cards'}">${cards.length}${col.wipLimit ? '/' + col.wipLimit : ''}</div>
-          <button class="kanban-col-menu" onclick="BoardView.showColumnMenu(event,'${board.id}','${col.id}')">⋯</button>
+          ${lockedSteps ? "" : `<button class="kanban-col-menu" onclick="BoardView.showColumnMenu(event,'${board.id}','${col.id}')">⋯</button>`}
         </div>
         <div class="kanban-col-top"
              ondragover="BoardView.cardDragOverTop(event)"
@@ -1411,6 +1498,7 @@ const ProjectsView = {
             ${clientDisplayName && clientDisplayName !== "Internal" ? `<span>·</span><span>👤 ${esc(clientDisplayName)}</span>` : ""}
             ${c.metal ? `<span>·</span><span>🟡 ${esc(metalLabel(c.metal))}</span>` : ""}
           </div>
+          ${c._ownerView ? BoardView.ownerCardFacts(c) : ""}
 
           <!-- Bottom / Footer Row (Like Image 1: ☰, 💬 1, 📎 2) -->
           <div class="kcard-foot">
@@ -1601,18 +1689,27 @@ const ProjectsView = {
   },
 
   // ---------- DRAG & DROP ----------
-  // Column order: smaller position is higher on the board. Ties keep the
-  // existing order (card number on client / designer boards, array order elsewhere).
+  // Column order: a drop writes an explicit rank first, then the saved
+  // position. Card number is only a tie-break, so it cannot put a card
+  // back where it was after the user moved it.
   _columnCompare(board, a, b) {
-    const pa = a.position ?? 0;
-    const pb = b.position ?? 0;
-    if (pa !== pb) return pa - pb;
-    if (board && (board.clientId || board.name === "Designer Board")) {
+    const ranks = BoardView._orderRank;
+    if (ranks && a && b) {
+      const ra = ranks.get(a.id);
+      const rb = ranks.get(b.id);
+      if (ra != null && rb != null && ra !== rb) return ra - rb;
+    }
+    const pa = Number(a && a.position);
+    const pb = Number(b && b.position);
+    const na = Number.isFinite(pa) ? pa : 0;
+    const nb = Number.isFinite(pb) ? pb : 0;
+    if (na !== nb) return na - nb;
+    if (board && (board.clientId || board.name === "Designer Board" || (typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(board)))) {
       const numA = parseInt((String(a.id).match(/\d+/) || ["0"])[0], 10);
       const numB = parseInt((String(b.id).match(/\d+/) || ["0"])[0], 10);
       if (numA !== numB) return numB - numA;
     }
-    return DATA.cards.indexOf(a) - DATA.cards.indexOf(b);
+    return (DATA.cards || []).indexOf(a) - (DATA.cards || []).indexOf(b);
   },
   columnOrder(board, list) {
     return [...list].sort((a, b) => BoardView._columnCompare(board, a, b));
@@ -1623,6 +1720,21 @@ const ProjectsView = {
       if (col.dataset.colId === colId) body = col.querySelector(".kanban-col-body");
     });
     return body;
+  },
+  // Move the card element now, before the board is rebuilt, so the new
+  // slot is visible even while the save is still in flight.
+  _placeCardElement(cardId, colId, index) {
+    const body = BoardView._columnBody(colId);
+    if (!body || !cardId) return;
+    let el = null;
+    document.querySelectorAll(".kcard[data-card-id]").forEach(node => {
+      if (node.dataset.cardId === cardId) el = node;
+    });
+    if (!el) return;
+    const siblings = [...body.querySelectorAll(".kcard[data-card-id]")].filter(node => node !== el);
+    const before = siblings[index] || null;
+    if (before) body.insertBefore(el, before);
+    else body.appendChild(el);
   },
   // Index in the column as if the dragged card were not already in it.
   _dropIndex(colId, clientY, ignoreId) {
@@ -1714,31 +1826,96 @@ const ProjectsView = {
     const col = e.currentTarget.closest ? e.currentTarget.closest(".kanban-col") : null;
     if (col?.dataset.colId) BoardView._rememberDropColumn(col.dataset.colId);
   },
-  // index is a slot in the column with `card` removed. Persists `position`.
+  // Cards currently drawn on this board. Design Studio and the owner's
+  // All Orders board show copies whose column ids belong to that board.
+  _displayCards(board) {
+    if (!board) return [];
+    const role = ((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase();
+    const designerBoard = (role === "designer" || role === "hod") && typeof getDesignerBoard === "function" ? getDesignerBoard() : null;
+    const designerHome = !!(designerBoard && board.id === designerBoard.id);
+    const ownerHome = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(board);
+    let cards = designerHome && typeof cardsForDesignStudio === "function"
+      ? cardsForDesignStudio(board)
+      : ownerHome && typeof cardsForOwnerOrders === "function"
+        ? cardsForOwnerOrders(board)
+        : (typeof cardsOnBoard === "function" ? cardsOnBoard(board.id) : []);
+    if (role === "designer" && !designerHome) cards = cards.filter(c => !c.hiddenFromDesigner);
+    return (cards || []).filter(c => c && !c.archived);
+  },
+  _realCard(card) {
+    if (!card) return null;
+    return (DATA.cards || []).find(c => c.id === card.id) || card;
+  },
+  // The column id that is actually on screen for this status. A design shown
+  // on the studio board keeps its real column id, which is not the id drawn
+  // on that board.
+  _matchingScreenColumn(card, statusId) {
+    const viewBoard = typeof getBoard === "function" ? getBoard(Kanban.currentBoardId) : null;
+    if (!viewBoard || !card || card.boardId === viewBoard.id) return statusId;
+    if (typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(viewBoard) && typeof ownerOrderPhaseKey === "function") {
+      const key = ownerOrderPhaseKey({ ...card, status: statusId });
+      const norm = typeof normalizeBoardColumnName === "function"
+        ? normalizeBoardColumnName
+        : (name) => String(name || "").trim().toLowerCase();
+      const ownerMatch = (viewBoard.columns || []).find(col => norm(col.name) === key);
+      if (ownerMatch) return ownerMatch.id;
+    }
+    const homeCol = typeof getBoardColumn === "function" ? getBoardColumn(card.boardId, statusId) : null;
+    if (!homeCol) return statusId;
+    const norm = typeof normalizeBoardColumnName === "function"
+      ? normalizeBoardColumnName
+      : (name) => String(name || "").trim().toLowerCase();
+    const match = (viewBoard.columns || []).find(col => norm(col.name) === norm(homeCol.name));
+    return match ? match.id : statusId;
+  },
+  // index is a slot in the on-screen column with `card` removed.
+  // The board is redrawn before anything is sent to the server.
   async _applyColumnOrder(card, colId, index, opts = {}) {
-    const board = getBoard(card.boardId);
-    const sameColumn = opts.fromColumn ? opts.fromColumn === colId : card.status === colId;
-    const everyone = DATA.cards.filter(x => x.boardId === card.boardId && x.status === colId && !x.archived);
-    const others = BoardView.columnOrder(board, everyone.filter(x => x.id !== card.id));
-    const beforeIds = (sameColumn ? BoardView.columnOrder(board, everyone) : others).map(x => x.id);
+    const real = BoardView._realCard(card);
+    if (!real) return;
+    const viewBoard = getBoard(Kanban.currentBoardId) || getBoard(real.boardId);
+    const screenColId = opts.screenColumnId || colId;
+    const display = BoardView._displayCards(viewBoard);
+    const everyone = display.filter(c => c.status === screenColId);
+    const others = BoardView.columnOrder(viewBoard, everyone.filter(c => c.id !== real.id));
+    const beforeIds = BoardView.columnOrder(viewBoard, everyone).map(c => c.id);
     const at = Math.max(0, Math.min(index, others.length));
     const next = others.slice();
-    next.splice(at, 0, card);
-    card.status = colId;
-    if (sameColumn && beforeIds.join("\0") === next.map(x => x.id).join("\0")) {
-      BoardView._clearDropMarks();
-      AppState.refresh();
-      return;
+    next.splice(at, 0, real);
+    const sameOrder = beforeIds.join("\0") === next.map(c => c.id).join("\0");
+    const previous = new Map(next.map(x => {
+      const row = BoardView._realCard(x);
+      return [row.id, row.position ?? 0];
+    }));
+    if (!BoardView._orderRank) BoardView._orderRank = new Map();
+    if (!sameOrder) {
+      BoardView._holdLiveUntil = Date.now() + 4000;
+      next.forEach((x, i) => {
+        const row = BoardView._realCard(x);
+        const id = row && row.id;
+        if (!id) return;
+        BoardView._orderRank.set(id, i);
+        (DATA.cards || []).forEach(c => { if (c && c.id === id) c.position = i; });
+      });
     }
-    const previous = new Map(next.map(x => [x.id, x.position ?? 0]));
-    next.forEach((x, i) => { x.position = i; });
+    BoardView._placeCardElement(real.id, screenColId, at);
     BoardView._clearDropMarks();
     AppState.refresh();
-    if (!isLiveMode()) return;
-    const updates = next.filter(x => x.dbId && isUuid(x.dbId) && ((previous.get(x.id) ?? 0) !== x.position || (!sameColumn && x.id === card.id)));
+    if (opts.reveal) setTimeout(() => BoardView._revealColumn(screenColId), 90);
+    if (sameOrder || !isLiveMode()) return;
+    const updates = next
+      .map(x => BoardView._realCard(x))
+      .filter(x => x && x.dbId && isUuid(x.dbId) && (previous.get(x.id) ?? 0) !== x.position);
     try {
       await Promise.all(updates.map(x => API.cards.update(x.dbId, { position: x.position })));
     } catch (err) {
+      next.forEach(x => {
+        const row = BoardView._realCard(x);
+        if (!row || !previous.has(row.id)) return;
+        row.position = previous.get(row.id);
+        if (BoardView._orderRank) BoardView._orderRank.delete(row.id);
+      });
+      AppState.refresh();
       showToast("Could not save the new card order");
     }
   },
@@ -1932,30 +2109,15 @@ const ProjectsView = {
     }
     const previousStatus = c.status;
     const previousBoardId = c.boardId;
+    const screenColumnId = opts.screenColumnId || BoardView._matchingScreenColumn(c, colId);
     if (previousStatus === colId) {
-      await BoardView._applyColumnOrder(c, colId, dropIndex);
+      await BoardView._applyColumnOrder(c, colId, dropIndex, { screenColumnId, reveal: opts.reveal });
       return true;
     }
+    BoardView._holdLiveUntil = Date.now() + 4000;
     c.status = colId;
     c.activity = c.activity || [];
     c.activity.unshift({ time: "just now", text: `Moved to ${col.name}` });
-
-    let saved = true;
-    if (isLiveMode() && c.dbId && isUuid(colId)) {
-      try {
-        await API.cards.move(c.dbId, { columnId: colId });
-      } catch (err) {
-        saved = false;
-        c.status = previousStatus;
-        c.activity.shift();
-        showToast("✗ Could not move card: " + err.message);
-      }
-    }
-    if (!saved) {
-      BoardView._clearDropMarks();
-      AppState.refresh();
-      return false;
-    }
 
     if (typeof _persistClientOrderDecisionForCard === "function") _persistClientOrderDecisionForCard(c);
     else if (typeof persistClientOrderDecision === "function") persistClientOrderDecision(c.id);
@@ -1975,11 +2137,22 @@ const ProjectsView = {
     if (typeof announceCardMoved === "function") {
       announceCardMoved(c, previousBoardId, previousStatus, c.boardId, colId);
     }
+    if (opts.closeDetail && typeof closeModal === "function") closeModal();
     const designerConfirmed = viewerRole === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(col.name);
     showToast(designerConfirmed ? "Order confirmed. Your design work is complete." : `✓ Moved to ${BoardView._plainColumnName(col.name) || col.name}`);
-    await BoardView._applyColumnOrder(c, colId, dropIndex, { fromColumn: previousStatus });
-    if (opts.reveal) {
-      setTimeout(() => BoardView._revealColumn(colId), 90);
+    // Draw the new column before the save, so the card moves while the request is still going out.
+    await BoardView._applyColumnOrder(c, colId, dropIndex, { screenColumnId, reveal: opts.reveal, fromColumn: previousStatus });
+
+    if (isLiveMode() && c.dbId && isUuid(colId)) {
+      try {
+        await API.cards.move(c.dbId, { columnId: colId, position: c.position ?? 0 });
+      } catch (err) {
+        c.status = previousStatus;
+        c.activity.shift();
+        showToast("✗ Could not move card: " + err.message);
+        AppState.refresh();
+        return false;
+      }
     }
     return true;
   },
@@ -2005,17 +2178,22 @@ const ProjectsView = {
     if (!cardId) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
+    const screenColumnId = colId;
     if (c.boardId !== Kanban.currentBoardId) {
-      const homeColId = BoardView._designStudioHomeColumn(c, colId);
+      const onOwnerBoard = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(getBoard(Kanban.currentBoardId));
+      const homeColId = BoardView._designStudioHomeColumn(c, colId)
+        || (onOwnerBoard && typeof ownerOrdersHomeColumn === "function" ? ownerOrdersHomeColumn(c, colId) : null);
       if (!homeColId) {
-        showToast("This order is managed on its working board - open it from there to change its stage.");
+        showToast(onOwnerBoard
+          ? "This order's own board does not have that step yet."
+          : "This order is managed on its working board - open it from there to change its stage.");
         AppState.refresh();
         return;
       }
       colId = homeColId;
     }
-    const dropIndex = forcedIndex == null ? BoardView._dropIndex(colId, e.clientY, cardId) : forcedIndex;
-    await BoardView._moveCardToColumn(c, colId, dropIndex);
+    const dropIndex = forcedIndex == null ? BoardView._dropIndex(screenColumnId, e.clientY, cardId) : forcedIndex;
+    await BoardView._moveCardToColumn(c, colId, dropIndex, { screenColumnId });
   },
 
   colDragStart(e, colId) {
@@ -2870,6 +3048,100 @@ const ProjectsView = {
     setTimeout(apply, 450);
   },
 
+  // Compact client and member line on a card in the owner's All Orders board.
+  ownerCardFacts(c) {
+    const cl = c.clientId && typeof clientById === "function" ? clientById(c.clientId) : null;
+    const bits = [];
+    if (cl?.contact) bits.push(escapeHtml(cl.contact));
+    if (cl?.phone) bits.push(escapeHtml(cl.phone));
+    if (cl?.city) bits.push(escapeHtml(cl.city));
+    const people = (c.assignees || []).map(id => {
+      const u = typeof userById === "function" ? userById(id) : null;
+      if (!u) return "";
+      const initials = u.initials || String(u.name || "?").slice(0, 2).toUpperCase();
+      return `<span title="${escapeHtml(u.name || "")}" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:${u.color || "#64748b"};color:#fff;font-size:8px;font-weight:700;">${escapeHtml(initials)}</span>`;
+    }).join("");
+    if (!bits.length && !people) return "";
+    return `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;color:#475569;">${bits.join("<span style='color:#cbd5e1'>·</span>")}${people ? `<span style="display:inline-flex;gap:2px;">${people}</span>` : ""}</div>`;
+  },
+
+  _personLine(u) {
+    if (!u) return "";
+    const role = typeof roleLabelFor === "function" ? roleLabelFor(u.roleId || u.role) : (u.role || "");
+    const initials = u.initials || String(u.name || "?").slice(0, 2).toUpperCase();
+    return `<div style="display:flex;gap:8px;align-items:center;padding:4px 0;">
+      <div class="kcard-avatar" style="background:${u.color || "#64748b"};width:26px;height:26px;font-size:10px;">${escapeHtml(initials)}</div>
+      <div style="min-width:0;">
+        <div style="font-size:13px;font-weight:600;">${escapeHtml(u.name || "")}</div>
+        <div style="font-size:11px;color:var(--color-text-muted);">${escapeHtml(role)}${u.email ? " · " + escapeHtml(u.email) : ""}</div>
+      </div>
+    </div>`;
+  },
+
+  // Full client record, the people on the order, and every step.
+  ownerRecordHtml(c) {
+    const cl = c.clientId && typeof clientById === "function" ? clientById(c.clientId) : null;
+    const home = typeof getBoard === "function" ? getBoard(c.boardId) : null;
+    const steps = typeof getOwnerOrdersBoard === "function" ? (getOwnerOrdersBoard().columns || []) : [];
+    const currentId = typeof ownerOrderDisplayColumnId === "function" ? ownerOrderDisplayColumnId(c) : null;
+    const currentIdx = steps.findIndex(col => col.id === currentId);
+    const money = typeof inr === "function" ? inr : (n) => String(n ?? "");
+    const field = (label, value) => {
+      if (value == null || String(value).trim() === "") return "";
+      return `<div><div style="font-size:10px;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:.4px;">${label}</div><div style="font-size:13px;font-weight:600;word-break:break-word;">${escapeHtml(String(value))}</div></div>`;
+    };
+    const available = cl ? Math.max(0, Number(cl.creditLimit || 0) - Number(cl.outstanding || 0)) : 0;
+    const staff = (c.assignees || []).map(id => (typeof userById === "function" ? userById(id) : null)).filter(Boolean);
+    const watchers = (c.watchers || [])
+      .filter(id => !String(id).startsWith("client:"))
+      .map(id => (typeof userById === "function" ? userById(id) : null))
+      .filter(Boolean);
+    const team = (cl?.subUsers || []).filter(p => p && p.active !== false);
+    const stepPills = steps.map((col, i) => {
+      const state = currentIdx < 0 ? "wait" : i < currentIdx ? "done" : i === currentIdx ? "now" : "wait";
+      const bg = state === "now" ? (col.color || "#1e2a5e") : state === "done" ? "#ecfdf3" : "#f8fafc";
+      const fg = state === "now" ? "#fff" : state === "done" ? "#117a4d" : "#64748b";
+      const border = state === "now" ? "transparent" : "#e2e8f0";
+      return `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;background:${bg};color:${fg};border:1px solid ${border};font-size:11px;font-weight:700;">${i + 1}. ${escapeHtml(BoardView._plainColumnName(col.name))}</span>`;
+    }).join("");
+    return `
+      <div class="detail-section">
+        <h4>Client</h4>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--color-surface-2);padding:14px;border-radius:10px;">
+          ${field("Business", cl?.name || c.clientName)}
+          ${field("Code", cl?.code)}
+          ${field("Contact", cl?.contact)}
+          ${field("Email", cl?.email)}
+          ${field("Phone", cl?.phone)}
+          ${field("City", cl?.city)}
+          ${field("Tier", cl?.tier)}
+          ${field("Terms", cl?.terms)}
+          ${field("Status", cl?.status)}
+          ${field("Customer since", cl?.since ? (typeof fmtDate === "function" ? fmtDate(cl.since) : cl.since) : "")}
+          ${cl ? field("Credit limit", money(cl.creditLimit || 0)) : ""}
+          ${cl ? field("Outstanding", money(cl.outstanding || 0)) : ""}
+          ${cl ? field("Available credit", money(available)) : ""}
+          ${field("Address", cl?.address)}
+          ${field("GST", cl?.gst || cl?.gstin)}
+          ${field("Order board", home?.name)}
+          ${field("Order", c.id)}
+        </div>
+      </div>
+      <div class="detail-section">
+        <h4>People</h4>
+        <div style="font-size:11px;font-weight:700;color:var(--color-text-muted);margin-bottom:4px;">Assigned</div>
+        ${staff.length ? staff.map(u => BoardView._personLine(u)).join("") : `<div style="font-size:12px;color:var(--color-text-muted);">No one assigned yet</div>`}
+        ${watchers.length ? `<div style="font-size:11px;font-weight:700;color:var(--color-text-muted);margin:8px 0 4px;">Watching</div>${watchers.map(u => BoardView._personLine(u)).join("")}` : ""}
+        <div style="font-size:11px;font-weight:700;color:var(--color-text-muted);margin:8px 0 4px;">Client team</div>
+        ${cl ? `<div style="font-size:13px;font-weight:600;">${escapeHtml(cl.contact || cl.name || "")}</div><div style="font-size:11px;color:var(--color-text-muted);">${escapeHtml(cl.email || "")}${cl.phone ? " · " + escapeHtml(cl.phone) : ""}</div>` : `<div style="font-size:12px;color:var(--color-text-muted);">No client on this card</div>`}
+        ${team.map(p => `<div style="padding:4px 0;"><div style="font-size:13px;font-weight:600;">${escapeHtml(p.name || "")}</div><div style="font-size:11px;color:var(--color-text-muted);">${escapeHtml(p.email || "")}</div></div>`).join("")}
+      </div>
+      <div class="detail-section">
+        <h4>All steps</h4>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">${stepPills}</div>
+      </div>`;
+  },
+
   openCardDetail(cardId, role) {
     if (BoardView._suppressClick) return;
     const c = DATA.cards.find(x => x.id === cardId);
@@ -2902,13 +3174,22 @@ const ProjectsView = {
       if (!u) return "";
       return `<div class="kcard-avatar" style="background:${userColorForView(uid)}" title="${userTooltip(uid)}">${userInitialsForView(uid)}</div>`;
     }).join("");
-    // Status dropdown. A designer confirms the order and stops there, so
-    // production, shipping, and delivery are not offered.
-    const statusColumns = ((role || "").toLowerCase() === "designer" && typeof designerSelectableColumns === "function"
-      ? designerSelectableColumns(board.columns, c.status)
-      : board.columns
-    ).filter(co => co.id === c.status || !BoardView.isColumnHiddenForRole(co, role, board.columns));
-    const statusOpts = statusColumns.map(co => `<option value="${co.id}" ${co.id === c.status ? "selected" : ""}>${BoardView._columnStepLabel(co.name, (board.columns || []).indexOf(co))}</option>`).join("");
+    // Status dropdown. On the owner's All Orders board every step is listed,
+    // and choosing one moves the real order on its own board.
+    const viewingOwnerBoard = isOwner && typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(getBoard(Kanban.currentBoardId));
+    const ownerBoard = viewingOwnerBoard && typeof getOwnerOrdersBoard === "function" ? getOwnerOrdersBoard() : null;
+    const statusColumns = ownerBoard
+      ? (ownerBoard.columns || [])
+      : ((role || "").toLowerCase() === "designer" && typeof designerSelectableColumns === "function"
+        ? designerSelectableColumns(board.columns, c.status)
+        : (board?.columns || [])
+      ).filter(co => co.id === c.status || !BoardView.isColumnHiddenForRole(co, role, board?.columns));
+    const statusList = ownerBoard ? ownerBoard.columns : (board?.columns || []);
+    const selectedStatus = ownerBoard && typeof ownerOrderDisplayColumnId === "function"
+      ? ownerOrderDisplayColumnId(c, ownerBoard)
+      : c.status;
+    const shownCol = (statusColumns || []).find(co => co.id === selectedStatus) || col;
+    const statusOpts = statusColumns.map(co => `<option value="${co.id}" ${co.id === selectedStatus ? "selected" : ""}>${BoardView._columnStepLabel(co.name, statusList.indexOf(co))}</option>`).join("");
     const myWatchId = (typeof Session !== "undefined" && Session.userId) ? Session.userId() : "";
     const watchingThis = !!(myWatchId && (c.watchers || []).includes(myWatchId));
     const modalEl = document.getElementById("modal");
@@ -2968,11 +3249,13 @@ const ProjectsView = {
               </div>
             </div>
 
+            ${isOwner && c.clientId ? BoardView.ownerRecordHtml(c) : ""}
+
             <div class="detail-section">
               <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
                 <h4 style="margin:0;">Status</h4>
               </div>
-              <select ${ro} class="card-field" onchange="BoardView.changeCardStatus('${c.id}',this.value)" style="font-weight:600;color:${col?.color};">
+              <select ${ro} class="card-field" onchange="BoardView.changeCardStatus('${c.id}',this.value)" style="font-weight:600;color:${shownCol?.color};">
                 ${statusOpts}
               </select>
               ${(role === "client" || (typeof AppState !== "undefined" && AppState.role === "client")) && typeof ClientPortal !== "undefined" && ClientPortal.productTracker ? ClientPortal.productTracker(c) : ""}
@@ -3954,13 +4237,27 @@ const ProjectsView = {
   async changeCardStatus(cardId, newStatus) {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
-    if (c.status === newStatus) {
+    const viewBoard = getBoard(Kanban.currentBoardId) || getBoard(c.boardId);
+    const onOwner = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(viewBoard) && c.boardId !== viewBoard?.id;
+    let target = newStatus;
+    let screenColumnId = newStatus;
+    if (onOwner) {
+      target = typeof ownerOrdersHomeColumn === "function" ? ownerOrdersHomeColumn(c, newStatus) : null;
+      if (!target) {
+        showToast("This order's own board does not have that step yet.");
+        BoardView.openCardDetail(cardId, AppState.role);
+        return;
+      }
+    } else {
+      screenColumnId = BoardView._matchingScreenColumn(c, newStatus);
+    }
+    if (c.status === target) {
       BoardView.openCardDetail(cardId, AppState.role);
       return;
     }
-    const others = DATA.cards.filter(x => x.boardId === c.boardId && x.status === newStatus && !x.archived && x.id !== c.id);
-    await BoardView._moveCardToColumn(c, newStatus, others.length, { reveal: true });
-    BoardView.openCardDetail(cardId, AppState.role);
+    const count = BoardView._displayCards(viewBoard).filter(x => x.status === screenColumnId && x.id !== c.id).length;
+    const moved = await BoardView._moveCardToColumn(c, target, count, { reveal: true, screenColumnId, closeDetail: true });
+    if (!moved) BoardView.openCardDetail(cardId, AppState.role);
   },
   // ---------- Edit permission + central persist/activity ----------
   canEdit() {
@@ -5312,8 +5609,13 @@ const ProjectsView = {
 
     c.boardId = newBoard;
     c.status = newCol;
+    const peers = DATA.cards.filter(x => x !== c && x.boardId === newBoard && x.status === newCol && !x.archived);
+    c.position = peers.reduce((max, x) => Math.max(max, x.position ?? 0), -1) + 1;
     c.activity = c.activity || [];
     c.activity.unshift({ time: "just now", text: `Moved to ${b.name} › ${co.name}` });
+    closeModal();
+    AppState.refresh();
+    setTimeout(() => BoardView._revealColumn(BoardView._matchingScreenColumn(c, newCol)), 90);
     // This card may be a Designer Board mirror of a client's real order
     // (ensureDesignerBoardCard creates it by spreading the client card, so
     // it shares the SAME dbId). Moving it via the API would overwrite the
@@ -5324,7 +5626,7 @@ const ProjectsView = {
     // through syncLinkedClientCard below.
     const isMirrorCard = !!c.sourceCardId;
     if (!isMirrorCard && isLiveMode() && c.dbId && isUuid(newBoard) && isUuid(newCol)) {
-      try { await API.cards.move(c.dbId, { boardId: newBoard, columnId: newCol }); }
+      try { await API.cards.move(c.dbId, { boardId: newBoard, columnId: newCol, position: c.position ?? 0 }); }
       catch (e) { showToast("Saved locally (" + e.message + ")"); }
     }
     // Same root-cause fix as BoardView.cardDrop above: refresh this card's

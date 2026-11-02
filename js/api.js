@@ -201,6 +201,7 @@ const API = {
   // ----- Cards (with all sub-resources) -----
   cards: {
     list:        (filters)                 => get("/api/cards", filters),
+    placement:   ()                        => get("/api/cards/placement"),
     get:         (id)                      => get(`/api/cards/${id}`),
     create:      (data)                    => post("/api/cards", data),
     update:      (id, p)                   => patch(`/api/cards/${id}`, p),

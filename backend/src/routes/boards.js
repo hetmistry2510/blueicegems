@@ -147,7 +147,8 @@ export default async function boardsRoutes(fastify) {
     const { data: b } = await serviceClient.from("boards").select("starred_by").eq("id", req.params.id).single();
     if (!b) throw notFound();
     const starredBy = Array.from(new Set([...(b.starred_by ?? []), user.id]));
-    await serviceClient.from("boards").update({ starred_by: starredBy }).eq("id", req.params.id);
+    const { error } = await serviceClient.from("boards").update({ starred_by: starredBy }).eq("id", req.params.id);
+    if (error) throw error;
     return { ok: true, starred: true };
   });
 
@@ -156,7 +157,8 @@ export default async function boardsRoutes(fastify) {
     const { data: b } = await serviceClient.from("boards").select("starred_by").eq("id", req.params.id).single();
     if (!b) throw notFound();
     const starredBy = (b.starred_by ?? []).filter(uid => uid !== user.id);
-    await serviceClient.from("boards").update({ starred_by: starredBy }).eq("id", req.params.id);
+    const { error } = await serviceClient.from("boards").update({ starred_by: starredBy }).eq("id", req.params.id);
+    if (error) throw error;
     return { ok: true, starred: false };
   });
 

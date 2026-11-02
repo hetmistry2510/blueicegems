@@ -278,6 +278,20 @@ const AppState = {
 
 // ===== Global helpers =====
 function navigate(viewOrId) {
+  if (viewOrId === "boards" || viewOrId === "kanban") {
+    if (typeof Kanban !== "undefined") {
+      Kanban._ownerGallery = false;
+      const role = String((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase();
+      if (role === "owner" && typeof getOwnerOrdersBoard === "function") {
+        const main = getOwnerOrdersBoard();
+        if (main) {
+          Kanban.view = "board";
+          Kanban.currentBoardId = main.id;
+          Kanban.boardSubView = "kanban";
+        }
+      }
+    }
+  }
   if (viewOrId === "boards") viewOrId = "kanban";
   if (viewOrId.includes(".")) {
     const [base, sub] = viewOrId.split(".");

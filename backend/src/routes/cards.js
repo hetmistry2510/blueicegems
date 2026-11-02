@@ -158,6 +158,20 @@ export default async function cardsRoutes(fastify) {
     return { cards: data?.map(flatten) ?? [] };
   });
 
+  // Column and order only. The designer board polls this so an owner drag
+  // shows up there without a full page refresh.
+  fastify.get("/placement", async (req) => {
+    const user = req.requireAuth();
+    let q = serviceClient.from("cards").select("id, board_id, column_id, position").eq("archived", false);
+    if (user.roleId === "client") {
+      const myClientId = await clientIdForUser(user);
+      q = q.eq("client_id", myClientId || "00000000-0000-0000-0000-000000000000");
+    }
+    const { data, error } = await q;
+    if (error) throw error;
+    return { cards: data || [] };
+  });
+
   // -------- GET ONE (with detail) --------
   fastify.get("/:id", async (req) => {
     const user = req.requireAuth();

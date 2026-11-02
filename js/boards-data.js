@@ -195,6 +195,198 @@ function getDesignerBoard() {
   return _ensureDesignerBoardExists();
 }
 
+// One board for the owner. It is not stored in the database: a live refresh
+// replaces DATA.boards, and this puts the board back, the same way the
+// Designer Board survives that refresh. Every column is one step of an
+// order, from the first request through delivery.
+const OWNER_ORDER_PHASES = [
+  { name: "New Design Request",    color: "#6b7280" },
+  { name: "Design Revision",       color: "#f59e0b" },
+  { name: "Design in Progress",    color: "#8b5cf6" },
+  { name: "Design Completed",      color: "#22c55e" },
+  { name: "Sent to Customer",      color: "#0ea5e9" },
+  { name: "Awaiting Confirmation", color: "#eab308" },
+  { name: "Order Confirmed",       color: "#16a34a" },
+  { name: "Queue",                 color: "#6b7280" },
+  { name: "CAD",                   color: "#1a5fb4" },
+  { name: "Wax Model",             color: "#a87a1e" },
+  { name: "Casting",               color: "#b3261e" },
+  { name: "Stone Setting",         color: "#6d28d9" },
+  { name: "Polishing",             color: "#0f766e" },
+  { name: "Quality Check",         color: "#1e2a5e" },
+  { name: "Ready to Ship",         color: "#2563eb" },
+  { name: "Shipped",               color: "#1a5fb4" },
+  { name: "Delivered",             color: "#117a4d" },
+  { name: "On Hold",               color: "#b46b00" },
+  { name: "Cancelled",             color: "#b3261e" },
+];
+
+// Older boards use shorter names for the same step.
+const OWNER_PHASE_ALIASES = {
+  "new design": "new design request",
+  "design changes": "design revision",
+  "design done": "design completed",
+  "sales approval": "awaiting confirmation",
+  "confirmed order": "order confirmed",
+  "shipping details": "shipped",
+  "shipping": "shipped",
+};
+
+const OWNER_ORDER_SKIP_BOARDS = new Set([
+  "marketing campaigns",
+  "trade shows & events",
+  "repairs & after-sales",
+]);
+
+function _ownerStaffIds() {
+  return (DATA.users || [])
+    .filter(u => {
+      const role = String(u.roleId || u.role || "").toLowerCase();
+      return role && role !== "client";
+    })
+    .map(u => u.id);
+}
+
+function isOwnerOrdersBoard(board) {
+  return !!(board && (board.ownerOrders || board.id === "b-owner-orders"));
+}
+
+function _ensureOwnerOrdersBoardExists() {
+  if (!Array.isArray(DATA.boards)) DATA.boards = [];
+  let board = DATA.boards.find(b => b && (b.ownerOrders || b.id === "b-owner-orders"));
+  if (!board) {
+    board = {
+      id: "b-owner-orders",
+      name: "All Orders",
+      description: "Every client order in one place: client details, members, and every step.",
+      icon: "👑",
+      background: "gold",
+      color: "#8a6a2f",
+      starred: true,
+      archived: false,
+      visibility: "private",
+      ownerOrders: true,
+      visibleToRoles: ["owner"],
+      createdAt: "2026-01-01",
+      members: [],
+      columns: OWNER_ORDER_PHASES.map((step, i) => ({
+        id: "oo-" + (i + 1),
+        name: step.name,
+        color: step.color,
+        wipLimit: null,
+      })),
+    };
+    DATA.boards.unshift(board);
+  }
+  board.ownerOrders = true;
+  board.visibleToRoles = ["owner"];
+  board.members = _ownerStaffIds();
+  if (!board.columns || !board.columns.length) {
+    board.columns = OWNER_ORDER_PHASES.map((step, i) => ({
+      id: "oo-" + (i + 1),
+      name: step.name,
+      color: step.color,
+      wipLimit: null,
+    }));
+  }
+  return board;
+}
+
+function getOwnerOrdersBoard() {
+  return _ensureOwnerOrdersBoardExists();
+}
+
+// The step this order is actually on, named the way the owner board names it.
+function ownerOrderPhaseKey(card) {
+  const col = typeof getBoardColumn === "function" ? getBoardColumn(card.boardId, card.status) : null;
+  let key = normalizeBoardColumnName(col?.name || "");
+  if (typeof PRODUCTION_TO_CLIENT_PHASE_NAME !== "undefined" && PRODUCTION_TO_CLIENT_PHASE_NAME[key]) {
+    key = normalizeBoardColumnName(PRODUCTION_TO_CLIENT_PHASE_NAME[key]);
+  }
+  if (card.productStep && (key === "production" || !key)) {
+    key = normalizeBoardColumnName(card.productStep);
+  }
+  return OWNER_PHASE_ALIASES[key] || key;
+}
+
+function ownerOrderDisplayColumnId(card, board) {
+  const main = board || getOwnerOrdersBoard();
+  const key = ownerOrderPhaseKey(card);
+  const match = (main.columns || []).find(col => normalizeBoardColumnName(col.name) === key);
+  return (match || main.columns?.[0] || {}).id || null;
+}
+
+// Column on the order's own board that matches a column on the owner board.
+// Moving a card on the owner board updates that real column.
+function ownerOrdersHomeColumn(card, ownerColId) {
+  const main = getOwnerOrdersBoard();
+  const target = (main.columns || []).find(col => col.id === ownerColId);
+  const home = card ? getBoard(card.boardId) : null;
+  if (!target || !home) return null;
+  const want = normalizeBoardColumnName(target.name);
+  const names = [want];
+  Object.entries(OWNER_PHASE_ALIASES).forEach(([from, to]) => {
+    if (to === want) names.push(from);
+  });
+  const workshop = ["queue", "cad", "wax model", "casting", "stone setting", "polishing", "quality check", "ready to ship"];
+  if (workshop.includes(want)) names.push("production");
+  if (typeof PRODUCTION_TO_CLIENT_PHASE_NAME !== "undefined") {
+    Object.entries(PRODUCTION_TO_CLIENT_PHASE_NAME).forEach(([prodName, clientName]) => {
+      if (normalizeBoardColumnName(clientName) === want) names.push(prodName);
+    });
+  }
+  for (const name of names) {
+    const hit = (home.columns || []).find(col => normalizeBoardColumnName(col.name) === name);
+    if (hit) return hit.id;
+  }
+  return null;
+}
+
+function _isOwnerOrderSourceBoard(board, mainId) {
+  if (!board || board.archived || board.id === mainId || board.ownerOrders) return false;
+  const name = String(board.name || "").trim().toLowerCase();
+  if (OWNER_ORDER_SKIP_BOARDS.has(name)) return false;
+  if (board.clientId) return true;
+  return name === "custom design pipeline" || name === "designer board" || name === "production floor";
+}
+
+// One card per order, drawn on the matching step. The copy is for display.
+// The order itself stays on its own board.
+function cardsForOwnerOrders(board) {
+  const main = board || getOwnerOrdersBoard();
+  if (!main) return [];
+  const byId = new Map((DATA.boards || []).map(b => [b.id, b]));
+  const candidates = (DATA.cards || []).filter(c => {
+    if (!c || c.archived || !c.clientId) return false;
+    return _isOwnerOrderSourceBoard(byId.get(c.boardId), main.id);
+  });
+  const ids = new Set(candidates.map(c => c.id));
+  const unique = candidates.filter(c => {
+    if (c.sourceCardId && ids.has(c.sourceCardId)) return false;
+    if (String(c.id).endsWith("-DES")) {
+      const src = c.sourceCardId || String(c.id).slice(0, -4);
+      if (ids.has(src)) return false;
+    }
+    const homeName = String(byId.get(c.boardId)?.name || "").trim().toLowerCase();
+    if ((homeName === "production floor" || homeName === "designer board") && c.linkedCardId && ids.has(c.linkedCardId) && c.linkedCardId !== c.id) {
+      return false;
+    }
+    return true;
+  });
+  return unique.map(c => {
+    const status = ownerOrderDisplayColumnId(c, main);
+    if (!status || c.boardId === main.id) return c;
+    return {
+      ...c,
+      boardId: main.id,
+      status,
+      _realBoardId: c.boardId,
+      _realStatus: c.status,
+      _ownerView: true,
+    };
+  });
+}
+
 // Helper: resolve the Production Floor board wherever it's needed. Same
 // self-healing problem as the Designer Board above - a live-data refresh
 // (bootstrap.js's mapBoards) replaces DATA.boards wholesale with real
@@ -1376,6 +1568,7 @@ const BOARD_BACKGROUNDS = {
   teal:   "linear-gradient(135deg, #0f766e, #14a89c)",
   emerald:"linear-gradient(135deg, #117a4d, #1ba066)",
   slate:  "linear-gradient(135deg, #475569, #64748b)",
+  gold:   "linear-gradient(135deg, #8a6a2f, #c9a86c)",
 };
 
 // Random color picker for new columns
@@ -1450,3 +1643,7 @@ DATA.computed.totalCards = cardsOnBoard("b1").length;
 // same localStorage approach already used elsewhere (approvals, designer
 // board links, card media) to survive a page refresh for every role.
 rehydrateNotifications();
+
+// Owner's main board. Built after the demo metrics above, which still
+// read the first pipeline board.
+getOwnerOrdersBoard();
