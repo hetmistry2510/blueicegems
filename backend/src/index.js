@@ -1,5 +1,5 @@
 // =============================================================
-// Aurum ERP - backend entrypoint
+// Gateway of Diamonds - backend entrypoint
 // Fastify HTTP server with Supabase, DO Spaces, Resend wired in.
 // Deployed to DigitalOcean App Platform.
 // =============================================================
@@ -78,7 +78,7 @@ await fastify.register(authPlugin);
 
 // ---- Routes ----
 fastify.get("/", async () => ({
-  service: "Aurum ERP API",
+  service: "Gateway of Diamonds API",
   status: "ok",
   env: config.env,
   version: "1.0.0",
@@ -141,7 +141,7 @@ fastify.setErrorHandler((err, req, reply) => {
 // ---- Start ----
 try {
   await fastify.listen({ port: config.port, host: "0.0.0.0" });
-  fastify.log.info(`✓ Aurum ERP API listening on :${config.port}`);
+  fastify.log.info(`✓ Gateway of Diamonds API listening on :${config.port}`);
   startSchedulers(fastify.log);
 } catch (err) {
   fastify.log.error(err);

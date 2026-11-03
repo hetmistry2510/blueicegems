@@ -387,9 +387,9 @@ const Auth = {
     el.innerHTML = `
       <div class="login-card">
         <div class="login-brand">
-          <div class="login-mark">A</div>
+          <div class="login-mark">G</div>
           <div>
-            <div class="login-name">Aurum ERP</div>
+            <div class="login-name">Gateway of Diamonds</div>
             <div class="login-sub">Jewelry Design &amp; Manufacturing</div>
           </div>
         </div>
@@ -428,9 +428,9 @@ const Auth = {
     el.innerHTML = `
       <div class="login-card">
         <div class="login-brand">
-          <div class="login-mark">A</div>
+          <div class="login-mark">G</div>
           <div>
-            <div class="login-name">Aurum ERP</div>
+            <div class="login-name">Gateway of Diamonds</div>
             <div class="login-sub">Team Member Sign-in</div>
           </div>
         </div>

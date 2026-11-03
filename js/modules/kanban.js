@@ -139,7 +139,7 @@ function commentAuthorLabel(cm) {
     const role = (typeof roleLabelFor === "function") ? roleLabelFor(profile.roleId || profile.role) : "";
     return role ? `${profile.name} (${role})` : profile.name;
   }
-  return "Aurum staff";
+  return "Gateway of Diamonds staff";
 }
 
 function commentWasEdited(cm) {
@@ -164,7 +164,7 @@ function mapApiComments(rows) {
       return {
         id: cm.id || null,
         authorId: cm.authorId || cm.author_id || null,
-        author: cm.author || "Aurum staff",
+        author: cm.author || "Gateway of Diamonds staff",
         time: cm.time || "",
         createdAt: cm.createdAt || cm.created_at || null,
         updatedAt: cm.updatedAt || cm.updated_at || null,
@@ -2538,7 +2538,7 @@ const ProjectsView = {
     // local comment's plain "Name" resolve to the same redaction result.
     const baseName = (authorName || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
     const u = DATA.users.find(x => x.name === baseName);
-    if (u) return u.code || "Aurum staff";
+    if (u) return u.code || "Gateway of Diamonds staff";
     // Otherwise it's a client contact (e.g. the client's own name) - show as-is
     return authorName;
   },

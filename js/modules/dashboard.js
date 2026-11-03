@@ -1338,7 +1338,7 @@ const Dashboard = {
           `Your design request "${card.title}" (${card.id}) needs a few changes before we can proceed:\n\n` +
           `  ${reason}\n\n` +
           `Please review the note above and resubmit your order from your client portal.\n\n` +
-          ` -  Aurum ERP`,
+          ` -  Gateway of Diamonds`,
         cardId: card.id,
       });
     }

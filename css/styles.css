@@ -101,7 +101,7 @@ img { max-width: 100%; display: block; }
   font-family: Georgia, serif;
   flex-shrink: 0;
 }
-.brand-name { font-weight: 600; font-size: 15px; }
+.brand-name { font-weight: 600; font-size: 14px; letter-spacing: -0.01em; white-space: nowrap; }
 .brand-sub { font-size: 11px; color: var(--color-text-muted); }
 
 .topbar-search { position: relative; flex: 1; min-width: 0; }

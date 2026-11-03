@@ -22,6 +22,13 @@ function optional(name, defaultValue) {
   return process.env[name] ?? defaultValue;
 }
 
+function brand(value, fallback) {
+  const text = String(value ?? "").trim();
+  if (!text) return fallback;
+  if (/^aurum(\s+erp)?$/i.test(text)) return "Gateway of Diamonds";
+  return text;
+}
+
 export const config = {
   env: optional("NODE_ENV", "development"),
   port: parseInt(optional("PORT", "8080"), 10),
@@ -61,12 +68,12 @@ export const config = {
   },
 
   company: {
-    name: optional("COMPANY_NAME", "Aurum"),
+    name: brand(optional("COMPANY_NAME", ""), "Gateway of Diamonds"),
     address: optional("COMPANY_ADDRESS", ""),
     phone: optional("COMPANY_PHONE", ""),
     email: optional("COMPANY_EMAIL", ""),
     bankName: optional("COMPANY_BANK_NAME", ""),
-    accountName: optional("COMPANY_ACCOUNT_NAME", ""),
+    accountName: brand(optional("COMPANY_ACCOUNT_NAME", ""), ""),
     accountNumber: optional("COMPANY_ACCOUNT_NUMBER", ""),
     zelle: optional("COMPANY_ZELLE", ""),
     achRouting: optional("COMPANY_ACH_ROUTING", ""),

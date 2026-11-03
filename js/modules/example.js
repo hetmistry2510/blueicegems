@@ -133,7 +133,7 @@ const ReportGen = {
       mimeType = "text/csv;charset=utf-8;";
     } else {
       content = ReportGen._buildText(type, m);
-      filename = `Aurum_${type}_report_${new Date().toISOString().slice(0,10)}.txt`;
+      filename = `Gateway_${type}_report_${new Date().toISOString().slice(0,10)}.txt`;
       mimeType = "text/plain;charset=utf-8;";
     }
 
@@ -182,7 +182,7 @@ const ReportGen = {
 
   _csvExecutive(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Aurum ERP - Executive Summary"]);
+    csv += ReportGen._csvRow(["Gateway of Diamonds - Executive Summary"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += ReportGen._csvRow(["Generated", new Date().toLocaleString()]);
     csv += "\n";
@@ -194,12 +194,12 @@ const ReportGen = {
     csv += ReportGen._csvRow(["Active Cards", m.activeCards, m.overdueCards + " overdue"]);
     csv += ReportGen._csvRow(["Design Hours (MTD)", m.totalDesignHrs + "h", "-"]);
     csv += ReportGen._csvRow(["Clients", m.totalClients, m.clientsOnHold + " on credit hold"]);
-    return { content: csv, filename: `Aurum_executive_${new Date().toISOString().slice(0,10)}.csv` };
+    return { content: csv, filename: `Gateway_executive_${new Date().toISOString().slice(0,10)}.csv` };
   },
 
   _csvFinancial(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Aurum ERP - Financial Detail"]);
+    csv += ReportGen._csvRow(["Gateway of Diamonds - Financial Detail"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Summary"]);
@@ -220,12 +220,12 @@ const ReportGen = {
     DATA.invoices.forEach(i => {
       csv += ReportGen._csvRow([i.id, i.clientName, i.date, i.dueDate, i.amount, i.paid, (i.amount||0)-(i.paid||0), i.status]);
     });
-    return { content: csv, filename: `Aurum_financial_${new Date().toISOString().slice(0,10)}.csv` };
+    return { content: csv, filename: `Gateway_financial_${new Date().toISOString().slice(0,10)}.csv` };
   },
 
   _csvPipeline(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Aurum ERP - Pipeline & Cards"]);
+    csv += ReportGen._csvRow(["Gateway of Diamonds - Pipeline & Cards"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Pipeline Summary"]);
@@ -246,12 +246,12 @@ const ReportGen = {
         c.dueDate || "", c.estimateHrs || 0, designer?.name || "Unassigned",
       ]);
     });
-    return { content: csv, filename: `Aurum_pipeline_${new Date().toISOString().slice(0,10)}.csv` };
+    return { content: csv, filename: `Gateway_pipeline_${new Date().toISOString().slice(0,10)}.csv` };
   },
 
   _csvClients(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Aurum ERP - Client Summary"]);
+    csv += ReportGen._csvRow(["Gateway of Diamonds - Client Summary"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Client Detail"]);
@@ -261,7 +261,7 @@ const ReportGen = {
       const activeCards = DATA.cards.filter(c => c.clientId === cl.id && !c.archived).length;
       csv += ReportGen._csvRow([cl.code, cl.name, cl.contact, cl.city, cl.tier, cl.creditLimit, cl.outstanding, pct + "%", activeCards, cl.status]);
     });
-    return { content: csv, filename: `Aurum_clients_${new Date().toISOString().slice(0,10)}.csv` };
+    return { content: csv, filename: `Gateway_clients_${new Date().toISOString().slice(0,10)}.csv` };
   },
 
   // ============================================================
@@ -282,7 +282,7 @@ const ReportGen = {
     const dline = "═".repeat(w);
     return `
 ${dline}
-  AURUM ERP - EXECUTIVE SUMMARY
+  GATEWAY OF DIAMONDS - EXECUTIVE SUMMARY
 ${dline}
 
   Period:      ${m.mtd.label}
@@ -316,7 +316,7 @@ ${dline}
     const line = "─".repeat(w);
     let text = `
 ${"═".repeat(w)}
-  AURUM ERP - FINANCIAL DETAIL
+  GATEWAY OF DIAMONDS - FINANCIAL DETAIL
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}
@@ -351,7 +351,7 @@ ${DATA.payments.filter(p => ReportGen._inRange(p.date, m.mtd)).map(p =>
     const line = "─".repeat(w);
     return `
 ${"═".repeat(w)}
-  AURUM ERP - PIPELINE & CARDS
+  GATEWAY OF DIAMONDS - PIPELINE & CARDS
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}
@@ -381,7 +381,7 @@ ${DATA.cards.filter(c => !c.archived).map(c =>
     const line = "─".repeat(w);
     return `
 ${"═".repeat(w)}
-  AURUM ERP - CLIENT SUMMARY
+  GATEWAY OF DIAMONDS - CLIENT SUMMARY
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}

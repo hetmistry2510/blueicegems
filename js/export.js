@@ -118,7 +118,7 @@ const Exporter = {
         @media print { body { margin: ${bare ? "0" : "12mm"}; } }
         ${Exporter.DESIGN_CSS}
       </style></head><body>
-      ${bare ? "" : `<div class="brand"><div class="logo">Aurum ERP</div><div class="muted">${new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</div></div>`}
+      ${bare ? "" : `<div class="brand"><div class="logo">Gateway of Diamonds</div><div class="muted">${new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</div></div>`}
       ${bodyHtml}
       ${Exporter.DESIGN_LIGHTBOX}
       <script>window.onload = () => setTimeout(() => window.print(), 250);<\/script>
@@ -129,8 +129,8 @@ const Exporter = {
   companyProfile() {
     const fromData = (typeof DATA !== "undefined" && DATA.company) || {};
     const extra = (typeof window !== "undefined" && window.AURUM_COMPANY) || {};
-    return {
-      name: "Aurum",
+    const profile = {
+      name: "Gateway of Diamonds",
       address: "",
       phone: "",
       email: "",
@@ -144,6 +144,10 @@ const Exporter = {
       ...fromData,
       ...extra,
     };
+    const raw = String(profile.name || "").trim();
+    if (!raw || /^aurum(\s+erp)?$/i.test(raw)) profile.name = "Gateway of Diamonds";
+    if (/^aurum(\s+erp)?$/i.test(String(profile.accountName || "").trim())) profile.accountName = "Gateway of Diamonds";
+    return profile;
   },
 
   /** http(s) or a data-image URL that is safe to put in an img src. */
@@ -219,7 +223,7 @@ const Exporter = {
     };
     const co = Exporter.companyProfile();
     const address = String(co.address || "").split(/\s*\|\s*|\n/).map(s => s.trim()).filter(Boolean);
-    const terms = co.terms || `All sales are final (no returns or exchanges except for manufacturing defects). Goods remain the property of ${co.name || "Aurum"} until paid in full. Late payments may incur a monthly interest charge.`;
+    const terms = co.terms || `All sales are final (no returns or exchanges except for manufacturing defects). Goods remain the property of ${co.name || "Gateway of Diamonds"} until paid in full. Late payments may incur a monthly interest charge.`;
     const bank = [
       co.bankName ? `<div class="bank-name">${e(String(co.bankName).toUpperCase())}</div>` : "",
       co.accountName ? `<div>ACCOUNT NAME : ${e(co.accountName)}</div>` : "",
@@ -285,7 +289,7 @@ const Exporter = {
       <div class="sheet">
         <div class="top">
           <div>
-            <div class="co">${e(String(co.name || "Aurum").toUpperCase())}</div>
+            <div class="co">${e(String(co.name || "Gateway of Diamonds").toUpperCase())}</div>
             ${address.map(line => `<div class="co-line">${e(line)}</div>`).join("")}
             ${co.phone ? `<div class="co-line">${e(co.phone)}</div>` : ""}
             ${co.email ? `<div class="co-line">${e(co.email)}</div>` : ""}
@@ -339,7 +343,7 @@ const Exporter = {
             <div>${e(terms)}</div>
           </div>
           <div class="sign">
-            <div class="co">${e(String(co.name || "Aurum").toUpperCase())}</div>
+            <div class="co">${e(String(co.name || "Gateway of Diamonds").toUpperCase())}</div>
             <div>(Authorised Signatory)</div>
           </div>
         </div>

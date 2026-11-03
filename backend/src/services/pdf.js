@@ -137,8 +137,17 @@ function invoiceLines(inv) {
  * @param {object} [company]
  * @returns {Buffer}
  */
+function billName(value) {
+  const text = String(value || "").trim();
+  if (!text || /^aurum(\s+erp)?$/i.test(text)) return "Gateway of Diamonds";
+  return text;
+}
+
 export function renderInvoicePdf(inv, company = {}) {
-  const name = company.name || "Aurum";
+  const name = billName(company.name);
+  if (/^aurum(\s+erp)?$/i.test(String(company.accountName || "").trim())) {
+    company = { ...company, accountName: "Gateway of Diamonds" };
+  }
   const addr = addressLines(company.address);
   const phone = company.phone || "";
   const email = company.email || "";

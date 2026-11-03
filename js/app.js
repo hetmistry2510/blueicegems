@@ -2220,7 +2220,7 @@ const PhoneBack = {
     el.hidden = true;
     el.innerHTML = `
       <div class="leave-dialog" role="dialog" aria-modal="true" aria-labelledby="leaveTitle">
-        <h2 id="leaveTitle">Leave Aurum?</h2>
+        <h2 id="leaveTitle">Leave Gateway of Diamonds?</h2>
         <p id="leaveCopy">Do you really want to go outside?</p>
         <div class="leave-actions">
           <button type="button" class="btn" id="leaveStay">Stay</button>

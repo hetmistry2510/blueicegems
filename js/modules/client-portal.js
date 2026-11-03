@@ -2358,7 +2358,7 @@ const ClientPortal = {
           <span style="font-size:18px;">🔒</span>
           <div>
             <strong>Privacy guarantee</strong>
-            <div style="font-size:12px;">Only you (the account owner) can see this page and everyone's permissions here. Each team member, once signed in, only ever sees their own access - never anyone else's - and never Aurum's internal factory cost, designer salary, or margin information.</div>
+            <div style="font-size:12px;">Only you (the account owner) can see this page and everyone's permissions here. Each team member, once signed in, only ever sees their own access - never anyone else's - and never Gateway of Diamonds' internal factory cost, designer salary, or margin information.</div>
           </div>
         </div>
       </div>

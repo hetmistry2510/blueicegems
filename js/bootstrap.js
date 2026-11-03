@@ -66,7 +66,7 @@
     // ---------- Map Supabase rows → prototype DATA shape ----------
     mapClients(snap);
     DATA.company = {
-      name: snap.company?.name || "Aurum",
+      name: snap.company?.name || "Gateway of Diamonds",
       address: snap.company?.address || "",
       phone: snap.company?.phone || "",
       email: snap.company?.email || "",
@@ -380,20 +380,20 @@
         checklists,
         comments: (commentsByCard[c.id] || []).map(cm => {
           // ROOT-CAUSE FIX: this used to be `cm.author_kind === "client" ?
-          // "Client" : "Aurum staff"` - every Designer/Owner/HOD/Sales
-          // comment rendered under the SAME generic "Aurum staff" label,
+          // "Client" : "Gateway of Diamonds staff"` - every Designer/Owner/HOD/Sales
+          // comment rendered under the SAME generic "Gateway of Diamonds staff" label,
           // with no way to tell them apart. That's not data loss (every
           // comment really is saved - INSERT-only, never overwritten -
           // see cards.js), but it looks exactly like it: when Owner
           // comments after Designer, both show as indistinguishable
-          // "Aurum staff" entries, which reads as the earlier one having
+          // "Gateway of Diamonds staff" entries, which reads as the earlier one having
           // "disappeared or not displaying correctly." author_id already
           // existed on this table and already pointed at profiles - this
           // was sitting unused.
           const authorProfile = cm.author_id ? profileById.get(cm.author_id) : null;
           const authorLabel = cm.author_kind === "client"
             ? "Client"
-            : (authorProfile ? `${authorProfile.name} (${roleLabelFor(authorProfile.role_id)})` : "Aurum staff");
+            : (authorProfile ? `${authorProfile.name} (${roleLabelFor(authorProfile.role_id)})` : "Gateway of Diamonds staff");
           return {
             id: cm.id,
             authorId: cm.author_id || null,

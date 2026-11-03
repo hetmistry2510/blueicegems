@@ -36,7 +36,7 @@ export async function sendOverdueReminders() {
       entityId: inv.id,
       emailTo: inv.client?.email,
       smsTo: inv.client?.phone,
-      smsBody: `Aurum: invoice ${inv.invoice_number} is ${days} days overdue. Balance ${usd}.`,
+      smsBody: `Gateway of Diamonds: invoice ${inv.invoice_number} is ${days} days overdue. Balance ${usd}.`,
       sendEmail: inv.client?.email
         ? () => emailOverdue({
           to: inv.client.email,
@@ -156,7 +156,7 @@ async function notifyOnceSafe(client, row, usd) {
     entityId: row.id,
     emailTo: client.email,
     smsTo: client.phone,
-    smsBody: `Aurum: your statement ${row.statement_number} is ready. Balance due ${usd}.`,
+    smsBody: `Gateway of Diamonds: your statement ${row.statement_number} is ready. Balance due ${usd}.`,
     sendEmail: () => emailStatement({
       to: client.email,
       clientName: client.name,
