@@ -4,11 +4,10 @@
    =========================================== */
 
 // ============================================================
-// Persistence - sub-users & client tasks are prototype-only data
-// (not stored on the backend), so we keep them in localStorage.
-// Without this, both would vanish on every page refresh, AND
-// every time bootstrap.js re-fetches clients from the live API
-// (which always resets subUsers to []).
+// Team-member passwords used to exist only in this browser. The
+// live API now creates a real sign-in; this copy remains so a
+// member added before that still matches on this computer, and
+// so the account owner can register that saved password.
 // ============================================================
 const CLIENT_SUBUSERS_KEY = "aurum_client_subusers_v1";
 const CLIENT_NOTIF_KEY = "aurum_client_notif_prefs_v1";
@@ -500,6 +499,62 @@ function persistClientSubUsers(clientId) {
   const map = _loadJSON(CLIENT_SUBUSERS_KEY, {});
   map[clientId] = cl.subUsers || [];
   _saveJSON(CLIENT_SUBUSERS_KEY, map);
+}
+
+// Turn saved browser-only team logins into real sign-ins once the
+// account owner is signed in. Safe to call more than once.
+let _teamProvisionInflight = null;
+function provisionStoredTeamLogins() {
+  if (_teamProvisionInflight) return _teamProvisionInflight;
+  _teamProvisionInflight = _provisionStoredTeamLogins().finally(() => {
+    _teamProvisionInflight = null;
+  });
+  return _teamProvisionInflight;
+}
+
+async function _provisionStoredTeamLogins() {
+  if (!window.__AURUM_LIVE__ || !window.API?.clients?.subUsers?.add) return;
+  if (typeof API.getToken !== "function" || !API.getToken()) return;
+  if (typeof Session !== "undefined" && Session.subUser) return;
+  const map = _loadJSON(CLIENT_SUBUSERS_KEY, {});
+  let changed = false;
+  for (const [clientId, list] of Object.entries(map)) {
+    if (!Array.isArray(list)) continue;
+    for (const su of list) {
+      if (!su || !su.email || !su.password || su.authLinked || su.provisionError) continue;
+      try {
+        const created = await API.clients.subUsers.add(clientId, {
+          name: su.name || su.email,
+          email: su.email,
+          password: su.password,
+          permissions: su.permissions || {},
+        });
+        if (created?.auth_user_id || created?.loginReady) {
+          if (created.id) su.id = created.id;
+          su.authLinked = true;
+          su.permissions = created.permissions || su.permissions;
+          delete su.password;
+          delete su.provisionError;
+          changed = true;
+          const cl = (typeof DATA !== "undefined" ? (DATA.clients || []) : []).find(c => c.id === clientId);
+          const live = (cl?.subUsers || []).find(s => String(s.email || "").toLowerCase() === String(su.email || "").toLowerCase());
+          if (live) {
+            live.id = su.id;
+            live.authLinked = true;
+            live.permissions = su.permissions;
+            delete live.password;
+          }
+        }
+      } catch (err) {
+        console.warn("[team] could not create login for", su.email, err && err.message);
+        if (err && err.status === 409) {
+          su.provisionError = err.message;
+          changed = true;
+        }
+      }
+    }
+  }
+  if (changed) _saveJSON(CLIENT_SUBUSERS_KEY, map);
 }
 
 // Re-apply persisted sub-users onto DATA.clients. Safe to call any time -
@@ -1831,6 +1886,7 @@ const ClientPortal = {
 
   // ── Edit a rejected order, then resubmit it for review ──
   resubmitOrder(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) { showToast("Could not find that order"); return; }
     if (typeof Forms === "undefined" || !Forms.editAndResubmitOrder) {
@@ -1857,7 +1913,7 @@ const ClientPortal = {
       </div>
 
       ${myCards.length === 0
-        ? '<div class="empty"><div class="empty-icon">📦</div>No orders yet. <button class="btn btn-primary" onclick="navigate(\'voice-order\')">Place your first order</button></div>'
+        ? `<div class="empty"><div class="empty-icon">📦</div>No orders yet.${(typeof Session !== "undefined" && Session.allowsPortalEdit && !Session.allowsPortalEdit()) ? "" : ` <button class="btn btn-primary" onclick="navigate('voice-order')">Place your first order</button>`}</div>`
         : myCards.map(c => {
           const perms = (typeof Session !== "undefined" && Session.clientPerms) ? Session.clientPerms() : { archive: true };
           const canArchive = perms.archive && ClientPortal._isShipping(c);
@@ -1876,7 +1932,7 @@ const ClientPortal = {
               ${tracker || `<div style="margin-top:10px;">${ClientPortal.progressTimeline(c.status, c.boardId)}</div>`}
             </div>
             ${canArchive ? `<button class="btn btn-sm" onclick="event.stopPropagation();ClientPortal.archiveOrder('${esc(c.id)}')">📥 Archive</button>` : ""}
-            ${c.approvalStatus === "rejected" ? `<button class="btn btn-sm btn-primary" onclick="event.stopPropagation();ClientPortal.resubmitOrder('${esc(c.id)}')">🔄 Resubmit</button>` : ""}
+            ${c.approvalStatus === "rejected" && (typeof Session === "undefined" || !Session.allowsPortalEdit || Session.allowsPortalEdit()) ? `<button class="btn btn-sm btn-primary" onclick="event.stopPropagation();ClientPortal.resubmitOrder('${esc(c.id)}')">🔄 Resubmit</button>` : ""}
           </div>
         </div>
       `;
@@ -1920,7 +1976,7 @@ const ClientPortal = {
           <div class="page-sub">${myBoards.length} board${myBoards.length === 1 ? "" : "s"} · track your custom orders here</div>
         </div>
         <div class="page-actions">
-          <button class="btn btn-primary" onclick="ClientPortal.openClientBoard()">+ Create Board</button>
+          ${(typeof Session !== "undefined" && Session.allowsPortalEdit && !Session.allowsPortalEdit()) ? "" : `<button class="btn btn-primary" onclick="ClientPortal.openClientBoard()">+ Create Board</button>`}
         </div>
       </div>
 
@@ -1931,7 +1987,7 @@ const ClientPortal = {
              <div style="font-size:13px;color:var(--color-text-soft);max-width:420px;margin:0 auto 14px;">
                Create your first order board to start tracking custom designs and orders with us.
              </div>
-             <button class="btn btn-primary" onclick="ClientPortal.openClientBoard()">+ Create your first board</button>
+             ${(typeof Session !== "undefined" && Session.allowsPortalEdit && !Session.allowsPortalEdit()) ? "" : `<button class="btn btn-primary" onclick="ClientPortal.openClientBoard()">+ Create your first board</button>`}
            </div>`
         : `<div class="boards-grid">${myBoards.map(b => ClientPortal._boardCard(b)).join("")}</div>`
       }
@@ -2044,6 +2100,7 @@ const ClientPortal = {
   },
 
   openClientBoard() {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     // Wired to the "+ Create Board" buttons - shows a details dialog so the
     // client can name/describe the board, then creates it on submit. This
     // lets the client create additional boards over time via the same flow.
@@ -2257,22 +2314,26 @@ const ClientPortal = {
         ${cl.subUsers.length === 0
           ? '<div class="empty"><div class="empty-icon">👥</div>No team members yet. Add an employee to give them their own login.</div>'
           : cl.subUsers.map((s, idx) => `
-          <div style="padding:14px 0;border-bottom:1px solid var(--color-border);">
-            <div style="display:flex;gap:12px;align-items:center;">
-              <div style="width:40px;height:40px;border-radius:50%;background:var(--color-primary);color:white;display:grid;place-items:center;font-weight:600;font-size:13px;flex-shrink:0;">${esc(s.name.split(' ').map(w=>w[0]).slice(0,2).join(''))}</div>
-              <div style="flex:1;">
+          <div class="team-member">
+            <div class="team-member-head">
+              <div class="team-avatar">${esc(s.name.split(' ').map(w=>w[0]).slice(0,2).join(''))}</div>
+              <div class="team-member-meta">
                 <strong>${esc(s.name)}</strong>
                 ${s.active === false ? '<span class="label-pill" style="margin-left:6px;background:var(--color-danger-soft);color:var(--color-danger);">DISABLED</span>' : ''}
-                <div style="font-size:12px;color:var(--color-text-muted);">${esc(s.email)} · login ID</div>
+                <div class="team-member-email">${esc(s.email)} · login ID</div>
               </div>
-              <button class="btn btn-sm btn-danger" onclick="ClientPortal.removeSubUser('${esc(cl.id)}', ${idx})">Remove</button>
+              <div style="display:flex;gap:8px;flex-shrink:0;">
+                <button class="btn btn-sm" onclick="ClientPortal.editSubUserPassword('${esc(cl.id)}', ${idx})">${s.password || s.authLinked ? "Edit password" : "Set password"}</button>
+                <button class="btn btn-sm btn-danger" onclick="ClientPortal.removeSubUser('${esc(cl.id)}', ${idx})">Remove</button>
+              </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;margin-left:52px;">
+            ${!s.password && !s.authLinked ? '<div class="team-member-warn">This login is not active yet. Set a password so they can sign in.</div>' : ''}
+            <div class="perm-chips">
               ${PERMS.map(p => `
-                <label style="font-size:12.5px;display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--color-surface-2);border-radius:6px;cursor:pointer;">
+                <label class="perm-chip">
                   <input type="checkbox" ${s.permissions?.[p.key] ? "checked" : ""}
                          onchange="ClientPortal.toggleSubUserPermission('${esc(cl.id)}', ${idx}, '${p.key}', this.checked)" />
-                  ${p.icon} ${p.label}
+                  <span aria-hidden="true">${p.icon}</span> ${p.label}
                 </label>
               `).join("")}
             </div>
@@ -2282,11 +2343,14 @@ const ClientPortal = {
 
       <div class="card" style="margin-top:18px;">
         <div class="card-title">Permissions Explained</div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;">
+        <div class="perm-legend">
           ${PERMS.map(p => `
-            <div style="padding:14px;background:var(--color-surface-2);border-radius:10px;">
-              <strong>${p.icon} ${p.label}</strong>
-              <div style="font-size:12px;color:var(--color-text-soft);margin-top:6px;">${p.desc}</div>
+            <div class="perm-legend-item">
+              <span class="perm-card-icon" aria-hidden="true">${p.icon}</span>
+              <div class="perm-card-text">
+                <span class="perm-card-name">${p.label}</span>
+                <span class="perm-card-desc">${p.desc}</span>
+              </div>
             </div>
           `).join("")}
         </div>
@@ -2301,6 +2365,8 @@ const ClientPortal = {
 
       <div class="card" style="margin-top:18px;">
         <div class="card-title">Notification Preferences</div>
+        <div class="notif-prefs-sub">Choose how you hear about each update. SMS and email are on by default.</div>
+        <div class="notif-prefs">
         ${[
           { key: "design_ready", label: "New design ready for review" },
           { key: "changes_ack", label: "Design changes acknowledged" },
@@ -2311,16 +2377,22 @@ const ClientPortal = {
         ].map(evt => {
           const prefs = cl.notifPrefs || {};
           const current = prefs[evt.key] || { sms: true, email: true, whatsapp: false };
+          const channel = (id, name, on) => `
+            <label class="notif-channel">
+              <input type="checkbox" ${on ? "checked" : ""} onchange="ClientPortal.toggleNotif('${esc(cl.id)}','${evt.key}','${id}',this.checked)">
+              <span>${name}</span>
+            </label>`;
           return `
-          <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--color-border);font-size:13px;align-items:center;">
-            <span>${evt.label}</span>
-            <div style="display:flex;gap:10px;">
-              <label style="font-size:12px;"><input type="checkbox" ${current.sms ? 'checked' : ''} onchange="ClientPortal.toggleNotif('${esc(cl.id)}','${evt.key}','sms',this.checked)"> SMS</label>
-              <label style="font-size:12px;"><input type="checkbox" ${current.email ? 'checked' : ''} onchange="ClientPortal.toggleNotif('${esc(cl.id)}','${evt.key}','email',this.checked)"> Email</label>
-              <label style="font-size:12px;"><input type="checkbox" ${current.whatsapp ? 'checked' : ''} onchange="ClientPortal.toggleNotif('${esc(cl.id)}','${evt.key}','whatsapp',this.checked)"> WhatsApp</label>
+          <div class="notif-row">
+            <div class="notif-label">${evt.label}</div>
+            <div class="notif-channels">
+              ${channel("sms", "SMS", current.sms)}
+              ${channel("email", "Email", current.email)}
+              ${channel("whatsapp", "WhatsApp", current.whatsapp)}
             </div>
           </div>`;
         }).join("")}
+        </div>
       </div>
     `;
     document.getElementById("content").innerHTML = html;
@@ -2334,7 +2406,74 @@ const ClientPortal = {
     cl.subUsers[idx].permissions[key] = checked;
     persistClientSubUsers(clientId);
     showToast(`✓ ${cl.subUsers[idx].name}'s "${key}" access ${checked ? "granted" : "revoked"}`);
-    // TODO: Persist to API in LIVE mode
+    const su = cl.subUsers[idx];
+    if (window.__AURUM_LIVE__ && window.API?.clients?.subUsers?.update && /^[0-9a-f-]{36}$/i.test(String(su.id))) {
+      API.clients.subUsers.update(clientId, su.id, { permissions: su.permissions }).catch(err => {
+        showToast("✗ Could not save that permission: " + (err.message || "try again"));
+      });
+    }
+  },
+
+  editSubUserPassword(clientId, idx) {
+    const cl = clientById(clientId);
+    const su = cl?.subUsers?.[idx];
+    if (!su) return;
+    ClientPortal._passwordEdit = { clientId, id: su.id, idx };
+    const hasPassword = !!(su.password || su.authLinked);
+    Forms.open(
+      hasPassword ? "Edit password" : "Set password",
+      hasPassword
+        ? `Change the sign-in password for ${esc(su.name)}`
+        : `New sign-in password for ${esc(su.name)}`,
+      `<div class="form-field"><label>Password *</label><input id="f_password" type="text" placeholder="At least 6 characters" /></div>
+       <div style="font-size:12px;color:var(--color-text-muted);margin-top:8px;">They'll use this with ${esc(su.email)} on the team member sign-in page.</div>`,
+      hasPassword ? "Update password" : "Save password",
+      "ClientPortal.submitSubUserPassword"
+    );
+  },
+
+  async submitSubUserPassword() {
+    const target = ClientPortal._passwordEdit;
+    if (!target) return;
+    const cl = clientById(target.clientId);
+    const su = (cl?.subUsers || []).find(s => s.id === target.id) || cl?.subUsers?.[target.idx];
+    if (!cl || !su) return;
+    const hadPassword = !!(su.password || su.authLinked);
+    const password = String(Forms.val("f_password") || "").trim();
+    if (password.length < 6) {
+      showToast("✗ Password must be at least 6 characters");
+      return;
+    }
+    su.password = password;
+    delete su.provisionError;
+    persistClientSubUsers(cl.id);
+    let serverNote = "";
+    if (window.__AURUM_LIVE__ && window.API?.clients?.subUsers) {
+      try {
+        const payload = {
+          name: su.name,
+          email: su.email,
+          password,
+          permissions: su.permissions || {},
+        };
+        const saved = /^[0-9a-f-]{36}$/i.test(String(su.id))
+          ? await API.clients.subUsers.update(cl.id, su.id, payload)
+          : await API.clients.subUsers.add(cl.id, payload);
+        if (saved?.loginReady || saved?.auth_user_id) {
+          if (saved.id) su.id = saved.id;
+          su.authLinked = true;
+          delete su.password;
+          persistClientSubUsers(cl.id);
+        } else {
+          serverNote = " Saved on this browser only.";
+        }
+      } catch (err) {
+        serverNote = " Saved on this browser only — " + (err.message || "the server did not accept it.");
+      }
+    }
+    closeModal();
+    showToast(`✓ Password ${hadPassword ? "updated" : "saved"} for ${su.name}.${serverNote}`);
+    AppState.refresh();
   },
 
   removeSubUser(clientId, idx) {
@@ -2345,6 +2484,12 @@ const ClientPortal = {
     if (!confirm(`Remove ${name} from your team?`)) return;
     cl.subUsers.splice(idx, 1);
     persistClientSubUsers(clientId);
+    if (window.__AURUM_LIVE__ && window.API?.clients?.subUsers?.remove && /^[0-9a-f-]{36}$/i.test(String(removedId))) {
+      API.clients.subUsers.remove(clientId, removedId).catch(err => {
+        console.warn("[team] remove failed", err);
+        showToast("✗ Removed here, but the server login could not be deleted: " + (err.message || "try again"));
+      });
+    }
     // Also drop any tasks assigned to them
     DATA.clientTasks = (DATA.clientTasks || []).filter(t => t.assignedTo !== removedId);
     persistClientTasks();

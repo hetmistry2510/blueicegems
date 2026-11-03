@@ -410,7 +410,7 @@ const Catalog = {
               <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
                 <button class="btn btn-primary" style="padding:12px;" onclick="showToast('✓ Quote request sent - Sales team will follow up')">Request Quote</button>
                 <button class="btn" onclick="showToast('✓ Added to wishlist')">♡ Save to Wishlist</button>
-                <button class="btn" onclick="navigate('voice-order')">🎤 Customize this design</button>
+                ${(typeof Session !== "undefined" && Session.allowsPortalEdit && !Session.allowsPortalEdit()) ? "" : `<button class="btn" onclick="navigate('voice-order')">🎤 Customize this design</button>`}
               </div>
             ` : ""}
 

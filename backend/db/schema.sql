@@ -117,6 +117,11 @@ create table if not exists public.client_sub_users (
   created_at  timestamptz default now()
 );
 
+-- Portal checkboxes for a client's own team login. Missing on older
+-- databases; the API still works and keeps these on the auth user.
+alter table public.client_sub_users
+  add column if not exists permissions jsonb not null default '{}'::jsonb;
+
 -- =====================================================================
 -- 4. CATALOG (categories + products)
 -- =====================================================================

@@ -30,6 +30,29 @@ export async function clientIdForUser(user) {
   return link?.client_id || null;
 }
 
+const PORTAL_PERM_KEYS = ["view", "editor", "delete", "payment", "invoice", "archive"];
+
+/** Client-portal checkboxes (view / editor / delete / payment / invoice / archive). */
+export function normalizePortalPermissions(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const out = {};
+  for (const key of PORTAL_PERM_KEYS) out[key] = !!src[key];
+  return out;
+}
+
+/** True when this Supabase user was created as a client's team member, not the account owner. */
+export function isTeamMemberMeta(meta) {
+  return meta?.team_member === true || meta?.team_member === "true";
+}
+
+/** Admin getUserById payloads differ slightly across client versions. */
+export function authUserRecord(data) {
+  if (!data) return null;
+  if (data.user && (data.user.id || data.user.user_metadata || data.user.email)) return data.user;
+  if (data.id || data.user_metadata || data.email) return data;
+  return null;
+}
+
 /** Append a row to audit_log. Never throws - logging failures shouldn't break user actions. */
 export async function audit({ actorId, action, entityType, entityId, meta }) {
   try {

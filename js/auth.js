@@ -21,9 +21,10 @@ const Auth = {
       return;
     }
 
-    // A team member's saved login does not use Supabase. Open their page
-    // immediately and stay there until they sign out.
-    if (Auth._restoreMember()) return;
+    // A team member saved only in this browser has no Supabase session.
+    // A real team-member login uses the same saved token as everyone else.
+    const hasStaffToken = !!(API.getToken() || Auth._tokenFromSupabaseStorage());
+    if (!hasStaffToken && Auth._restoreMember()) return;
 
     // Staff / client owner: reopen the last page from the saved login
     // before any network call, so a refresh never dumps them on Sign in.
@@ -71,6 +72,12 @@ const Auth = {
       if (token) {
         const ok = await Auth._applyToken(token);
         if (ok) return;
+        if (Auth._loginBlock === "disabled") {
+          Auth.showMemberLogin();
+          const el = document.getElementById("memberLoginError");
+          if (el) el.textContent = "This login has been disabled. Contact your account owner.";
+          return;
+        }
       }
 
       // Saved login is gone or the refresh token was rejected.
@@ -226,6 +233,16 @@ const Auth = {
     API.setToken(token);
     try {
       const me = await API.me();
+      if (me.teamMember && me.teamActive === false) {
+        Auth._loginBlock = "disabled";
+        try { await Auth.supabase?.auth.signOut(); } catch (e) {}
+        Auth._clearStaff();
+        Auth._clearMember();
+        Session.user = null;
+        Session.subUser = null;
+        return false;
+      }
+      Auth._loginBlock = "";
       Auth._saveProfile(me);
       const same = Session.user && Session.user.id === me.id;
       Auth.applyUser(me, { skipEnter: !!same });
@@ -258,7 +275,24 @@ const Auth = {
       clientName: me.clientName || null,
       initials: (me.name || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase(),
       color: ({ owner:"#1e2a5e", sales:"#b46b00", hod:"#6d28d9", designer:"#117a4d", accountant:"#1a5fb4", client:"#c9a86c" })[me.roleId] || "#1e2a5e",
+      teamMember: !!me.teamMember,
+      teamActive: me.teamActive !== false,
     };
+    if (me.teamMember && me.clientId) {
+      const member = {
+        id: me.subUserId || me.id,
+        name: me.name,
+        email: me.email,
+        permissions: me.portalPermissions || { view: true },
+        active: me.teamActive !== false,
+        _clientId: me.clientId,
+      };
+      Session.subUser = member;
+      Auth._saveMember(member);
+    } else {
+      Session.subUser = null;
+      Auth._clearMember();
+    }
     const today = new Date().toISOString().slice(0,10);
 
 if (!DATA.attendance) DATA.attendance = [];
@@ -334,7 +368,11 @@ if (!alreadyMarked) {
       Auth._clearMember();
       Session.subUser = null;
       const ok = await Auth._applyToken(data.session.access_token);
-      if (!ok) throw new Error("Could not load your profile.");
+      if (!ok) {
+        throw new Error(Auth._loginBlock === "disabled"
+          ? "This login has been disabled. Contact your account owner."
+          : "Could not load your profile.");
+      }
     } catch (e) {
       errEl.textContent = e.message || "Login failed";
       btn.disabled = false; btn.textContent = "Sign in";
@@ -471,45 +509,127 @@ if(record){
     setTimeout(() => document.getElementById("memberEmail")?.focus(), 50);
   },
 
-  memberSignIn(email, password) {
+  async _waitForSupabase() {
+    const start = Date.now();
+    while (!Auth.supabase && Date.now() - start < 5000) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return !!Auth.supabase;
+  },
+
+  // Team-member passwords used to live only in this browser, under the
+  // real client id, while the login screen still searched the demo list.
+  _findLocalTeamMember(email, password) {
+    const want = String(email || "").trim().toLowerCase();
+    const typed = String(password || "");
+    const hits = [];
+    const consider = (su, clientId) => {
+      if (!su || !clientId) return;
+      if (String(su.email || "").trim().toLowerCase() !== want) return;
+      const stored = su.password == null ? "" : String(su.password);
+      if (!stored) return;
+      if (stored !== typed && stored.trim() !== typed.trim()) return;
+      hits.push({ su, clientId, disabled: su.active === false });
+    };
+    try {
+      const map = JSON.parse(localStorage.getItem("aurum_client_subusers_v1") || "{}");
+      Object.entries(map).forEach(([clientId, list]) => {
+        (list || []).forEach(su => consider(su, clientId));
+      });
+    } catch (e) {}
+    (typeof DATA !== "undefined" ? (DATA.clients || []) : []).forEach(cl => {
+      (cl.subUsers || []).forEach(su => consider(su, cl.id));
+    });
+    return hits.find(h => !h.disabled) || hits[0] || null;
+  },
+
+  async memberSignIn(email, password) {
+    const fail = (msg) => {
+      const el = document.getElementById("memberLoginError");
+      const b = document.getElementById("memberLoginBtn");
+      if (el) el.textContent = msg;
+      if (b) { b.disabled = false; b.textContent = "Sign in"; }
+    };
     const errEl = document.getElementById("memberLoginError");
     const btn = document.getElementById("memberLoginBtn");
     if (errEl) errEl.textContent = "";
+    email = String(email || "").trim();
+    password = String(password || "");
     if (!email || !password) return;
-
-    let found = null, parent = null;
-    for (const cl of (DATA.clients || [])) {
-      const su = (cl.subUsers || []).find(s =>
-        (s.email || "").toLowerCase() === email.toLowerCase() && s.password === password);
-      if (su) { found = su; parent = cl; break; }
-    }
-
-    if (!found) {
-      if (errEl) errEl.textContent = "Invalid email or password.";
-      return;
-    }
-    if (found.active === false) {
-      if (errEl) errEl.textContent = "This login has been disabled. Contact your account owner.";
-      return;
-    }
-
     if (btn) { btn.disabled = true; btn.textContent = "Signing in…"; }
-    const member = {
-      id: found.id,
-      name: found.name,
-      email: found.email,
-      permissions: found.permissions || {},
-      active: found.active !== false,
-      _clientId: parent.id,
-    };
-    Auth._saveMember(member);
-    Auth._clearStaff();
-    try { localStorage.removeItem("aurum-auth"); } catch (e) {}
-    Session.subUser = member;
-    Session.user = null;
-    Auth.hideLogin();
-    AppState.enterApp("client");
-    showToast(`✓ Welcome, ${found.name.split(" ")[0]}`);
+
+    try {
+      if (window.__AURUM_LIVE__) {
+        const ready = await Auth._waitForSupabase();
+        if (ready) {
+          const { data, error } = await Auth.supabase.auth.signInWithPassword({
+            email: email.toLowerCase(),
+            password,
+          });
+          if (!error && data?.session?.access_token) {
+            Auth._clearMember();
+            Session.subUser = null;
+            const ok = await Auth._applyToken(data.session.access_token);
+            if (Auth._loginBlock === "disabled") {
+              fail("This login has been disabled. Contact your account owner.");
+              return;
+            }
+            if (!ok) {
+              fail("Could not load your profile.");
+              return;
+            }
+            if (!Session.subUser) {
+              try { await Auth.supabase.auth.signOut(); } catch (e) {}
+              Auth._clearStaff();
+              Session.user = null;
+              Auth.showMemberLogin();
+              fail("This email is not a team member login. Use the main sign-in page.");
+              return;
+            }
+            const first = String(Session.subUser.name || "").split(" ")[0];
+            if (typeof showToast === "function") showToast(`✓ Welcome, ${first}`);
+            return;
+          }
+          if (error && !/invalid login|invalid credentials/i.test(error.message || "")) {
+            fail(error.message || "Login failed");
+            return;
+          }
+        }
+      }
+
+      const hit = Auth._findLocalTeamMember(email, password);
+      if (!hit) {
+        fail(window.__AURUM_LIVE__
+          ? "Invalid email or password. If this person was just added, sign in as the account owner and choose Set password on their row, then try again."
+          : "Invalid email or password.");
+        return;
+      }
+      if (hit.disabled) {
+        fail("This login has been disabled. Contact your account owner.");
+        return;
+      }
+      const member = {
+        id: hit.su.id,
+        name: hit.su.name,
+        email: hit.su.email,
+        permissions: hit.su.permissions || {},
+        active: true,
+        _clientId: hit.clientId,
+      };
+      Auth._saveMember(member);
+      Auth._clearStaff();
+      try { localStorage.removeItem("aurum-auth"); } catch (e) {}
+      Session.subUser = member;
+      Session.user = null;
+      Auth.hideLogin();
+      AppState.enterApp("client");
+      if (window.hydrateLiveData) {
+        Promise.resolve(window.hydrateLiveData()).then(() => AppState.refresh?.());
+      }
+      if (typeof showToast === "function") showToast(`✓ Welcome, ${String(hit.su.name || "").split(" ")[0]}`);
+    } catch (e) {
+      fail(e.message || "Login failed");
+    }
   },
 
   togglePassword(inputId, btn) {

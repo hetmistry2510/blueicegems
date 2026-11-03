@@ -698,29 +698,9 @@ body.client-mode .sidebar-footer { display: none; }
   max-height: calc(100vh - 260px);
 }
 
-/* Floating zoom button (mobile board view only) — hidden by default;
-   made visible inside the mobile @media block below. Desktop/tablet
-   already show columns at a comfortable full size, so there's nothing
-   for this button to do there. */
-.kanban-zoom-tab { display: none; }
-.kanban-zoom-btn {
-  display: none;
-  position: fixed;
-  right: 16px;
-  bottom: 20px;
-  z-index: 30;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  border: none;
-  background: var(--color-primary);
-  color: #fff;
-  font-size: 16px;
-  box-shadow: 0 8px 20px rgba(0,0,0,0.25);
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
+/* Phone zoom (− / +). Hidden on desktop, where columns already sit
+   side by side at full size. */
+.kanban-zoom { display: none; }
 .kanban-col-header{
     display: flex;
     align-items: center;
@@ -1087,6 +1067,10 @@ body.client-mode .sidebar-footer { display: none; }
   max-height: calc(100vh - 60px);
   overflow-y: auto;
   box-shadow: var(--shadow-lg);
+}
+.modal:has(.subuser-form) { max-width: 720px; }
+@media (max-width: 1024px) {
+  .modal:has(.subuser-form) { max-width: 100%; }
 }
 .modal-header {
   padding: 16px 20px;
@@ -2151,6 +2135,249 @@ button.card-desc-hit:focus-visible {
   border-radius: var(--radius-md);
   background: var(--color-surface);
   outline: none;
+}
+.form-field input[type="checkbox"],
+.form-field input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  flex: 0 0 16px;
+  accent-color: var(--color-primary);
+}
+
+/* Selectable permission cards (team-member login) */
+.perm-section { margin-top: 18px; }
+.perm-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-soft);
+  margin-bottom: 8px;
+}
+.perm-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.perm-card,
+.form-field label.perm-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-text);
+  transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+}
+.perm-card:hover { border-color: var(--color-border-strong); background: var(--color-surface-2); }
+.perm-card:has(input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.perm-card input[type="checkbox"],
+.form-field .perm-card input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 3px 0 0;
+  padding: 0;
+  flex: 0 0 16px;
+  accent-color: var(--color-primary);
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+}
+.perm-card-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--color-surface-2);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+.perm-card:has(input:checked) .perm-card-icon { background: #fff; }
+.perm-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.perm-card-name { font-weight: 600; font-size: 13px; color: var(--color-text); line-height: 1.25; }
+.perm-card-desc {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--color-text-soft);
+  line-height: 1.35;
+}
+.perm-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: var(--color-success-soft);
+  color: #0d5c3b;
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.perm-note strong { color: var(--color-success); }
+
+.team-member { padding: 16px 0; border-bottom: 1px solid var(--color-border); }
+.team-member:last-child { border-bottom: none; padding-bottom: 2px; }
+.team-member-head { display: flex; gap: 12px; align-items: center; }
+.team-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: white;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.team-member-meta { flex: 1; min-width: 0; }
+.team-member-email { font-size: 12px; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.team-member-warn { font-size: 12px; color: var(--color-danger); margin: 8px 0 0 52px; }
+.perm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 0 52px;
+}
+.perm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 10px 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--color-text-soft);
+  cursor: pointer;
+  user-select: none;
+}
+.perm-chip input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+.perm-chip:has(input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.notif-prefs-sub {
+  margin: -2px 0 4px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--color-text-soft);
+}
+.notif-prefs { display: flex; flex-direction: column; }
+.notif-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.notif-row:last-child { border-bottom: none; padding-bottom: 2px; }
+.notif-label {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-text);
+}
+.notif-channels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.notif-channel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--color-text-soft);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.notif-channel span { line-height: 1; }
+.notif-channel input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 15px;
+  accent-color: var(--color-primary);
+}
+.notif-channel:has(input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+@media (max-width: 420px) {
+  .notif-channel { font-size: 11.5px; padding: 6px 4px; gap: 4px; }
+}
+@media (min-width: 760px) {
+  .notif-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .notif-channels {
+    width: 320px;
+    flex-shrink: 0;
+  }
+}
+.perm-legend {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.perm-legend-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+@media (max-width: 640px) {
+  .perm-grid, .perm-legend { grid-template-columns: 1fr; }
+  .perm-chips, .team-member-warn { margin-left: 0; }
+  .team-member-head { flex-wrap: wrap; }
 }
 .form-field input[type="file"] {
   min-height: 46px;
@@ -3938,55 +4165,121 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
 
   /* Kanban columns */
   .kanban {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     padding: 6px 4px 16px;
     gap: 10px;
     /* Snap-scroll for nicer mobile UX */
     scroll-snap-type: x mandatory;
   }
   .kanban-col {
-    /* Was 88vw (one column basically fills the whole screen, next one
-       just barely peeking in). Narrower now so ~2 full columns plus a
-       partial third are visible at once by default — see .kanban-zoomed-in
-       below for the toggle back to the old close-up single-column view. */
-    min-width: 52vw;
-    width: 52vw;
+    /* Fallback before a zoom class is applied. Zoom levels override this. */
+    min-width: 46%;
+    width: 46%;
     max-width: 240px;
     scroll-snap-align: start;
-    /* The base rule (line ~291) fixes height at calc(100vh - 260px) so
-       every column is always that tall regardless of card count — with
-       only a couple cards, that left a large empty white gap below them
-       before reaching "+ Add a card". Overriding max-height alone (as
-       this rule used to) doesn't help since `height` is a separate,
-       higher-priority property that was still forcing the fixed size.
-       height: auto lets the column hug its actual content instead. */
+    /* The base rule fixes height at calc(100vh - 260px) so every column
+       is always that tall regardless of card count. height: auto lets the
+       column hug its cards, and max-height keeps the list scrolling. */
     height: auto;
-    max-height: calc(100vh - 220px);
+    max-height: calc(100dvh - 200px);
   }
-  .kanban-col-new { min-width: 52vw; width: 52vw; max-width: 240px; }
-  .kcard { flex-shrink: 0; height: auto; min-height: fit-content; }
+  .kanban-col-new { min-width: 46%; width: 46%; max-width: 240px; }
+  .kcard { flex-shrink: 0; height: auto; min-height: fit-content; width: 100%; }
   .kcard-cover { height: 110px; }
 
-  /* ===== Zoomed-in mobile board view (BoardView.toggleZoom) =====
-   Toggled from the floating 🔍 button in the bottom-right corner of the
-   board. The default above (42vw) is "zoomed out" — no override needed
-   for that state. This restores the original wide close-up view (one
-   column filling almost the whole screen) for anyone who wants to
-   actually read a column comfortably instead of the narrower default. */
-  .kanban-zoomed-in .kanban-col,
-  .kanban-zoomed-in .kanban-col-new {
-    min-width: 88vw;
-    width: 88vw;
-    max-width: 320px;
+  /* − zooms out (more vertical columns). + zooms in (one column, larger). */
+  .kanban-zoom {
+    display: flex;
+    position: fixed;
+    right: 14px;
+    bottom: 16px;
+    z-index: 30;
+    background: #fff;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
+    overflow: hidden;
   }
-  .kanban-zoomed-in .kcard-cover { height: 145px; }
-  /* Zoomed out, columns are narrow. Keep the date and price on their own
-     line so the price is not pushed off the right edge of the card. */
-  .kanban:not(.kanban-zoomed-in) .kcard-foot-side {
+  .kanban-zoom button {
+    width: 46px;
+    height: 44px;
+    border: none;
+    background: #fff;
+    color: var(--color-primary);
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 0;
+  }
+  .kanban-zoom button + button { border-left: 1px solid var(--color-border); }
+  .kanban-zoom button:disabled { color: #c5cad3; }
+
+  /* Zoomed in — one vertical column, easy to read. */
+  .kanban-cols-1 .kanban-col,
+  .kanban-cols-1 .kanban-col-new {
+    min-width: 86%;
+    width: 86%;
+    max-width: 360px;
+  }
+  .kanban-cols-1 .kcard-cover,
+  .kanban-cols-1 .kcard-cover img { height: 145px !important; }
+
+  /* Middle — two vertical columns, the next one peeking in. */
+  .kanban-cols-2 .kanban-col,
+  .kanban-cols-2 .kanban-col-new {
+    min-width: calc((100% - 16px) / 2.15);
+    width: calc((100% - 16px) / 2.15);
+    max-width: 240px;
+  }
+  .kanban-cols-2 .kcard-cover,
+  .kanban-cols-2 .kcard-cover img { height: 92px !important; }
+  .kanban-cols-2 .kcard-foot-side,
+  .kanban-cols-3 .kcard-foot-side {
     flex-basis: 100%;
     margin-left: 0;
     justify-content: flex-start;
   }
-  .kanban-zoom-btn { display: flex; }
+
+  /* Zoomed out — three vertical columns across the screen, cards stacked
+     inside each one. Swipe sideways for the rest. */
+  .kanban.kanban-cols-3 {
+    gap: 6px;
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .kanban.kanban-cols-3 .kanban-col,
+  .kanban.kanban-cols-3 .kanban-col-new {
+    flex: 0 0 calc((100% - 12px) / 3);
+    width: calc((100% - 12px) / 3);
+    min-width: calc((100% - 12px) / 3);
+    max-width: calc((100% - 12px) / 3);
+    height: auto;
+    max-height: calc(100dvh - 180px);
+  }
+  .kanban.kanban-cols-3 .kanban-col-header {
+    padding: 8px 6px 6px;
+    gap: 4px;
+  }
+  .kanban.kanban-cols-3 .kanban-col-name {
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+  .kanban.kanban-cols-3 .kanban-col-top { padding: 4px 6px 2px; }
+  .kanban.kanban-cols-3 .kanban-col-body { padding: 6px; gap: 8px; }
+  .kanban.kanban-cols-3 .kanban-col-add { padding: 6px 4px; font-size: 11px; }
+  .kanban.kanban-cols-3 .kcard-cover,
+  .kanban.kanban-cols-3 .kcard-cover img { height: 56px !important; }
+  .kanban.kanban-cols-3 .kcard-body { padding: 6px 6px !important; gap: 4px !important; }
+  .kanban.kanban-cols-3 .kcard-title {
+    font-size: 11.5px !important;
+    display: -webkit-box !important;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
 
   /* Boards landing — single column on small phones */
   .boards-grid { grid-template-columns: 1fr 1fr; gap: 10px; }

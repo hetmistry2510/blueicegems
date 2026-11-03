@@ -83,6 +83,7 @@
     // for any locally-added team member from before this was wired up -
     // it no-ops harmlessly once everything's been migrated server-side.
     if (typeof rehydrateClientSubUsers === "function") rehydrateClientSubUsers();
+    if (typeof provisionStoredTeamLogins === "function") provisionStoredTeamLogins();
     if (typeof rehydrateClientNotifPrefs === "function") rehydrateClientNotifPrefs();
     if (typeof rehydrateClientTasks === "function") rehydrateClientTasks();
     mapPricingTiers(snap);
@@ -160,6 +161,8 @@
         email: su.email,
         role: su.role,
         active: su.is_active,
+        authLinked: !!su.auth_user_id,
+        permissions: (su.permissions && typeof su.permissions === "object") ? su.permissions : {},
       });
     });
     DATA.clients = snap.clients.map(c => ({

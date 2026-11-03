@@ -36,6 +36,20 @@ const Session = {
     return !!Session.clientPerms()[key];
   },
 
+  // The account owner can change orders. A team member can only when Editor is checked.
+  allowsPortalEdit() {
+    if (!Session.isSubUser()) return true;
+    return Session.hasClientPerm("editor");
+  },
+
+  blockPortalEdit() {
+    if (Session.allowsPortalEdit()) return false;
+    if (typeof showToast === "function") {
+      showToast("🔒 View only. Ask your account owner for Editor access to change this.");
+    }
+    return true;
+  },
+
   // ---- Preview: a logged-in Owner can "Preview as" another role via the switcher ----
   isPreviewing() {
     return !!(Session.user

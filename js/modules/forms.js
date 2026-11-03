@@ -431,13 +431,22 @@ const Forms = {
   // so it does not stay stuck on "New Order" for every list.
   // Stores everything in card.orderDetails so the card detail view can
   // show it back nicely, and supports a reference image plus other files.
-  newClientOrderCard(colId, boardId) {
+  newClientOrderCard(colId, boardId, opts) {
     Forms._pendingOrderImage = null; // holds { name, dataUrl } until submit
     Forms.clearPendingVoices();
     Forms.clearPendingFiles();
+    const forOwner = !!(opts && opts.ownerOrder);
     const board = getBoard(boardId);
     const col = board?.columns?.find(c => c.id === colId);
     const listName = col ? Forms._plainLabel(col.name) : "";
+    const clientPick = forOwner ? `
+              <div class="form-field full">
+                <label>Client *</label>
+                <select id="f_oclient">
+                  <option value="">Choose a client</option>
+                  ${(DATA.clients || []).map(cl => `<option value="${esc(cl.id)}">${esc(cl.name || "Client")}${cl.code ? " (" + esc(cl.code) + ")" : ""}</option>`).join("")}
+                </select>
+              </div>` : "";
 
     Forms.open(
       esc(listName || "New card"),
@@ -462,6 +471,7 @@ const Forms = {
           <section class="order-form-block">
             <h3>The piece</h3>
             <div class="form-grid">
+              ${clientPick}
               <div class="form-field full">
                 <label>Piece / order title *</label>
                 <input id="f_otitle" placeholder="e.g. Solitaire Diamond Ring" required />
@@ -567,8 +577,26 @@ const Forms = {
         </div>
       `,
       "Add Card",
-      `Forms.submitClientOrderCard('${esc(colId)}','${esc(boardId)}')`
+      forOwner
+        ? `Forms.submitOwnerOrderCard('${esc(colId)}')`
+        : `Forms.submitClientOrderCard('${esc(colId)}','${esc(boardId)}')`
     );
+  },
+
+  async submitOwnerOrderCard(ownerColId) {
+    const clientId = (Forms.val("f_oclient") || "").trim();
+    if (!clientId) {
+      showToast("Choose the client for this order");
+      return;
+    }
+    const target = typeof BoardView !== "undefined" && BoardView._ownerOrderTarget
+      ? await BoardView._ownerOrderTarget(clientId, ownerColId)
+      : null;
+    if (!target) {
+      showToast("Could not place this order on the client's board");
+      return;
+    }
+    return Forms.submitClientOrderCard(target.columnId, target.board.id);
   },
 
   // ---------- Voice instructions recorder (New Order modal) ----------
@@ -976,7 +1004,7 @@ const Forms = {
           ? (failedFiles ? ` ${fileCount - failedFiles} of ${fileCount} files attached.` : ` ${fileCount} file${fileCount === 1 ? "" : "s"} attached.`)
           : "";
         showToast(`✓ Order added.${fileNote}`);
-        Kanban.render();
+        if (typeof AppState !== "undefined" && AppState.refresh) AppState.refresh();
       } catch (e) {
         showToast("✗ Could not create order: " + e.message);
       }
@@ -1024,7 +1052,7 @@ const Forms = {
     }
     closeModal();
     showToast(pendingFiles.length ? `✓ Order added. ${pendingFiles.length} file${pendingFiles.length === 1 ? "" : "s"} attached.` : `✓ Order added`);
-    Kanban.render();
+    if (typeof AppState !== "undefined" && AppState.refresh) AppState.refresh();
   },
 
   // ── Edit a rejected client order (only the description - the field that
@@ -1063,6 +1091,7 @@ const Forms = {
   },
 
   editAndResubmitOrder(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     Forms._pendingOrderImage = null;
@@ -1713,6 +1742,7 @@ const Forms = {
   },
 
   editBoard(boardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const b = getBoard(boardId);
     if (!b) return;
     const bgOpts = Object.keys(BOARD_BACKGROUNDS).map(bg => `<option value="${bg}" ${bg === b.background ? "selected" : ""}>${bg}</option>`).join("");
@@ -1834,6 +1864,7 @@ const Forms = {
 
   // ---------- New Column ----------
   newColumn(boardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     Forms.open(
       "Add List",
       "Create a new list on this board",
@@ -4360,38 +4391,52 @@ shareInvoicePreview() {
 
   // ---------- Invite Client Sub-User (in client portal) ----------
   newSubUser() {
+    const perms = [
+      { id: "perm_view",    label: "View",    icon: "👁", desc: "See orders, catalog, and status", checked: true },
+      { id: "perm_editor",  label: "Editor",  icon: "✏️", desc: "Submit and edit design requests" },
+      { id: "perm_delete",  label: "Delete",  icon: "🗑", desc: "Cancel a pending design request" },
+      { id: "perm_payment", label: "Payment", icon: "💳", desc: "Make payments on invoices" },
+      { id: "perm_invoice", label: "Invoice", icon: "🧾", desc: "See invoices and payment history" },
+      { id: "perm_archive", label: "Archive", icon: "📥", desc: "Archive completed or shipped orders" },
+    ];
     Forms.open(
       "Add Team Member",
-      "Create a login for your employee - you choose what they can access",
+      "Create a login for your employee — you choose what they can access",
       `
-        <div class="form-grid">
-          <div class="form-field full">
-            <label>Name *</label>
-            <input id="f_name" placeholder="Employee name" required />
+        <div class="subuser-form">
+          <div class="form-grid">
+            <div class="form-field full">
+              <label>Name *</label>
+              <input id="f_name" placeholder="Employee name" required />
+            </div>
+            <div class="form-field">
+              <label>Email (their login ID) *</label>
+              <input id="f_email" type="email" placeholder="email@company.com" required />
+            </div>
+            <div class="form-field">
+              <label>Password *</label>
+              <input id="f_password" type="text" placeholder="At least 6 characters" autocomplete="new-password" required />
+            </div>
           </div>
-          <div class="form-field">
-            <label>Email (used as their login ID) *</label>
-            <input id="f_email" type="email" placeholder="email@company.com" required />
+          <div class="perm-section">
+            <div class="perm-section-label">Permissions</div>
+            <div class="perm-grid">
+              ${perms.map(p => `
+                <label class="perm-card">
+                  <input type="checkbox" id="${p.id}" ${p.checked ? "checked" : ""} />
+                  <span class="perm-card-icon" aria-hidden="true">${p.icon}</span>
+                  <span class="perm-card-text">
+                    <span class="perm-card-name">${p.label}</span>
+                    <span class="perm-card-desc">${p.desc}</span>
+                  </span>
+                </label>
+              `).join("")}
+            </div>
           </div>
-          <div class="form-field">
-            <label>Password *</label>
-            <input id="f_password" type="text" placeholder="Set a password for them" required />
+          <div class="perm-note">
+            <span aria-hidden="true">🔒</span>
+            <div>They sign in with this email and password from the <strong>Sign in as a team member</strong> link on the login page. They only ever see their own permissions — never anyone else's, and never Aurum's internal factory cost or margin data.</div>
           </div>
-        </div>
-        <div class="form-field full" style="margin-top:10px;">
-          <label>Permissions</label>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
-            <label style="font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="perm_view" checked /> 👁 View</label>
-            <label style="font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="perm_editor" /> ✏️ Editor</label>
-            <label style="font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="perm_delete" /> 🗑 Delete</label>
-            <label style="font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="perm_payment" /> 💳 Payment</label>
-            <label style="font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="perm_invoice" /> 🧾 Invoice</label>
-            <label style="font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="perm_archive" /> 📥 Archive</label>
-          </div>
-        </div>
-        <div style="background:var(--color-success-soft);padding:10px 12px;border-radius:8px;font-size:12px;margin-top:10px;color:var(--color-success);">
-          🔒 They'll sign in with this email + password from the "Sign in as a team member" link on the login page.
-          They'll only ever see their own permissions here - never anyone else's, and never Aurum's internal factory cost or margin data.
         </div>
       `,
       "Create Login",
@@ -4402,11 +4447,15 @@ shareInvoicePreview() {
   async submitSubUser() {
     const cl = ClientPortal.getClient();
     if (!cl) return;
-    const name = Forms.val("f_name");
-    const email = Forms.val("f_email");
-    const password = Forms.val("f_password");
+    const name = String(Forms.val("f_name") || "").trim();
+    const email = String(Forms.val("f_email") || "").trim();
+    const password = String(Forms.val("f_password") || "").trim();
     if (!name || !email || !password) {
       showToast("✗ Name, email and password are required");
+      return;
+    }
+    if (password.length < 6) {
+      showToast("✗ Password must be at least 6 characters");
       return;
     }
     cl.subUsers = cl.subUsers || [];
@@ -4415,39 +4464,48 @@ shareInvoicePreview() {
       return;
     }
     const perm = id => document.getElementById(id)?.checked || false;
-    let backendSubUserId = null;
+    const permissions = {
+      view:    perm("perm_view"),
+      editor:  perm("perm_editor"),
+      delete:  perm("perm_delete"),
+      payment: perm("perm_payment"),
+      invoice: perm("perm_invoice"),
+      archive: perm("perm_archive"),
+    };
+    let created = null;
+    let serverError = "";
 
     if (window.__AURUM_LIVE__ && window.API && API.clients?.subUsers?.add) {
       try {
-        const created = await API.clients.subUsers.add(cl.id, {
-          name,
-          email,
-          password,
-          role: perm("perm_view") ? "full_access" : "view_only"
-        });
-        if (created?.id) backendSubUserId = created.id;
+        created = await API.clients.subUsers.add(cl.id, { name, email, password, permissions });
+        if (!created?.loginReady && !created?.auth_user_id) {
+          serverError = "The server did not create a sign-in for this email.";
+          created = null;
+        }
       } catch (err) {
-        console.warn("[Forms.submitSubUser] backend add failed, saving locally:", err);
+        console.warn("[Forms.submitSubUser] backend add failed:", err);
+        serverError = err.message || "Could not create the login.";
       }
     }
 
+    const loginReady = !!(created?.loginReady || created?.auth_user_id);
     cl.subUsers.push({
-      id: backendSubUserId || ("su_" + Date.now()),
-      name, email, password,
-      permissions: {
-        view:    perm("perm_view"),
-        editor:  perm("perm_editor"),
-        delete:  perm("perm_delete"),
-        payment: perm("perm_payment"),
-        invoice: perm("perm_invoice"),
-        archive: perm("perm_archive"),
-      },
+      id: created?.id || ("su_" + Date.now()),
+      name,
+      email,
+      password: loginReady ? undefined : password,
+      permissions,
       active: true,
+      authLinked: loginReady,
       createdAt: new Date().toISOString().slice(0, 10),
     });
     closeModal();
     if (typeof persistClientSubUsers === "function") persistClientSubUsers(cl.id);
-    showToast(`✓ ${name}'s login has been created`);
+    if (serverError) {
+      showToast(`✗ ${serverError} Saved on this browser so they can still try from this computer.`);
+    } else {
+      showToast(`✓ ${name}'s login has been created`);
+    }
     AppState.refresh();
   },
 

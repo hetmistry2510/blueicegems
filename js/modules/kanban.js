@@ -745,25 +745,28 @@ const ProjectsView = {
    BOARD VIEW (single board's Kanban)
    ============================================================ */
   const BoardView = {
-  // Mobile board zoom: the default mobile column width (42vw, ~2 columns
-  // + a partial third visible - see styles.css) IS the "zoomed out" state,
-  // no toggle needed for it. This only tracks the opposite: "zoomed in",
-  // which widens columns back to the original close-up single-column
-  // view, for anyone who wants to actually read a column's cards without
-  // the narrower default squeezing things down. Persisted per-browser so
-  // the choice survives a refresh, same pattern as Background's localStorage use.
-  _ZOOM_KEY: "aurum_board_zoomed_in_v1",
+  // Phone zoom. Columns always stay vertical. Zoom out fits more of them
+  // on the screen; zoom in makes the one in front larger. 3 is the furthest
+  // out (three pipelines), 1 is the close-up.
+  _PIPELINE_KEY: "aurum_board_pipelines_v1",
 
-  isZoomedIn() {
-    try { return localStorage.getItem(BoardView._ZOOM_KEY) === "1"; }
-    catch (e) { return false; }
+  pipelineCount() {
+    try {
+      const saved = localStorage.getItem(BoardView._PIPELINE_KEY);
+      if (saved === "1" || saved === "2" || saved === "3") return Number(saved);
+    } catch (e) {}
+    return 3;
   },
 
-  toggleZoom() {
-    const next = !BoardView.isZoomedIn();
-    try { localStorage.setItem(BoardView._ZOOM_KEY, next ? "1" : "0"); } catch (e) {}
+  setPipelineCount(n) {
+    const next = n <= 1 ? 1 : n >= 3 ? 3 : 2;
+    if (next === BoardView.pipelineCount()) return;
+    try { localStorage.setItem(BoardView._PIPELINE_KEY, String(next)); } catch (e) {}
     AppState.refresh();
   },
+
+  zoomIn() { BoardView.setPipelineCount(BoardView.pipelineCount() - 1); },
+  zoomOut() { BoardView.setPipelineCount(BoardView.pipelineCount() + 1); },
 
   // A card drawn on the one design board may still live on its own order
   // board. Dropping it here moves that real card into the same-named stage.
@@ -785,6 +788,7 @@ const ProjectsView = {
   // Move within the column that is on screen, then close the detail so the
   // new spot is visible without a page refresh.
   _nudgeCard(cardId, delta) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const card = DATA.cards.find(c => c.id === cardId);
     if (!card) return;
     const viewBoard = getBoard(Kanban.currentBoardId) || getBoard(card.boardId);
@@ -873,7 +877,7 @@ const ProjectsView = {
           ${ownerHome ? `<div style="color:rgba(255,255,255,.9);font-size:12px;font-weight:600;">Every order · client details · members · all steps</div>` : ""}
           <div class="board-header-tools">
             ${isClient ? "" : `<button class="board-star ${board.starred ? "starred" : ""}" onclick="ProjectsView.toggleStar('${board.id}')" aria-label="Star board">★</button>`}
-            <button type="button" class="board-settings" ${ownerHome ? "hidden" : ""} onclick="Forms.editBoard('${board.id}')" aria-label="Board settings" title="Board settings">
+            <button type="button" class="board-settings" ${(ownerHome || (isClient && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("editor"))) ? "hidden" : ""} onclick="Forms.editBoard('${board.id}')" aria-label="Board settings" title="Board settings">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="3"></circle>
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -958,10 +962,11 @@ const ProjectsView = {
     const columns = {};
     document.querySelectorAll(".kanban-col[data-col-id]").forEach(col => {
       const body = col.querySelector(".kanban-col-body");
-      if (body) columns[col.dataset.colId] = body.scrollTop;
+      if (body) columns[col.dataset.colId] = { top: body.scrollTop, left: body.scrollLeft };
     });
     return {
       left: board.scrollLeft || 0,
+      top: board.scrollTop || 0,
       windowY: window.scrollY || document.documentElement.scrollTop || 0,
       columns,
     };
@@ -974,10 +979,15 @@ const ProjectsView = {
       if (!board) return;
       board.style.scrollSnapType = "none";
       board.scrollLeft = saved.left || 0;
+      board.scrollTop = saved.top || 0;
       document.querySelectorAll(".kanban-col[data-col-id]").forEach(col => {
-        const top = saved.columns[col.dataset.colId];
+        const pos = saved.columns[col.dataset.colId];
         const body = col.querySelector(".kanban-col-body");
-        if (body && top) body.scrollTop = top;
+        if (!body || !pos) return;
+        const top = typeof pos === "number" ? pos : pos.top;
+        const left = typeof pos === "number" ? 0 : pos.left;
+        if (top) body.scrollTop = top;
+        if (left) body.scrollLeft = left;
       });
       if (saved.windowY) window.scrollTo(0, saved.windowY);
     };
@@ -989,7 +999,11 @@ const ProjectsView = {
       if (!board) return;
       board.style.scrollSnapType = "";
       board.scrollLeft = saved.left || 0;
-      requestAnimationFrame(() => { board.scrollLeft = saved.left || 0; });
+      board.scrollTop = saved.top || 0;
+      requestAnimationFrame(() => {
+        board.scrollLeft = saved.left || 0;
+        board.scrollTop = saved.top || 0;
+      });
     }, 60);
   },
 
@@ -1081,6 +1095,7 @@ const ProjectsView = {
     // shouldn't see this phase at all - a card sitting in a hidden column
     // simply won't render anywhere, satisfying "disappears until it
     // reaches a visible phase again" without needing per-card reassignment.
+    const isClient = (role || "").toLowerCase() === "client";
     let visibleColumns = (board.columns || []).filter(col => !BoardView.isColumnHiddenForRole(col, role, board.columns));
     // Order Confirmed is the designer's last step. On Hold and Cancelled
     // stay available, and the confirm column is placed at the end.
@@ -1090,20 +1105,24 @@ const ProjectsView = {
       visibleColumns.forEach(col => (isOrderConfirmedPhase(col.name) ? confirm : earlier).push(col));
       visibleColumns = earlier.concat(confirm);
     }
-    const zoomedIn = BoardView.isZoomedIn();
+    const zoom = BoardView.pipelineCount();
     return `
-      <div class="kanban${zoomedIn ? ' kanban-zoomed-in' : ''}" id="kanban_${board.id}">
+      <div class="kanban kanban-cols-${zoom}" id="kanban_${board.id}">
         ${visibleColumns.map((col, idx) => {
           const colCards = cards.filter(c => c.status === col.id || (idx === 0 && !board.columns.some(co => co.id === c.status)));
           colCards.sort((a, b) => BoardView._columnCompare(board, a, b));
           return BoardView.renderColumn(board, col, idx, colCards, role);
         }).join("")}
+        ${(isClient && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("editor")) ? "" : `
         <div class="kanban-col-new" onclick="Forms.newColumn('${board.id}')">
           <div style="font-size:22px;color:var(--color-text-muted);">+</div>
           <div style="font-size:12px;color:var(--color-text-muted);margin-top:4px;">Add list</div>
-        </div>
+        </div>`}
       </div>
-      <button type="button" class="kanban-zoom-btn" onclick="BoardView.toggleZoom()" aria-label="${zoomedIn ? "Zoom out" : "Zoom in"}" title="${zoomedIn ? "Show more columns" : "See this column larger"}">${zoomedIn ? "🔍−" : "🔍+"}</button>
+      <div class="kanban-zoom" role="group" aria-label="Zoom board">
+        <button type="button" onclick="BoardView.zoomOut()" ${zoom >= 3 ? "disabled" : ""} aria-label="Zoom out" title="Zoom out">−</button>
+        <button type="button" onclick="BoardView.zoomIn()" ${zoom <= 1 ? "disabled" : ""} aria-label="Zoom in" title="Zoom in">+</button>
+      </div>
     `;
   },
 
@@ -1138,19 +1157,20 @@ const ProjectsView = {
     const wipBreached = col.wipLimit && cards.length > col.wipLimit;
     const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     const isClientSubUser = !!(board.clientId && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser());
+    const viewOnlyMember = isClientSubUser && !Session.hasClientPerm("editor");
     const lockedSteps = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(board);
-    const canAddCard = !lockedSteps && (!isClientSubUser || Session.hasClientPerm("editor"));
+    const canAddCard = !viewOnlyMember;
     const stepLabel = escapeHtml(BoardView._columnStepLabel(col.name, idx));
     return `
-      <div class="kanban-col" draggable="${coarse || lockedSteps ? "false" : "true"}" data-col-id="${col.id}"
-           ondragstart="BoardView.colDragStart(event,'${col.id}')"
+      <div class="kanban-col" draggable="${coarse || lockedSteps || viewOnlyMember ? "false" : "true"}" data-col-id="${col.id}"
+           ${viewOnlyMember ? "" : `ondragstart="BoardView.colDragStart(event,'${col.id}')"`}
            ondragover="event.preventDefault();this.classList.add('dragover');"
            ondragleave="this.classList.remove('dragover')"
            ondrop="BoardView.colDrop(event,'${col.id}')">
         <div class="kanban-col-header">
-          <div class="kanban-col-name"${lockedSteps ? "" : ` ondblclick="BoardView.renameColumn('${board.id}','${col.id}')"`}>${stepLabel}</div>
+          <div class="kanban-col-name"${lockedSteps || viewOnlyMember ? "" : ` ondblclick="BoardView.renameColumn('${board.id}','${col.id}')"`}>${stepLabel}</div>
           <div class="kanban-col-count ${wipBreached ? 'wip-breached' : ''}" title="${col.wipLimit ? cards.length + '/' + col.wipLimit + ' (WIP limit)' : cards.length + ' cards'}">${cards.length}${col.wipLimit ? '/' + col.wipLimit : ''}</div>
-          ${lockedSteps ? "" : `<button class="kanban-col-menu" onclick="BoardView.showColumnMenu(event,'${board.id}','${col.id}')">⋯</button>`}
+          ${lockedSteps || viewOnlyMember ? "" : `<button class="kanban-col-menu" onclick="BoardView.showColumnMenu(event,'${board.id}','${col.id}')">⋯</button>`}
         </div>
         <div class="kanban-col-top"
              ondragover="BoardView.cardDragOverTop(event)"
@@ -1164,7 +1184,7 @@ const ProjectsView = {
                    onkeydown="BoardView.composerKey(event,'${col.id}')" />
             
             ${hideBusiness ? "" : `<select id="composer_client_${col.id}" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;margin-bottom:6px;background:#fff;color:#0f172a;box-sizing:border-box;">
-              <option value="">🏢 Client: Internal / Workshop</option>
+              <option value="">${lockedSteps ? "Choose a client *" : "🏢 Client: Internal / Workshop"}</option>
               ${(DATA.clients || []).map(cl => `<option value="${cl.id}">👤 ${escapeHtml(cl.name)} (${escapeHtml(cl.code)})</option>`).join("")}
             </select>`}
 
@@ -1197,7 +1217,7 @@ const ProjectsView = {
             <div class="composer-actions">
               <button class="btn btn-sm btn-primary" onclick="BoardView.submitComposer('${col.id}')">Add Card</button>
               <button type="button" class="btn btn-sm composer-close" onclick="BoardView.closeComposer()">Cancel</button>
-              <button type="button" class="btn btn-sm composer-full" onclick="BoardView.closeComposer({keepFiles:true});Forms.newCard('${col.id}','${board.id}',{keepFiles:true})" title="Open the full form">Full form</button>
+              <button type="button" class="btn btn-sm composer-full" onclick="BoardView.closeComposer({keepFiles:true});${lockedSteps ? `Forms.newClientOrderCard('${col.id}','${board.id}',{ownerOrder:true})` : `Forms.newCard('${col.id}','${board.id}',{keepFiles:true})`}" title="Open the full form">Full form</button>
             </div>
           </div>
         ` : (canAddCard ? `
@@ -1213,6 +1233,118 @@ const ProjectsView = {
         </div>
       </div>
     `;
+  },
+
+  // All Orders is a view. A new card is saved on that client's own board,
+  // in the step the owner picked, so it shows up here on the next draw.
+  _clientOrderBoard(clientId) {
+    return (DATA.boards || []).find(b =>
+      b && !b.archived && b.clientId === clientId
+      && !(typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(b))
+    ) || null;
+  },
+  async _createClientOrderBoard(clientId) {
+    const cl = typeof clientById === "function" ? clientById(clientId) : null;
+    const name = `${cl?.name || "Client"} Board`;
+    const description = `Every order for ${cl?.name || "this client"}`;
+    const phases = (typeof CLIENT_ORDER_PHASES !== "undefined" ? CLIENT_ORDER_PHASES : (typeof OWNER_ORDER_PHASES !== "undefined" ? OWNER_ORDER_PHASES : []))
+      .map(p => ({ name: p.name, color: p.color }));
+    if (isLiveMode()) {
+      try {
+        const row = await API.boards.create({
+          name, description,
+          icon: "📦", background: "navy", color: "#2563eb",
+          visibility: "public", clientId,
+          columns: phases,
+        });
+        const full = await API.boards.get(row.id);
+        const board = {
+          id: full.id, name: full.name, description: full.description, icon: full.icon,
+          background: full.background, color: full.color, starred: false, archived: false,
+          visibility: full.visibility, createdAt: (full.created_at || "").slice(0, 10),
+          members: (full.members || []).map(m => m.user_id),
+          clientId: full.client_id || clientId,
+          columns: (full.columns || []).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
+            .map(c => ({ id: c.id, name: c.name, color: c.color, wipLimit: c.wip_limit })),
+        };
+        DATA.boards.push(board);
+        if (typeof persistClientBoardLink === "function") persistClientBoardLink(board.id, clientId);
+        return board;
+      } catch (e) {
+        showToast("Could not create an order board for that client");
+        return null;
+      }
+    }
+    const uid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const board = {
+      id: "board_" + uid,
+      name, clientId, description,
+      icon: "📦", background: "navy", color: "#2563eb",
+      starred: false, archived: false, visibility: "public",
+      createdAt: new Date().toISOString().slice(0, 10),
+      members: [],
+      columns: phases.map((p, i) => ({ id: `phase_${i}_${uid}`, name: p.name, color: p.color, wipLimit: null })),
+    };
+    DATA.boards.push(board);
+    if (typeof persistClientBoardLink === "function") persistClientBoardLink(board.id, clientId);
+    return board;
+  },
+  // Put the All Orders step onto the client's board when that board does
+  // not have it yet, so a move or a new card can land there.
+  async _addOwnerStep(board, ownerColId) {
+    if (!board) return null;
+    const already = typeof ownerOrdersHomeColumn === "function"
+      ? ownerOrdersHomeColumn({ boardId: board.id }, ownerColId)
+      : null;
+    if (already) return already;
+    const main = typeof getOwnerOrdersBoard === "function" ? getOwnerOrdersBoard() : null;
+    const step = (main?.columns || []).find(col => col.id === ownerColId);
+    if (!step) return (board.columns || [])[0]?.id || null;
+    board.columns = board.columns || [];
+    const ownerIndex = (main.columns || []).findIndex(col => col.id === ownerColId);
+    let insertAt = board.columns.length;
+    if (ownerIndex >= 0 && typeof normalizeBoardColumnName === "function") {
+      const later = (main.columns || []).slice(ownerIndex + 1).map(col => normalizeBoardColumnName(col.name));
+      const idx = board.columns.findIndex(col => later.includes(normalizeBoardColumnName(col.name)));
+      if (idx >= 0) insertAt = idx;
+    }
+    if (isLiveMode() && isUuid(board.id)) {
+      try {
+        const row = await API.boards.columns.add(board.id, { name: step.name, color: step.color || "#6b7280" });
+        const created = { id: row.id, name: row.name || step.name, color: row.color || step.color, wipLimit: null };
+        board.columns.splice(insertAt, 0, created);
+        if (insertAt < board.columns.length - 1) BoardView._persistColumnOrder(board);
+        return created.id;
+      } catch (e) {
+        showToast("Could not add that step on the client's board");
+        return null;
+      }
+    }
+    const id = "oo-step-" + Date.now().toString(36);
+    board.columns.splice(insertAt, 0, { id, name: step.name, color: step.color || "#6b7280", wipLimit: null });
+    return id;
+  },
+  async _ownerOrderTarget(clientId, ownerColId) {
+    let board = BoardView._clientOrderBoard(clientId);
+    if (!board) board = await BoardView._createClientOrderBoard(clientId);
+    if (!board) return null;
+    let columnId = typeof ownerOrdersHomeColumn === "function"
+      ? ownerOrdersHomeColumn({ boardId: board.id }, ownerColId)
+      : null;
+    if (!columnId) columnId = await BoardView._addOwnerStep(board, ownerColId);
+    if (!columnId) return null;
+    return { board, columnId };
+  },
+  async _homeColumnForOwnerMove(card, ownerColId) {
+    let columnId = typeof ownerOrdersHomeColumn === "function" ? ownerOrdersHomeColumn(card, ownerColId) : null;
+    if (columnId) return columnId;
+    return BoardView._addOwnerStep(getBoard(card.boardId), ownerColId);
+  },
+  _paintOwnerBoard() {
+    const view = typeof getBoard === "function" ? getBoard(Kanban.currentBoardId) : null;
+    if (typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(view) && typeof AppState !== "undefined") {
+      AppState.refresh();
+    }
   },
 
   // ---------- Inline quick-add composer ----------
@@ -1250,6 +1382,7 @@ const ProjectsView = {
   },
 
   async submitComposer(colId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const titleEl = document.getElementById('composer_' + colId);
     if (!titleEl || !titleEl.value.trim()) {
       showToast("Card title is required");
@@ -1273,13 +1406,34 @@ const ProjectsView = {
     }
     const clientObj = clientId ? (typeof clientById === "function" ? clientById(clientId) : null) : null;
     const clientName = clientObj?.name || "Internal";
+    const onOwner = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(board);
+    let targetBoard = board;
+    let targetCol = colId;
+    if (onOwner) {
+      if (!clientId) {
+        showToast("Choose the client for this order");
+        clientEl?.focus();
+        return;
+      }
+      const target = await BoardView._ownerOrderTarget(clientId, colId);
+      if (!target) {
+        showToast("Could not place this order on the client's board");
+        return;
+      }
+      targetBoard = target.board;
+      targetCol = target.columnId;
+    }
 
     // LIVE MODE - persist to Supabase, then add the real row locally
-    if (window.__AURUM_LIVE__ && window.API) {
+    if (isLiveMode()) {
+      if (!isUuid(targetBoard.id) || !isUuid(targetCol)) {
+        showToast("Could not save this card on that board");
+        return;
+      }
       try {
         const row = await API.cards.create({
-          boardId: board.id,
-          columnId: colId,
+          boardId: targetBoard.id,
+          columnId: targetCol,
           title,
           description,
           clientId,
@@ -1287,7 +1441,7 @@ const ProjectsView = {
           metal: "14k",
           budget,
           dueDate,
-          icon: board.icon || "💎",
+          icon: targetBoard.icon || "💎",
         });
         const local = mapApiCardToLocal(row);
         local.description = description;
@@ -1295,7 +1449,7 @@ const ProjectsView = {
         local.clientName = clientName;
         local.budget = budget;
         local.dueDate = dueDate;
-        if (local.position == null) local.position = topPositionForColumn(board.id, colId);
+        if (local.position == null) local.position = topPositionForColumn(targetBoard.id, targetCol);
         const voiceBlobs = (typeof Forms !== "undefined" && Forms.takeVoiceBlobs) ? Forms.takeVoiceBlobs() : [];
         let voiceNote = "";
         if (voiceBlobs.length && typeof Forms !== "undefined" && Forms._applyVoices) {
@@ -1335,16 +1489,16 @@ const ProjectsView = {
       fileId: null,
     }));
     const pendingFiles = (typeof Forms !== "undefined" && Forms._pendingAttachments) ? Forms._pendingAttachments.slice() : [];
-    const prefix = (board.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
+    const prefix = (targetBoard.name || "CARD").split(/[\s-]/)[0].slice(0, 3).toUpperCase();
     const card = {
       id: prefix + "-" + (500 + DATA.cards.length),
-      boardId: board.id, title, clientId, clientName,
-      status: colId, priority: "medium", metal: "14k", icon: board.icon || "📋",
+      boardId: targetBoard.id, title, clientId, clientName,
+      status: targetCol, priority: "medium", metal: "14k", icon: targetBoard.icon || "📋",
       labels: [], assignees: [], opportunity: 0, budget, dueDate,
       createdAt: new Date().toISOString().slice(0, 10), description, diamondType: "-", gemstone: "-", size: "-",
       estimateHrs: 0, comments: [], attachments: [], checklists: [], watchers: [], archived: false,
       activity: [{ time: "just now", text: "Card created" }],
-      position: topPositionForColumn(board.id, colId),
+      position: topPositionForColumn(targetBoard.id, targetCol),
       voiceNotes,
       voiceNote: voiceNotes[0]?.url || null,
     };
@@ -1418,13 +1572,19 @@ const ProjectsView = {
 
     const isOverdue = c.dueDate && new Date(c.dueDate) < new Date().setHours(0,0,0,0);
     const hasDesc = !!(c.description && c.description.trim());
+    const viewOnlyMember = typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("editor");
+    const coarsePointer = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    const lockDrag = c._mirrored || viewOnlyMember;
+    const canResubmit = c.approvalStatus === "rejected"
+      && (role === "client" || (typeof AppState !== "undefined" && AppState.role === "client"))
+      && !viewOnlyMember;
 
     return `
-      <div class="kcard" draggable="${c._mirrored || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ? "false" : "true"}" data-card-id="${c.id}"
-           ${c._mirrored ? "" : `ondragstart="BoardView.cardDragStart(event,'${c.id}')"`}
-           ${c._mirrored ? "" : `ontouchstart="BoardView.touchDragStart(event,'${c.id}')"`}
+      <div class="kcard" draggable="${lockDrag || coarsePointer ? "false" : "true"}" data-card-id="${c.id}"
+           ${lockDrag ? "" : `ondragstart="BoardView.cardDragStart(event,'${c.id}')"`}
+           ${lockDrag ? "" : `ontouchstart="BoardView.touchDragStart(event,'${c.id}')"`}
            ondragend="BoardView.cardDragEnd(event)"
-           onclick="${c.approvalStatus === 'rejected' && (role === 'client' || (typeof AppState !== 'undefined' && AppState.role === 'client')) ? `Forms.editAndResubmitOrder('${c.id}')` : `BoardView.openCardDetail('${c.id}','${role}')`}"
+           onclick="${canResubmit ? `Forms.editAndResubmitOrder('${c.id}')` : `BoardView.openCardDetail('${c.id}','${role}')`}"
            style="
              background:#fff;
              border-radius:12px;
@@ -1442,7 +1602,7 @@ const ProjectsView = {
            onmouseout="this.style.boxShadow='0 1px 3px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04)';this.style.transform='none'">
 
         ${c._mirrored ? `<div style="font-size:10.5px;font-weight:700;text-align:center;padding:4px 8px;background:var(--color-surface-2);color:var(--color-text-muted);">👁 View only - managed on ${esc((typeof getBoard === "function" && getBoard(c._realBoardId)?.name) || "another board")}</div>` : ""}
-        ${c.approvalStatus === 'rejected' ? `<div style="font-size:11px;font-weight:700;text-align:center;padding:5px 8px;background:var(--color-danger-soft, #fdecea);color:var(--color-danger);">❌ Not approved${c.rejectionReason ? ' - ' + esc(c.rejectionReason) : ''}${AppState.role === 'client' ? ' · tap to edit &amp; resubmit' : ''}</div>` : ""}
+        ${c.approvalStatus === 'rejected' ? `<div style="font-size:11px;font-weight:700;text-align:center;padding:5px 8px;background:var(--color-danger-soft, #fdecea);color:var(--color-danger);">❌ Not approved${c.rejectionReason ? ' - ' + esc(c.rejectionReason) : ''}${canResubmit ? ' · tap to edit &amp; resubmit' : ''}</div>` : ""}
 
         <!-- COVER IMAGE (Clean, edge-to-edge at top) -->
         ${cardPhotos[0] ? `
@@ -1920,6 +2080,10 @@ const ProjectsView = {
     }
   },
   cardDragStart(e, cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) {
+      e.preventDefault();
+      return;
+    }
     BoardView._dragCardId = cardId;
     BoardView._hoverColId = null;
     e.dataTransfer.setData("text/cardId", cardId);
@@ -1965,6 +2129,7 @@ const ProjectsView = {
     if (!coarse) el.draggable = true;
   },
   touchDragStart(e, cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     if (e.touches.length !== 1) return;
     if (e.currentTarget) e.currentTarget.draggable = false;
     const t = e.touches[0];
@@ -2088,6 +2253,10 @@ const ProjectsView = {
   // the chosen column, save that column, and keep the saved snapshot in
   // step so a later refresh does not put the card back.
   async _moveCardToColumn(c, colId, dropIndex, opts = {}) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) {
+      BoardView._clearDropMarks();
+      return false;
+    }
     const col = getBoardColumn(c.boardId, colId);
     const viewerRole = (typeof AppState !== "undefined" && AppState.role || "").toLowerCase();
     if (!col) {
@@ -2181,11 +2350,12 @@ const ProjectsView = {
     const screenColumnId = colId;
     if (c.boardId !== Kanban.currentBoardId) {
       const onOwnerBoard = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(getBoard(Kanban.currentBoardId));
-      const homeColId = BoardView._designStudioHomeColumn(c, colId)
+      let homeColId = BoardView._designStudioHomeColumn(c, colId)
         || (onOwnerBoard && typeof ownerOrdersHomeColumn === "function" ? ownerOrdersHomeColumn(c, colId) : null);
+      if (onOwnerBoard && !homeColId) homeColId = await BoardView._homeColumnForOwnerMove(c, colId);
       if (!homeColId) {
         showToast(onOwnerBoard
-          ? "This order's own board does not have that step yet."
+          ? "That step could not be saved on this order."
           : "This order is managed on its working board - open it from there to change its stage.");
         AppState.refresh();
         return;
@@ -2234,6 +2404,7 @@ const ProjectsView = {
 
   // ---------- COLUMN MENU ----------
   async renameColumn(boardId, colId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const col = getBoardColumn(boardId, colId);
     if (!col) return;
     const newName = prompt("Rename column:", col.name);
@@ -3153,6 +3324,7 @@ const ProjectsView = {
     const col = getBoardColumn(c.boardId, c.status);
     const isOwner = role === "owner";
     const canEdit = BoardView.canEdit();
+    const portalEdit = typeof Session === "undefined" || !Session.allowsPortalEdit || Session.allowsPortalEdit();
     const ro = canEdit ? "" : "disabled"; // disable inputs for read-only viewers
 
     // Owner cost
@@ -3221,15 +3393,15 @@ const ProjectsView = {
       <div class="modal-body card-detail">
         <div class="modal-body-split">
           <div class="detail-main">
-            <div class="detail-cover metal-${c.metal}${c.coverImage ? " has-photo" : ""} cover-drop"
-              onclick="if (event.target.closest('button') || BoardView._ignoreCoverClick) return; BoardView.changeCover('${c.id}')"
+            <div class="detail-cover metal-${c.metal}${c.coverImage ? " has-photo" : ""}${portalEdit ? " cover-drop" : ""}"
+              ${portalEdit ? `onclick="if (event.target.closest('button') || BoardView._ignoreCoverClick) return; BoardView.changeCover('${c.id}')"
               ondragenter="BoardView.coverDragOver(event)"
               ondragover="BoardView.coverDragOver(event)"
               ondragleave="BoardView.coverDragLeave(event)"
-              ondrop="BoardView.coverDrop(event, '${c.id}')">
+              ondrop="BoardView.coverDrop(event, '${c.id}')"` : ""}>
               ${c.coverImage ? `<img src="${escapeHtml(c.coverImage)}" alt="${escapeHtml(c.title || "Order photo")}" />` : `<span class="detail-cover-icon">${c.icon}</span>`}
-              <div class="detail-cover-hint">${c.coverImage ? "Drop a new image, or click to replace" : "Drop an image here, or click to choose"}</div>
-              ${c.coverImage ? `<div class="detail-cover-actions"><button type="button" class="btn btn-sm" onclick="BoardView.removeCover('${c.id}')">✕ Remove</button></div>` : ""}
+              ${portalEdit ? `<div class="detail-cover-hint">${c.coverImage ? "Drop a new image, or click to replace" : "Drop an image here, or click to choose"}</div>` : ""}
+              ${portalEdit && c.coverImage ? `<div class="detail-cover-actions"><button type="button" class="btn btn-sm" onclick="BoardView.removeCover('${c.id}')">✕ Remove</button></div>` : ""}
             </div>
 
             <div class="detail-section card-desc-section" id="descSection_${c.id}">
@@ -3272,24 +3444,26 @@ const ProjectsView = {
                 <h4>💎 Order Details</h4>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--color-surface-2);padding:14px;border-radius:10px;">
                   ${[
-                    ["Sales Person / Affiliate", c.orderDetails.salesPerson],
-                    ["Metal Type", c.orderDetails.metalType],
-                    ["Metal Tone", c.orderDetails.metalTone],
-                    ["Stone Type", c.orderDetails.stoneType],
-                    ["Stone Clarity", c.orderDetails.stoneClarity],
-                    ["Pendant Type", c.orderDetails.pendantType],
-                    ["Pendant Height", c.orderDetails.pendantHeight],
-                    ["Size", c.orderDetails.size],
-                    ["Length", c.orderDetails.length],
-                    ["Width", c.orderDetails.width],
-                    ["Height", c.orderDetails.height],
-                    ["Weight", c.orderDetails.weight],
-                    ["Ring Size", c.orderDetails.ringSize],
-                    ["Grill Type", c.orderDetails.grillType],
-                  ].filter(([label, v]) => v && !((role || "").toLowerCase() === "designer" && /sales|affiliate/i.test(label))).map(([label, v]) => `
+                    ["Sales Person / Affiliate", "salesPerson", c.orderDetails.salesPerson],
+                    ["Metal Type", "metalType", c.orderDetails.metalType],
+                    ["Metal Tone", "metalTone", c.orderDetails.metalTone],
+                    ["Stone Type", "stoneType", c.orderDetails.stoneType],
+                    ["Stone Clarity", "stoneClarity", c.orderDetails.stoneClarity],
+                    ["Pendant Type", "pendantType", c.orderDetails.pendantType],
+                    ["Pendant Height", "pendantHeight", c.orderDetails.pendantHeight],
+                    ["Size", "size", c.orderDetails.size],
+                    ["Length", "length", c.orderDetails.length],
+                    ["Width", "width", c.orderDetails.width],
+                    ["Height", "height", c.orderDetails.height],
+                    ["Weight", "weight", c.orderDetails.weight],
+                    ["Ring Size", "ringSize", c.orderDetails.ringSize],
+                    ["Grill Type", "grillType", c.orderDetails.grillType],
+                  ].filter(([label, , v]) => (canEdit || v) && !((role || "").toLowerCase() === "designer" && /sales|affiliate/i.test(label))).map(([label, key, v]) => `
                     <div>
                       <div style="font-size:10px;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:0.4px;">${label}</div>
-                      <div style="font-size:13px;font-weight:600;">${escapeHtml(String(v))}</div>
+                      ${canEdit
+                        ? BoardView._orderDetailInput(c.id, key, v)
+                        : `<div style="font-size:13px;font-weight:600;">${escapeHtml(String(v || ""))}</div>`}
                     </div>
                   `).join("")}
                 </div>
@@ -3510,13 +3684,13 @@ const ProjectsView = {
               }
               return "";
             })()}
-            <button class="btn" onclick="BoardView.addChecklist('${c.id}')">✓ Add checklist</button>
+            ${portalEdit ? `<button class="btn" onclick="BoardView.addChecklist('${c.id}')">✓ Add checklist</button>
             <button class="btn" onclick="BoardView.moveCard('${c.id}')">→ Move card</button>
             <button class="btn" onclick="BoardView.copyCard('${c.id}')">📋 Copy card</button>
+            <button class="btn" onclick="BoardView.moveCardUp('${c.id}')">⬆ Move Card Up</button>
+            <button class="btn" onclick="BoardView.moveCardDown('${c.id}')">⬇ Move Card Down</button>` : ""}
             <button class="btn" onclick="BoardView.shareCard('${c.id}')">🔗 Share link</button>
             <button class="btn" onclick="BoardView.cardPDF('${c.id}')">📤 Export PDF</button>
-            <button class="btn" onclick="BoardView.moveCardUp('${c.id}')">⬆ Move Card Up</button>
-            <button class="btn" onclick="BoardView.moveCardDown('${c.id}')">⬇ Move Card Down</button>
             ${(() => {
               const cardBoard = getBoard(c.boardId);
               const isClientSubUser = !!(cardBoard?.clientId && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser());
@@ -3528,7 +3702,7 @@ const ProjectsView = {
           </div>
         </div>
       </div>
-      <div class="card-comment-dock" id="commentDock_${c.id}" data-card-id="${c.id}">
+      <div class="card-comment-dock" id="commentDock_${c.id}" data-card-id="${c.id}"${portalEdit ? "" : " hidden"}>
         <button type="button" class="card-comment-prompt" onclick="BoardView.openCommentEditor('${c.id}')">Write a comment...</button>
         <div class="card-comment-editor" hidden>
           <div class="card-comment-tools">
@@ -3619,11 +3793,11 @@ const ProjectsView = {
             <div class="progress" style="margin-bottom:8px;"><div class="progress-bar ${pct === 100 ? 'success' : ''}" style="width:${pct}%"></div></div>
             ${ck.items.map((it, idx) => `
               <div style="display:flex;gap:8px;padding:4px 0;font-size:13px;">
-                <input type="checkbox" ${it.done ? 'checked' : ''} onchange="BoardView.toggleChecklistItem('${c.id}','${ck.id}',${idx})">
+                <input type="checkbox" ${it.done ? 'checked' : ''} ${(typeof Session !== "undefined" && Session.allowsPortalEdit && !Session.allowsPortalEdit()) ? "disabled" : ""} onchange="BoardView.toggleChecklistItem('${c.id}','${ck.id}',${idx})">
                 <span style="${it.done ? 'text-decoration:line-through;color:var(--color-text-muted);' : ''}">${it.text}</span>
               </div>
             `).join("")}
-            <button class="btn btn-sm" style="margin-top:6px;" onclick="BoardView.addChecklistItem('${c.id}','${ck.id}')">+ Add item</button>
+            ${(typeof Session !== "undefined" && Session.allowsPortalEdit && !Session.allowsPortalEdit()) ? "" : `<button class="btn btn-sm" style="margin-top:6px;" onclick="BoardView.addChecklistItem('${c.id}','${ck.id}')">+ Add item</button>`}
           </div>
         `;
       }).join("")}
@@ -3648,6 +3822,7 @@ const ProjectsView = {
   },
 
   renderAttachments(c) {
+    const portalEdit = typeof Session === "undefined" || !Session.allowsPortalEdit || Session.allowsPortalEdit();
     const attachments = (c.attachments || [])
       .map((a, sourceIndex) => ({ a, sourceIndex }))
       .filter(({ a }) => a.type !== "voice");
@@ -3655,7 +3830,7 @@ const ProjectsView = {
       <div class="detail-section">
         <div class="att-section-head">
           <h4>📎 Attachments (${attachments.length})</h4>
-          <button type="button" class="btn btn-sm" onclick="BoardView.addAttachment('${c.id}')">📎 Attach files</button>
+          ${portalEdit ? `<button type="button" class="btn btn-sm" onclick="BoardView.addAttachment('${c.id}')">📎 Attach files</button>` : ""}
         </div>
         ${attachments.length === 0 ? '<div style="font-size:12px;color:var(--color-text-muted);">No attachments yet.</div>' : attachments.map(({ a, sourceIndex }, i) => {
           const url = a.dataUrl || a.url || a.fileUrl || null;
@@ -3683,11 +3858,11 @@ const ProjectsView = {
                   : url
                     ? `<a class="btn btn-sm" href="${url}" download="${escapeHtml(a.name)}">⬇</a>`
                     : `<button class="btn btn-sm" onclick="showToast('${a.type === "voice" ? "Demo voice note - record/upload a real audio file to play it" : "Demo file - no binary attached"}')">${a.type === "voice" ? "▶" : "⬇"}</button>`}
-              ${isImage ? (isCover
+              ${portalEdit && isImage ? (isCover
                 ? `<button class="btn btn-sm" onclick="BoardView.removeCardCoverOnly('${c.id}')" title="Remove as card cover">🚫 Remove cover</button>`
                 : `<button class="btn btn-sm" onclick="BoardView.makeCover('${c.id}','${url}')" title="Make this image the card cover">🖼 Make cover</button>`) : ""}
-              ${isImage ? `<button class="btn btn-sm" onclick="BoardView.replaceAttachment('${c.id}',${sourceIndex})">🔁 Replace</button>` : ""}
-              <button class="btn btn-sm" style="color:#b91c1c;" onclick="BoardView.deleteAttachment('${c.id}', ${sourceIndex})">Remove</button>
+              ${portalEdit && isImage ? `<button class="btn btn-sm" onclick="BoardView.replaceAttachment('${c.id}',${sourceIndex})">🔁 Replace</button>` : ""}
+              ${portalEdit ? `<button class="btn btn-sm" style="color:#b91c1c;" onclick="BoardView.deleteAttachment('${c.id}', ${sourceIndex})">Remove</button>` : ""}
               ${url ? `<button class="btn btn-sm" onclick="event.stopPropagation(); BoardView.toggleAttachmentMenu('${c.id}', ${i})" title="More">⋮</button>` : ""}
             </div>
             ${url ? `
@@ -3696,14 +3871,14 @@ const ProjectsView = {
                 background:#fff; border-radius:10px; box-shadow:0 8px 24px rgba(15,23,42,0.18);
                 min-width:170px; padding:6px; border:1px solid var(--color-border,#eef2f7);
               ">
-                ${isImage ? (isCover
+                ${portalEdit && isImage ? (isCover
                   ? `<button class="attachment-menu-item" onclick="BoardView.removeCardCoverOnly('${c.id}')">🚫 Remove cover</button>`
                   : `<button class="attachment-menu-item" onclick="BoardView.makeCover('${c.id}','${url}')">🖼️ Make cover</button>`) : ""}
                 <a class="attachment-menu-item" href="${url}" download="${escapeHtml(a.name)}">⬇ Download</a>
                 <button class="attachment-menu-item" onclick="BoardView.shareAttachment('${url}','${escapeHtml(a.name)}')">📤 Share file</button>
                 <button class="attachment-menu-item" onclick="BoardView.shareAttachmentLink('${url}')">🔗 Share link</button>
-                <button class="attachment-menu-item" onclick="BoardView.commentOnAttachment('${c.id}','${escapeHtml(a.name)}')">💬 Add comment</button>
-                <button class="attachment-menu-item attachment-menu-item-danger" onclick="BoardView.deleteAttachment('${c.id}', ${sourceIndex})">🗑 Delete</button>
+                ${portalEdit ? `<button class="attachment-menu-item" onclick="BoardView.commentOnAttachment('${c.id}','${escapeHtml(a.name)}')">💬 Add comment</button>
+                <button class="attachment-menu-item attachment-menu-item-danger" onclick="BoardView.deleteAttachment('${c.id}', ${sourceIndex})">🗑 Delete</button>` : ""}
               </div>
             ` : ""}
           </div>
@@ -3837,12 +4012,14 @@ const ProjectsView = {
     } else {
       showToast("✓ Title updated");
     }
+    BoardView._paintOwnerBoard();
   },
 
   // "Make cover" - set this attachment image as the card's main cover photo.
   // The previous cover file is deleted. Leaving it on the card is what made
   // it show up under Attachments after the next reload.
   async makeCover(cardId, url) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     const previousFileId = BoardView._coverFileId(c);
@@ -3878,6 +4055,7 @@ const ProjectsView = {
 
   // "Remove card cover" - detach this image from being the cover WITHOUT deleting the attachment itself
   async removeCardCoverOnly(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     c.coverImage = null;
@@ -3924,6 +4102,7 @@ const ProjectsView = {
   },
 
   deleteAttachment(cardId, idx) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     if (!confirm("Remove this attachment? It will stay deleted.")) return;
     BoardView.removeAttachment(cardId, idx);
   },
@@ -4055,6 +4234,7 @@ const ProjectsView = {
 
   // Swap an existing image attachment for a new file, keeping its position.
   replaceAttachment(cardId, idx) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c || !c.attachments || !c.attachments[idx]) return;
     const input = document.createElement("input");
@@ -4242,9 +4422,9 @@ const ProjectsView = {
     let target = newStatus;
     let screenColumnId = newStatus;
     if (onOwner) {
-      target = typeof ownerOrdersHomeColumn === "function" ? ownerOrdersHomeColumn(c, newStatus) : null;
+      target = await BoardView._homeColumnForOwnerMove(c, newStatus);
       if (!target) {
-        showToast("This order's own board does not have that step yet.");
+        showToast("That step could not be saved on this order.");
         BoardView.openCardDetail(cardId, AppState.role);
         return;
       }
@@ -4261,6 +4441,9 @@ const ProjectsView = {
   },
   // ---------- Edit permission + central persist/activity ----------
   canEdit() {
+    if (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("editor")) {
+      return false;
+    }
     if (typeof Session === "undefined") return true;     // prototype mode
     return Session.can("edit_cards");
   },
@@ -4273,6 +4456,12 @@ const ProjectsView = {
     const previous = {};
     Object.keys(localPatch).forEach(k => { previous[k] = c[k]; });
     Object.assign(c, localPatch);
+    if (c.orderDetails) {
+      const detailKey = { metal: "metalType", diamondType: "stoneType", size: "size", length: "length", width: "width", height: "height", weight: "weight" };
+      Object.keys(localPatch).forEach(k => {
+        if (detailKey[k]) c.orderDetails[detailKey[k]] = c[k];
+      });
+    }
     c.activity = c.activity || [];
     c.activity.unshift({ time: "just now", text: activityText });
     if (window.__AURUM_LIVE__ && window.API && c.dbId && apiPatch) {
@@ -4287,6 +4476,8 @@ const ProjectsView = {
       }
     }
     showToast("✓ " + activityText);
+    BoardView.holdCardDetailScroll();
+    BoardView._paintOwnerBoard();
     BoardView.openCardDetail(cardId, AppState.role);
   },
 
@@ -4302,6 +4493,28 @@ const ProjectsView = {
   },
   savePriority(cardId, val) {
     BoardView.applyEdit(cardId, { priority: val }, { priority: val }, "Priority set to " + val.toUpperCase());
+  },
+  _orderDetailInput(cardId, key, value) {
+    const persist = {
+      metalType: `BoardView.saveMetal('${cardId}', this.value)`,
+      stoneType: `BoardView.saveDiamond('${cardId}', this.value)`,
+      size: `BoardView.saveSize('${cardId}', this.value)`,
+      length: `BoardView.saveLength('${cardId}', this.value)`,
+      width: `BoardView.saveWidth('${cardId}', this.value)`,
+      height: `BoardView.saveHeight('${cardId}', this.value)`,
+      weight: `BoardView.saveWeight('${cardId}', this.value)`,
+    };
+    const onchange = persist[key] || `BoardView.saveOrderExtra('${cardId}','${key}', this.value)`;
+    return `<input class="card-field" value="${escapeHtml(String(value || ""))}" onpointerdown="BoardView.holdCardDetailScroll()" onfocus="BoardView.holdCardDetailScroll()" onblur="BoardView.releaseCardDetailScroll()" onchange="${onchange}" />`;
+  },
+  saveOrderExtra(cardId, key, val) {
+    const c = DATA.cards.find(x => x.id === cardId);
+    if (!c || !BoardView.canEdit()) return;
+    c.orderDetails = { ...(c.orderDetails || {}), [key]: val };
+    showToast("✓ Updated");
+    BoardView.holdCardDetailScroll();
+    BoardView._paintOwnerBoard();
+    BoardView.openCardDetail(cardId, AppState.role);
   },
   saveMetal(cardId, val) {
     BoardView.applyEdit(cardId, { metal: val }, { metal: val }, "Metal set to " + val);
@@ -4331,6 +4544,7 @@ const ProjectsView = {
   _cardVoice: null,
 
   async recordCardVoice(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const active = BoardView._cardVoice;
     if (active && active.cardId === cardId && active.recorder && active.recorder.state === "recording") {
       active.recorder.stop();
@@ -4773,6 +4987,7 @@ const ProjectsView = {
   },
 
   async addComment(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     if (BoardView._commentAudio && BoardView._commentAudio.cardId === cardId) {
       await BoardView._stopCommentAudio(cardId);
     }
@@ -4937,6 +5152,7 @@ const ProjectsView = {
     const me = (typeof Session !== "undefined" && Session.display) ? Session.display() : null;
     const myName = me?.name || "";
     if (myName && cm.author && String(cm.author).startsWith(myName)) return true;
+    if (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("editor")) return false;
     if (role === "client" && cm.author === "Client") return true;
     return false;
   },
@@ -4962,6 +5178,7 @@ const ProjectsView = {
     BoardView.openCardDetail(cardId, AppState.role);
   },
   async toggleChecklistItem(cardId, ckId, idx) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     const ck = c?.checklists?.find(k => k.id === ckId);
     if (!ck) return;
@@ -4973,6 +5190,7 @@ const ProjectsView = {
     BoardView.openCardDetail(cardId, AppState.role);
   },
   async addChecklist(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     const name = prompt("Checklist name:", "Sub-tasks");
@@ -4990,6 +5208,7 @@ const ProjectsView = {
     BoardView.openCardDetail(cardId, AppState.role);
   },
   async addChecklistItem(cardId, ckId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     const ck = c?.checklists?.find(k => k.id === ckId);
     if (!ck) return;
@@ -5041,6 +5260,8 @@ const ProjectsView = {
       try { await API.cards.update(c.dbId, { description: c.description }); } catch (e) { showToast("Saved locally (API: " + e.message + ")"); }
     }
     showToast("✓ Description updated");
+    BoardView.holdCardDetailScroll();
+    BoardView._paintOwnerBoard();
     BoardView.openCardDetail(cardId, AppState.role);
   },
 
@@ -5053,6 +5274,7 @@ const ProjectsView = {
     return event.target && event.target.closest ? event.target.closest(".cover-drop") : null;
   },
   changeCover(cardId, file) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     if (file) {
@@ -5082,6 +5304,7 @@ const ProjectsView = {
   },
   coverDrop(event, cardId) {
     event.preventDefault();
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     event.stopPropagation();
     BoardView._coverZone(event)?.classList.remove("is-dragover");
     const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
@@ -5166,6 +5389,7 @@ const ProjectsView = {
     BoardView.openCardDetail(cardId, AppState.role);
   },
   async removeCover(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     const fileId = BoardView._coverFileId(c);
@@ -5192,6 +5416,7 @@ const ProjectsView = {
 
   // ---- Attachments (real file picker) ----
   addAttachment(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     const input = document.createElement("input");
@@ -5494,6 +5719,7 @@ const ProjectsView = {
     BoardView.editLabels(cardId);
   },
   moveCard(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     // Always include the card's OWN current board, even if it has a
@@ -5701,6 +5927,7 @@ const ProjectsView = {
   },
 
   async copyCard(cardId) {
+    if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     if (isLiveMode() && c.dbId) {

@@ -5,6 +5,7 @@
 // =============================================================
 import config from "../config.js";
 import { serviceClient } from "../supabase.js";
+import { isTeamMemberMeta, normalizePortalPermissions, authUserRecord } from "../helpers.js";
 
 export default async function meRoutes(fastify) {
   // ---- Public config (no auth) - frontend needs anon key to run Supabase Auth ----
@@ -64,20 +65,41 @@ export default async function meRoutes(fastify) {
   fastify.get("/me", async (req) => {
     const user = req.requireAuth();
 
-    // For a logged-in client sub-user, resolve which client they belong to.
+    // For a logged-in client, resolve which company they belong to.
+    // Team members are also role "client", distinguished by auth metadata.
     let clientId = null;
     let clientName = null;
-    if (user.roleId === "client") {
-      const { data: link } = await serviceClient
+    let teamMember = false;
+    let teamActive = true;
+    let portalPermissions = null;
+    let subUserId = null;
+    if (user.roleId === "client" && user.id && !user.isDev) {
+      let meta = user.supabaseUser?.user_metadata || {};
+      try {
+        const { data: authData } = await serviceClient.auth.admin.getUserById(user.id);
+        const authUser = authUserRecord(authData);
+        if (authUser?.user_metadata) meta = authUser.user_metadata;
+      } catch (err) {
+        // The verified token still carries metadata if the admin lookup fails.
+      }
+      teamMember = isTeamMemberMeta(meta);
+
+      const { data: links, error: linkErr } = await serviceClient
         .from("client_sub_users")
-        .select("client_id, client:clients(id, code, name)")
-        .eq("auth_user_id", user.id)
-        .eq("is_active", true)
-        .limit(1)
-        .maybeSingle();
+        .select("id, client_id, is_active, email, client:clients(id, code, name)")
+        .eq("auth_user_id", user.id);
+      if (linkErr) throw linkErr;
+      const link = (links || []).find(l => l.is_active !== false) || (links || [])[0] || null;
       if (link) {
         clientId = link.client_id;
         clientName = link.client?.name ?? null;
+        subUserId = link.id;
+        teamActive = link.is_active !== false;
+      }
+      if (teamMember) {
+        portalPermissions = meta.portal_permissions && typeof meta.portal_permissions === "object"
+          ? normalizePortalPermissions(meta.portal_permissions)
+          : { view: true, editor: false, delete: false, payment: false, invoice: false, archive: false };
       }
     }
 
@@ -105,6 +127,10 @@ export default async function meRoutes(fastify) {
       permissions,
       clientId,
       clientName,
+      teamMember,
+      teamActive,
+      portalPermissions,
+      subUserId,
       isDev: !!user.isDev,
     };
   });
