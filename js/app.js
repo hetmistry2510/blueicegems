@@ -5,7 +5,7 @@
 const NAV_INTERNAL = [
   { section: "Workspace", items: [
   { id: "dashboard", label: "Dashboard", icon: "🏠" },
-  { id: "attendance", label: "Attendance", icon: "🕒", count: () => {
+  { id: "attendance", label: "Attendance", icon: "🕒", onlyFor: ["owner", "hod"], count: () => {
       try {
         if ((AppState.role || "") !== "owner") return null;
         if (typeof Attendance === "undefined" || !Attendance.openLeaveCount) return null;
@@ -222,14 +222,19 @@ const AppState = {
     const role = this.role;
 
     // Designers only work in Workspace. Business, orders, and finance stay closed.
-    const designerViews = new Set(["dashboard", "attendance", "kanban", "boards", "calendar", "mytasks", "notifications"]);
+    const designerViews = new Set(["dashboard", "kanban", "boards", "calendar", "mytasks", "notifications"]);
     if (role === "designer" && !designerViews.has(view)) {
-      return renderLocked("This page is not available", "Designers only see Workspace: Dashboard, Attendance, Boards, Calendar, and My Tasks.");
+      return renderLocked("This page is not available", "Designers only see Workspace: Dashboard, Boards, Calendar, and My Tasks.");
     }
 
     // Internal views
    if (view === "dashboard") return Dashboard.render(role);
-   if (view === "attendance") return Attendance.render();
+   if (view === "attendance") {
+     if (role !== "owner" && role !== "hod" && role !== "client") {
+       return renderLocked("Attendance is not on this login", "The owner and head of design check employees in and out.");
+     }
+     return Attendance.render();
+   }
    if (view === "kanban" || view === "boards") return Kanban.render(role);
     if (view === "clients") {
       if (role !== "owner") return renderLocked("Clients data is restricted", "Only the Owner can view client information (names, contact details, credit profiles). Everyone else sees client codes only.");

@@ -1,12 +1,13 @@
 // Attendance for the studio team.
-// Employees write only their own day. The owner and clients read the live floor.
-// Clients do not check in, and they do not see leave requests.
+// The owner and the head of design check employees in and out.
+// Employees do not write their own day. Clients read the live floor and do not check in.
+// Clients do not see leave requests.
 // Punches live in attendance_days. Leave lives in leave_requests.
 // Holidays live in company_holidays.
 // If those tables are not created yet, the same rows are kept in audit_log
 // and copied into the tables the next time attendance is opened.
 import { serviceClient } from "../supabase.js";
-import { badRequest, notFound } from "../helpers.js";
+import { badRequest, isTeamMemberMeta, notFound } from "../helpers.js";
 
 const LEAVE_TYPES = new Set(["Casual", "Sick", "Paid", "Unpaid", "Half day"]);
 const LEAVE_STATUS = new Set(["submitted", "pending", "approved", "rejected"]);
@@ -55,7 +56,16 @@ function isUuid(id) {
 }
 
 function seesTeam(user) {
-  return user.roleId === "owner" || user.roleId === "client";
+  return user.roleId === "owner" || user.roleId === "hod" || user.roleId === "client";
+}
+
+function canMarkFloor(user) {
+  return user.roleId === "owner" || user.roleId === "hod";
+}
+
+function teamMember(user) {
+  const meta = user.supabaseUser?.user_metadata || {};
+  return user.roleId === "client" && isTeamMemberMeta(meta);
 }
 
 function mapDay(row, profile, redact) {
@@ -212,7 +222,7 @@ async function writeLeave(actorId, id, meta, status) {
 async function listLeaves(user) {
   const auditLeaves = await listAuditLeaves(user);
   let query = serviceClient.from("leave_requests").select("*").order("created_at", { ascending: false });
-  if (user.roleId !== "owner") query = query.eq("user_id", user.id);
+  if (!canMarkFloor(user)) query = query.eq("user_id", user.id);
   const { data, error } = await query;
   if (error) {
     if (missingTable(error)) return auditLeaves;
@@ -305,7 +315,8 @@ async function listAuditDays(user) {
   for (const row of latest.values()) {
     const day = mapAuditDay(row);
     if (!day.userId || !day.date || !day.checkIn) continue;
-    if (day.role === "client" || day.role === "owner") continue;
+    if (day.role === "owner") continue;
+    if (day.role === "client" && day.userId !== user.id) continue;
     if (String(day.userId).startsWith("preview-") || String(day.userId).startsWith("demo-")) continue;
     if (!seesTeam(user) && day.userId !== user.id && row.actor_id !== user.id) continue;
     days.push(day);
@@ -313,9 +324,20 @@ async function listAuditDays(user) {
   return days;
 }
 
-async function writeDay(user, meta) {
+async function writeDay(actor, employee, meta) {
+  const stored = {
+    userId: employee.id,
+    userName: employee.name || "Staff",
+    role: employee.role_id || "",
+    date: meta.date,
+    checkIn: meta.checkIn,
+    lunchIn: meta.lunchIn,
+    lunchOut: meta.lunchOut,
+    checkOut: meta.checkOut,
+    location: meta.location || "",
+  };
   const { data, error } = await serviceClient.from("attendance_days").upsert({
-    user_id: user.id,
+    user_id: employee.id,
     work_date: meta.date,
     check_in: meta.checkIn,
     lunch_in: meta.lunchIn,
@@ -323,21 +345,24 @@ async function writeDay(user, meta) {
     check_out: meta.checkOut,
     location: meta.location || null,
   }, { onConflict: "user_id,work_date" }).select("*").single();
-  if (!error) {
-    const profiles = await profilesById([user.id]);
-    const profile = profiles.get(user.id) || { name: user.name || "Staff", role_id: user.roleId };
-    return mapDay(data, profile, false);
-  }
+  if (!error) return mapDay(data, employee, false);
   if (!missingTable(error)) throw error;
   const { data: audit, error: auditError } = await serviceClient.from("audit_log").insert({
-    actor_id: user.id,
+    actor_id: actor.id,
     action: meta.checkOut ? "check_out" : (meta.lunchIn && !meta.lunchOut ? "lunch_in" : "check_in"),
     entity_type: DAY_ENTITY,
-    entity_id: `${user.id}|${meta.date}`,
-    meta,
+    entity_id: `${employee.id}|${meta.date}`,
+    meta: stored,
   }).select("*").single();
   if (auditError) throw auditError;
   return mapAuditDay(audit);
+}
+
+async function employeeById(id) {
+  if (!isUuid(id)) return null;
+  const { data, error } = await serviceClient.from("profiles").select("id, name, role_id").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data || null;
 }
 
 async function safeDays(user) {
@@ -353,7 +378,7 @@ async function safeDays(user) {
   const profiles = await profilesById((data || []).map((row) => row.user_id));
   const tableDays = (data || [])
     .map((row) => mapDay(row, profiles.get(row.user_id), redact))
-    .filter((day) => day.role !== "client" && day.role !== "owner");
+    .filter((day) => day.role !== "owner" && (day.role !== "client" || day.userId === user.id));
   const byKey = new Map(auditDays.map((day) => [day.userId + "|" + day.date, day]));
   const tableKeys = new Set();
   for (const day of tableDays) {
@@ -378,7 +403,9 @@ async function safeDays(user) {
   }
   const days = [...byKey.values()];
   if (redact) {
-    for (const day of days) day.location = "";
+    for (const day of days) {
+      if (day.userId !== user.id) day.location = "";
+    }
   }
   return days;
 }
@@ -426,13 +453,7 @@ export default async function attendanceRoutes(fastify) {
   });
 
   fastify.put("/day", async (request) => {
-    const user = staffOnly(request);
-    if (user.roleId === "owner") {
-      const error = new Error("The owner watches the live floor and does not check in.");
-      error.statusCode = 403;
-      error.code = "forbidden";
-      throw error;
-    }
+    const user = request.requireAuth();
     const body = request.body || {};
     const workDate = dateOnly(body.date, "Choose the work day");
     const checkIn = timeOrNull(body.checkIn);
@@ -442,10 +463,28 @@ export default async function attendanceRoutes(fastify) {
     if ((lunchIn || lunchOut || checkOut) && !checkIn) throw badRequest("Check in first");
     if (lunchOut && !lunchIn) throw badRequest("Start lunch first");
     const location = String(body.location || "").slice(0, 160);
-    return writeDay(user, {
-      userId: user.id,
-      userName: user.name || "Staff",
-      role: user.roleId,
+    if (teamMember(user)) {
+      return writeDay(user, { id: user.id, name: user.name || "Team member", role_id: "client" }, {
+        date: workDate,
+        checkIn,
+        lunchIn,
+        lunchOut,
+        checkOut,
+        location,
+      });
+    }
+    if (user.roleId === "client" || !canMarkFloor(user)) {
+      const error = new Error("Only the owner and head of design check employees in and out.");
+      error.statusCode = 403;
+      error.code = "forbidden";
+      throw error;
+    }
+    const employee = await employeeById(body.userId);
+    if (!employee) throw badRequest("Choose an employee");
+    if (employee.role_id === "owner" || employee.role_id === "client") {
+      throw badRequest("That person does not check in");
+    }
+    return writeDay(user, employee, {
       date: workDate,
       checkIn,
       lunchIn,

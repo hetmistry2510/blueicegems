@@ -1,8 +1,8 @@
 /* ===========================================
    Attendance
-   Every employee checks in their own day. Sales, design, and production included.
-   The owner and the client watch the live floor and do not check in.
-   A client sees the studio team only. Clients have no attendance of their own.
+   The owner and the head of design check employees in and out.
+   Sales, design, production, and accounts do not check themselves in.
+   A client still sees the studio team. A client team member checks in their own day.
    Punches stay on this device and sync when the server has the tables.
    =========================================== */
 
@@ -10,9 +10,8 @@ const ATT_KEY = "aurum_attendance_v1";
 const ATT_LEAVE_KEY = "aurum_leave_requests_v1";
 const ATT_LEAVE_GONE_KEY = "aurum_leave_removed_v1";
 const ATT_SHIFT_MS = 9 * 60 * 60 * 1000;
-function attIsEmployee(role) {
-  const key = String(role || "").toLowerCase();
-  return !!key && key !== "owner" && key !== "client";
+function attRole() {
+  return (typeof AppState !== "undefined" && AppState.role ? AppState.role : "").toLowerCase();
 }
 
 const HOLIDAY_SEED = [
@@ -54,6 +53,7 @@ const Attendance = {
 
   render() {
     this.ensure();
+    if (attRole() === "owner" || attRole() === "hod") this.sheet = this.sheet === "leave" || this.sheet === "holidays" || this.sheet === "history" ? this.sheet : "today";
     this.closeForgottenDays();
     this.paint();
     const checkin = document.getElementById("attCheckin");
@@ -61,25 +61,30 @@ const Attendance = {
     this.pull();
   },
 
-  // A shift left open after midnight is closed at 11:59pm so the next day can check in.
-  // Signing out of the app does not check you out. Check Out does.
+  // A shift left open after midnight is closed at 11:59pm so the next day can be marked.
+  // Signing out of the app does not check an employee out. A team member can still check out.
   closeForgottenDays() {
+    const manage = this.managesFloor();
+    const ownId = this.punchesSelf() && typeof Session !== "undefined" && Session.user ? Session.user.id : null;
+    if (!manage && !ownId) return;
     const today = this.today();
-    const liveId = typeof Session !== "undefined" && Session.user ? Session.user.id : this.self().id;
-    let changed = false;
+    const closed = [];
     for (const byDate of Object.values(this.store.days || {})) {
       for (const day of Object.values(byDate)) {
         if (!day?.checkIn || day.checkOut || !day.date || day.date >= today) continue;
-        if (day.userId !== liveId && !String(day.userId).startsWith("preview-") && !String(day.userId).startsWith("demo-")) continue;
+        const own = ownId && day.userId === ownId;
+        if (manage && (day.role === "owner" || day.role === "client")) continue;
+        if (!manage && !own) continue;
         const stamp = new Date(day.date + "T23:59:00").toISOString();
         if (day.lunchIn && !day.lunchOut) day.lunchOut = stamp;
         day.checkOut = stamp;
         day.updatedAt = new Date().toISOString();
         this.mirror(day);
-        changed = true;
+        closed.push(day);
       }
     }
-    if (changed) this.saveLocal();
+    if (closed.length) this.saveLocal();
+    for (const day of closed) this.pushDay(day);
   },
 
   ensure() {
@@ -172,8 +177,22 @@ const Attendance = {
   },
 
   isSelfView() {
-    const role = (typeof AppState !== "undefined" && AppState.role ? AppState.role : "").toLowerCase();
-    return attIsEmployee(role);
+    return false;
+  },
+
+  // The owner and the head of design mark every employee, including the head of design.
+  managesFloor() {
+    if (this.isClientWatch()) return false;
+    const role = attRole();
+    return role === "owner" || role === "hod";
+  },
+
+  // A client's team member still checks in their own day. The client account does not.
+  punchesSelf() {
+    if (this.isPreview() || !this.isClientWatch()) return false;
+    if (typeof Session === "undefined") return false;
+    if (Session.isSubUser && Session.isSubUser()) return true;
+    return !!(Session.user && Session.user.teamMember);
   },
 
   // Clients watch the team. They never check in and never appear on the floor.
@@ -199,7 +218,10 @@ const Attendance = {
       const name = Session.display ? Session.display().name : role;
       return { id: "preview-" + role, name, role, email: "" };
     }
-    if (typeof Session !== "undefined" && Session.user && Session.user.roleId !== "client") {
+    const teamMember = typeof Session !== "undefined" && (
+      (Session.isSubUser && Session.isSubUser()) || (Session.user && Session.user.teamMember)
+    );
+    if (typeof Session !== "undefined" && Session.user && (Session.user.roleId !== "client" || teamMember)) {
       return {
         id: Session.user.id,
         name: Session.user.name,
@@ -230,11 +252,21 @@ const Attendance = {
           name: person.name || "Staff",
           role: role || "staff",
           email: person.email || "",
+          departmentId: person.departmentId || "",
         });
+      } else if (person.departmentId && !map.get(person.id).departmentId) {
+        map.get(person.id).departmentId = person.departmentId;
       }
+      if (person.name && map.get(person.id).name === "Staff") map.get(person.id).name = person.name;
     };
     for (const user of (typeof DATA !== "undefined" ? DATA.users : []) || []) {
-      add({ id: user.id, name: user.name, role: user.role || user.roleId, email: user.email || "" });
+      add({
+        id: user.id,
+        name: user.name,
+        role: user.role || user.roleId,
+        email: user.email || "",
+        departmentId: user.departmentId || "",
+      });
     }
     const me = this.self();
     if (me.role !== "owner") add(me);
@@ -419,8 +451,39 @@ const Attendance = {
     });
   },
 
+  // Owner and head of design mark one employee. Nobody checks in their own day.
+  mark(userId, kind) {
+    if (!this.managesFloor()) return;
+    const person = this.roster().find((item) => item.id === userId);
+    if (!person || person.role === "owner" || person.role === "client") return;
+    const day = this.todayRecord(person, kind === "checkIn");
+    if (!day) return;
+    const now = new Date().toISOString();
+    if (kind === "checkIn") {
+      if (day.checkIn) return;
+      day.checkIn = now;
+      if (!day.location) day.location = attRole() === "hod" ? "Marked by head of design" : "Marked by owner";
+    } else if (kind === "lunchIn") {
+      if (!day.checkIn || day.lunchIn || day.checkOut) return;
+      day.lunchIn = now;
+    } else if (kind === "lunchOut") {
+      if (!day.lunchIn || day.lunchOut || day.checkOut) return;
+      day.lunchOut = now;
+    } else if (kind === "checkOut") {
+      if (!day.checkIn || day.checkOut) return;
+      if (day.lunchIn && !day.lunchOut) day.lunchOut = now;
+      day.checkOut = now;
+    } else {
+      return;
+    }
+    this.remember(day);
+    this.paint();
+    const note = { checkIn: "Checked in", lunchIn: "Lunch started", lunchOut: "Back from lunch", checkOut: "Checked out" }[kind];
+    attToast(note);
+  },
+
   async checkIn() {
-    if (this.isClientWatch() || this.isPreview()) return;
+    if (!this.punchesSelf()) return;
     this.ensure();
     const person = this.self();
     const day = this.todayRecord(person, true);
@@ -439,7 +502,7 @@ const Attendance = {
   },
 
   lunchIn() {
-    if (this.isClientWatch() || this.isPreview()) return;
+    if (!this.punchesSelf()) return;
     const day = this.todayRecord(this.self(), false);
     if (!day || !day.checkIn || day.lunchIn || day.checkOut) return;
     day.lunchIn = new Date().toISOString();
@@ -449,7 +512,7 @@ const Attendance = {
   },
 
   lunchOut() {
-    if (this.isClientWatch() || this.isPreview()) return;
+    if (!this.punchesSelf()) return;
     const day = this.todayRecord(this.self(), false);
     if (!day || !day.lunchIn || day.lunchOut || day.checkOut) return;
     day.lunchOut = new Date().toISOString();
@@ -459,7 +522,7 @@ const Attendance = {
   },
 
   checkOut() {
-    if (this.isClientWatch() || this.isPreview()) return;
+    if (!this.punchesSelf()) return;
     const day = this.todayRecord(this.self(), false);
     if (!day || !day.checkIn || day.checkOut) return;
     if (day.lunchIn && !day.lunchOut) {
@@ -475,11 +538,8 @@ const Attendance = {
 
   // Every logout asks once. A person who is still checked in can leave from the same popup.
   shouldAskCheckout() {
-    this.ensure();
-    if (this.isPreview()) return false;
+    if (!this.punchesSelf()) return false;
     const live = typeof Session !== "undefined" ? Session.user : null;
-    const role = String((live && live.roleId) || (typeof AppState !== "undefined" && AppState.role) || "").toLowerCase();
-    if (!attIsEmployee(role)) return false;
     const id = (live && live.id) || this.self().id;
     const day = this.dayBy(id, this.today());
     return !!(day && day.checkIn && !day.checkOut);
@@ -555,12 +615,17 @@ const Attendance = {
 
   async pushDay(day, force) {
     const live = typeof Session !== "undefined" ? Session.user : null;
-    if (!live || live.roleId === "client") return;
-    if (!force && this.isPreview()) return;
-    if (!day || day.userId !== live.id || !this.isUuid(day.userId)) return;
+    if (!live || !day || !this.isUuid(day.userId)) return;
+    const own = this.punchesSelf() && day.userId === live.id;
+    if (!own && live.roleId === "client") return;
+    if (!own && !force && !this.managesFloor()) return;
+    if (!own && (day.role === "owner" || day.role === "client")) return;
     if (typeof API === "undefined" || !API.attendance) return;
     try {
       await API.attendance.saveDay({
+        userId: day.userId,
+        userName: day.userName,
+        role: day.role,
         date: day.date,
         checkIn: day.checkIn,
         lunchIn: day.lunchIn,
@@ -576,11 +641,22 @@ const Attendance = {
   },
 
   async flushLocalDays() {
-    const live = typeof Session !== "undefined" ? Session.user : null;
-    if (!live || !this.isUuid(live.id) || live.roleId === "owner" || live.roleId === "client") return;
-    const mine = (this.store.days && this.store.days[live.id]) || {};
-    for (const day of Object.values(mine)) {
-      if (day && day.checkIn && day.userId === live.id) await this.pushDay(day, true);
+    if (this.punchesSelf()) {
+      const live = typeof Session !== "undefined" ? Session.user : null;
+      const mine = (live && this.store.days && this.store.days[live.id]) || {};
+      for (const day of Object.values(mine)) {
+        if (day && day.checkIn && day.userId === live.id) await this.pushDay(day, true);
+      }
+      return;
+    }
+    if (!this.managesFloor()) return;
+    const days = this.store?.days || {};
+    for (const byDate of Object.values(days)) {
+      for (const day of Object.values(byDate)) {
+        if (day && day.checkIn && this.isUuid(day.userId) && day.role !== "owner" && day.role !== "client") {
+          await this.pushDay(day, true);
+        }
+      }
     }
   },
 
@@ -806,7 +882,7 @@ const Attendance = {
   },
 
   setLeaveStatus(id, status) {
-    if (this.isSelfView() || this.isClientWatch()) return;
+    if (attRole() !== "owner" || this.isPreview() || this.isClientWatch()) return;
     const leave = this.store.leaves.find((item) => item.id === id);
     if (!leave) return;
     leave.status = status;
@@ -1080,10 +1156,10 @@ const Attendance = {
       <div id="attRoot">
         ${this.htmlHeader(selfView, clientView)}
         ${this.htmlBanner()}
-        ${selfView && !this.isPreview() ? this.htmlPunch(day) : ""}
-        ${sheet === "today" ? this.htmlTeam(me) : ""}
+        ${this.punchesSelf() ? this.htmlPunch(day) : ""}
+        ${(attRole() === "owner" || attRole() === "hod" || sheet === "today") ? this.htmlTeam() : ""}
         ${sheet === "leave" ? this.htmlLeave(selfView) : ""}
-        ${sheet === "holidays" ? this.htmlHolidays(selfView || clientView) : ""}
+        ${sheet === "holidays" ? this.htmlHolidays(attRole() !== "owner" || this.isPreview()) : ""}
         ${sheet === "history" ? this.htmlHistory(selfView) : ""}
         ${sheet === "history" && !selfView ? this.htmlHours() : ""}
       </div>`;
@@ -1091,11 +1167,11 @@ const Attendance = {
   },
 
   htmlHeader(selfView, clientView) {
-    const sub = clientView
+    const sub = this.punchesSelf()
+      ? "Check in here. Today still shows who is in at the studio."
+      : clientView
       ? "See who is in. Use Section to open holidays or history."
-      : selfView
-      ? "Check in here. Use Section for your log, leave, and holidays."
-      : "One section at a time. Use Section to switch.";
+      : "Every employee is listed. Check someone in, then check that same person out.";
     const current = this.activeSheet(selfView, clientView);
     return `
       <div class="page-header">
@@ -1113,10 +1189,11 @@ const Attendance = {
   htmlBanner() {
     const bits = [];
     if (this.isPreview() && this.isClientWatch()) {
-      bits.push(`<div class="att-note">This is the client attendance screen. A client sees the studio team and does not check in.</div>`);
-    } else if (this.isPreview() && this.isSelfView()) {
-      const role = attEsc(AppState.role);
-      bits.push(`<div class="att-note">This is only a preview of the ${role} screen. Check in from that person's own login. The owner then sees that person, not this preview.</div>`);
+      bits.push(`<div class="att-note">This is the client attendance screen. A client sees who is checked in and checked out, and does not mark the day.</div>`);
+    } else if (this.isPreview() && (attRole() === "owner" || attRole() === "hod")) {
+      bits.push(`<div class="att-note">This is a preview. Check people in from the owner or head of design login.</div>`);
+    } else if (this.isPreview()) {
+      bits.push(`<div class="att-note">This login does not check in. The owner or head of design marks the team.</div>`);
     }
     if (this._offline) {
       bits.push(`<div class="att-note">Showing this device's copy. It will sync when the server accepts attendance.</div>`);
@@ -1187,9 +1264,46 @@ const Attendance = {
       </section>`;
   },
 
-  htmlTeam(me) {
+  deptName(person) {
+    const id = person?.departmentId || "";
+    if (id && typeof getDepartment === "function") {
+      const dept = getDepartment(id);
+      if (dept?.name) return dept.name;
+    }
+    if (typeof Session !== "undefined" && Session.departmentForRole) {
+      const dept = Session.departmentForRole(person?.role);
+      if (dept?.name) return dept.name;
+    }
+    const role = String(person?.role || "");
+    return role ? role.charAt(0).toUpperCase() + role.slice(1) : "Team";
+  },
+
+  htmlPersonActions(person, day) {
+    if (!this.managesFloor()) return "";
+    if (!person || person.role === "owner" || person.role === "client") return "";
+    const id = attEsc(person.id);
+    const started = !!day?.checkIn;
+    const closed = !!day?.checkOut;
+    const inTime = started ? `<div class="att-muted">${this.fmtClock(day.checkIn)}</div>` : "";
+    const outTime = closed ? `<div class="att-muted">${this.fmtClock(day.checkOut)}</div>` : "";
+    return `
+      <td>
+        <div class="att-sheet-actions">
+          <button type="button" class="btn btn-sm btn-primary" ${started ? "disabled" : ""} onclick="Attendance.mark('${id}','checkIn')">Check in</button>
+          ${inTime}
+        </div>
+      </td>
+      <td>
+        <div class="att-sheet-actions">
+          <button type="button" class="btn btn-sm btn-danger" ${!started || closed ? "disabled" : ""} onclick="Attendance.mark('${id}','checkOut')">Check out</button>
+          ${outTime}
+        </div>
+      </td>`;
+  },
+
+  htmlTeam() {
     const today = this.today();
-    const others = this.roster().filter((person) => person.id !== me.id);
+    const others = this.roster();
     const counts = { in: 0, lunch: 0, out: 0, off: 0 };
     const bucket = (person) => {
       const key = this.statusOf(this.dayBy(person.id, today), today).key;
@@ -1200,33 +1314,19 @@ const Attendance = {
     }
     const floor = this.floorFilter || "all";
     const shown = others.filter((person) => floor === "all" || bucket(person) === floor);
-    const showLocation = !this.isClientWatch();
-    const cards = shown.map((person) => {
+    const rows = shown.map((person) => {
       const day = this.dayBy(person.id, today);
       const status = this.statusOf(day, today);
-      const preview = String(person.id).startsWith("preview-") ? " · Preview" : "";
-      const bits = [];
-      if (day?.checkIn) bits.push("In " + this.fmtClock(day.checkIn));
-      if (day?.lunchIn) bits.push("Lunch " + this.fmtClock(day.lunchIn) + (day.lunchOut ? "–" + this.fmtClock(day.lunchOut) : ""));
-      if (day?.checkOut) bits.push("Out " + this.fmtClock(day.checkOut));
-      const userId = attEsc(person.id);
-      const location = showLocation && day?.location && day.location !== "Finding location…" ? day.location : "";
+      const name = this.isClientWatch() ? this.shownName(person.id, person.name) : (person.name || "Staff");
+      const actions = this.htmlPersonActions(person, day);
+      const times = actions || `<td>${day?.checkIn ? this.fmtClock(day.checkIn) : "—"}</td><td>${day?.checkOut ? this.fmtClock(day.checkOut) : "—"}</td>`;
       return `
-        <article class="att-person">
-          <div class="att-person-top">
-            <div>
-              <div class="att-person-name">${attEsc(this.shownName(person.id, person.name))}</div>
-              <div class="att-person-role">${attEsc(person.role)}${preview}</div>
-            </div>
-            <span class="att-status is-${status.key}">${attEsc(status.label)}</span>
-          </div>
-          <div class="att-person-times">
-            <div><span>Work</span><b data-att-work="${userId}" data-att-date="${attEsc(today)}">${this.fmtDur(this.workMs(day, Date.now()), false)}</b></div>
-            <div><span>Break</span><b data-att-break="${userId}" data-att-date="${attEsc(today)}">${this.fmtDur(this.breakMs(day, Date.now()), false)}</b></div>
-          </div>
-          <div class="att-person-meta">${bits.length ? attEsc(bits.join(" · ")) : "No punch today"}</div>
-          ${location ? `<div class="att-person-loc">${attEsc(location)}</div>` : ""}
-        </article>`;
+        <tr>
+          <td><div class="att-person-name">${attEsc(name)}</div></td>
+          <td>${attEsc(this.deptName(person))}</td>
+          <td><span class="att-status is-${status.key}">${attEsc(status.label)}</span></td>
+          ${times}
+        </tr>`;
     }).join("");
     const floorOptions = [
       ["all", `Everyone (${others.length})`],
@@ -1243,7 +1343,7 @@ const Attendance = {
         <div class="att-section-head">
           <div>
             <h2>Today</h2>
-            <div class="att-section-sub">Who is in, at lunch, or out. Each person checks in on their own screen.</div>
+            <div class="att-section-sub">${this.isClientWatch() ? "Who is checked in and checked out." : "Every employee is listed with their department. Check in, then check out the same person."}</div>
           </div>
           ${this.htmlFilter("Status", floor, "Attendance.setFloor(this.value)", floorOptions)}
         </div>
@@ -1253,7 +1353,10 @@ const Attendance = {
           <div><b>${counts.out}</b><span>Checked out</span></div>
           <div><b>${counts.off}</b><span>Not in</span></div>
         </div>
-        ${cards ? `<div class="att-people">${cards}</div>` : `<div class="empty">${empty}</div>`}
+        ${rows ? `<div class="att-table-wrap"><table class="table no-stack att-sheet">
+          <thead><tr><th>Employee</th><th>Department</th><th>Status</th><th>Check in</th><th>Check out</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>` : `<div class="empty">${empty}</div>`}
       </section>`;
   },
 
@@ -1278,7 +1381,8 @@ const Attendance = {
       : rows.filter((leave) => leave.status === tab);
     const body = visible.length ? visible.map((leave) => {
       const actions = [];
-      if (!selfView && (leave.status === "submitted" || leave.status === "pending")) {
+      const canDecide = attRole() === "owner" && !this.isPreview() && !this.isClientWatch();
+      if (canDecide && (leave.status === "submitted" || leave.status === "pending")) {
         actions.push(`<button type="button" class="btn btn-sm btn-primary" onclick="Attendance.setLeaveStatus('${attEsc(leave.id)}','approved')">Approve</button>`);
         actions.push(`<button type="button" class="btn btn-sm btn-danger" onclick="Attendance.setLeaveStatus('${attEsc(leave.id)}','rejected')">Reject</button>`);
       }
@@ -1313,7 +1417,7 @@ const Attendance = {
         <div class="att-section-head">
           <div>
             <h2>Leave</h2>
-            <div class="att-section-sub">${selfView ? "Your requests. Apply when you need time off." : "Approve or reject a request from the list."}</div>
+            <div class="att-section-sub">${attRole() === "owner" && !this.isPreview() ? "Approve or reject a request from the list." : "Leave requests from the team."}</div>
           </div>
           <div class="att-filters">
             ${this.htmlFilter("Status", this.leaveTab, "Attendance.setLeaveTab(this.value)", leaveOptions)}

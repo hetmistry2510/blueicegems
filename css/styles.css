@@ -5445,6 +5445,11 @@ body.dark-bg .notif-footer {
 .att-person-times span { display: block; font-size: 11px; color: var(--color-text-muted); }
 .att-person-times b { font-size: 16px; }
 .att-person-meta, .att-person-loc { margin-top: 8px; }
+.att-person-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.att-person-actions .btn { flex: 1 1 auto; }
+.att-sheet-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.att-sheet-actions .btn { min-width: 96px; }
+.att-sheet td { vertical-align: middle; }
 .att-upcoming { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
 .att-up { border-radius: 12px; padding: 14px 16px; }
 .att-up.approved { background: #e7f8f2; }

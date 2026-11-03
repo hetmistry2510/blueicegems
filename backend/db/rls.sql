@@ -13,6 +13,15 @@ language sql stable security definer as $$
   );
 $$;
 
+-- Helper: is the current user the head of design?
+create or replace function public.is_hod() returns boolean
+language sql stable security definer as $$
+  select coalesce(
+    (select role_id = 'hod' from public.profiles where id = auth.uid()),
+    false
+  );
+$$;
+
 -- Helper: does the current user have a specific permission?
 create or replace function public.has_permission(perm text) returns boolean
 language sql stable security definer as $$
@@ -411,8 +420,9 @@ create policy automations_owner on public.automation_rules for all
   using (public.is_owner()) with check (public.is_owner());
 
 -- =====================================================================
--- ATTENDANCE - owner and clients see the floor; staff see themselves.
--- Clients do not check in, and they cannot read leave requests.
+-- ATTENDANCE - owner and head of design mark the floor.
+-- Clients see the floor. Employees do not write their own day.
+-- Clients cannot read leave requests.
 -- =====================================================================
 alter table public.attendance_days  enable row level security;
 alter table public.leave_requests   enable row level security;
@@ -420,19 +430,32 @@ alter table public.company_holidays enable row level security;
 
 drop policy if exists attendance_days_read on public.attendance_days;
 create policy attendance_days_read on public.attendance_days for select
-  using (public.is_owner() or public.is_client_user() or user_id = auth.uid());
+  using (public.is_owner() or public.is_hod() or public.is_client_user() or user_id = auth.uid());
 
 drop policy if exists attendance_days_write on public.attendance_days;
 create policy attendance_days_write on public.attendance_days for insert
-  with check (user_id = auth.uid());
+  with check (
+    public.is_owner()
+    or public.is_hod()
+    or (public.is_client_user() and user_id = auth.uid())
+  );
 
 drop policy if exists attendance_days_update on public.attendance_days;
 create policy attendance_days_update on public.attendance_days for update
-  using (user_id = auth.uid()) with check (user_id = auth.uid());
+  using (
+    public.is_owner()
+    or public.is_hod()
+    or (public.is_client_user() and user_id = auth.uid())
+  )
+  with check (
+    public.is_owner()
+    or public.is_hod()
+    or (public.is_client_user() and user_id = auth.uid())
+  );
 
 drop policy if exists leave_read on public.leave_requests;
 create policy leave_read on public.leave_requests for select
-  using (public.is_owner() or user_id = auth.uid());
+  using (public.is_owner() or public.is_hod() or user_id = auth.uid());
 
 drop policy if exists leave_insert on public.leave_requests;
 create policy leave_insert on public.leave_requests for insert

@@ -314,7 +314,7 @@ const API = {
     },
   },
 
-  // ----- Attendance (owner, designer, production) -----
+  // ----- Attendance (owner and head of design check the team in) -----
   attendance: {
     bundle:        ()           => get("/api/attendance"),
     saveDay:       (data)       => put("/api/attendance/day", data),
