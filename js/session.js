@@ -114,8 +114,7 @@ const Session = {
   clientId() {
     if (Session.subUser) return Session.subUser._clientId;
     if (Session.user?.clientId) return Session.user.clientId;
-    // Demo: prefer Indi Jewels (CL-001), else first client
-    const cl = (DATA.clients || []).find(c => c.code === "CL-001") || (DATA.clients || [])[0];
+    const cl = (DATA.clients || [])[0];
     return cl?.id || null;
   },
 

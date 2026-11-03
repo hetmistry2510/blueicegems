@@ -5,7 +5,14 @@
 const NAV_INTERNAL = [
   { section: "Workspace", items: [
   { id: "dashboard", label: "Dashboard", icon: "🏠" },
-  { id: "attendance", label: "Attendance", icon: "🕒" },
+  { id: "attendance", label: "Attendance", icon: "🕒", count: () => {
+      try {
+        if ((AppState.role || "") !== "owner") return null;
+        if (typeof Attendance === "undefined" || !Attendance.openLeaveCount) return null;
+        const open = Attendance.openLeaveCount();
+        return open > 0 ? open : null;
+      } catch (e) { return null; }
+    } },
   { id: "kanban", label: "Boards", icon: "📋" },
   { id: "calendar", label: "Calendar", icon: "📅" },
     
@@ -48,6 +55,7 @@ const NAV_INTERNAL = [
 const NAV_CLIENT = [
   { section: "Order Boards", items: [
     { id: "dashboard", label: "Dashboard", icon: "🏠" },
+    { id: "attendance", label: "Team Attendance", icon: "🕒" },
     { id: "client-boards", label: "My Boards", icon: "📦" },
     { id: "calendar", label: "Calendar", icon: "📅" },
     { id: "client-mytasks", label: "My Tasks", icon: "✅" },
@@ -59,12 +67,12 @@ const NAV_CLIENT = [
 ];
 // Default users per role
 const DEFAULT_USERS = {
-  owner: { name: "Aarav Mehta", role: "Owner", initials: "AM", color: "#1e2a5e" },
-  sales: { name: "Priya Shah", role: "Sales", initials: "PS", color: "#b46b00" },
-  hod:   { name: "Neha Kapoor", role: "Head of Design", initials: "NK", color: "#6d28d9" },
-  designer: { name: "Riya Patel", role: "Designer", initials: "RP", color: "#117a4d" },
-  production: { name: "Vikram Verma", role: "Production", initials: "VV", color: "#b45309" },
-  client: { name: "Rakesh Indi", role: "Client · Indi Jewels", initials: "RI", color: "#c9a86c" },
+  owner: { name: "Owner", role: "Owner", initials: "OW", color: "#1e2a5e" },
+  sales: { name: "Sales", role: "Sales", initials: "SA", color: "#b46b00" },
+  hod:   { name: "Head of Design", role: "Head of Design", initials: "HD", color: "#6d28d9" },
+  designer: { name: "Designer", role: "Designer", initials: "DS", color: "#117a4d" },
+  production: { name: "Production", role: "Production", initials: "PR", color: "#b45309" },
+  client: { name: "Client", role: "Client", initials: "CL", color: "#c9a86c" },
 };
 
 const AppState = {
@@ -164,6 +172,7 @@ const AppState = {
     const nav = (this.role === "client") ? NAV_CLIENT : NAV_INTERNAL;
     const html = nav.map(section => {
       const items = (section.items || [])
+        .filter(item => !item.onlyFor || item.onlyFor.includes(this.role))
         .filter(item => !item.ownerOnly || this.role === "owner")
         .filter(item => !item.hideFor || !item.hideFor.includes(this.role))
         .filter(item => !item.primaryOnly || !(typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser()))

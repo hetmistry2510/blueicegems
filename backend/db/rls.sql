@@ -409,3 +409,47 @@ create policy audit_insert on public.audit_log for insert with check (actor_id =
 drop policy if exists automations_owner on public.automation_rules;
 create policy automations_owner on public.automation_rules for all
   using (public.is_owner()) with check (public.is_owner());
+
+-- =====================================================================
+-- ATTENDANCE - owner and clients see the floor; staff see themselves.
+-- Clients do not check in, and they cannot read leave requests.
+-- =====================================================================
+alter table public.attendance_days  enable row level security;
+alter table public.leave_requests   enable row level security;
+alter table public.company_holidays enable row level security;
+
+drop policy if exists attendance_days_read on public.attendance_days;
+create policy attendance_days_read on public.attendance_days for select
+  using (public.is_owner() or public.is_client_user() or user_id = auth.uid());
+
+drop policy if exists attendance_days_write on public.attendance_days;
+create policy attendance_days_write on public.attendance_days for insert
+  with check (user_id = auth.uid());
+
+drop policy if exists attendance_days_update on public.attendance_days;
+create policy attendance_days_update on public.attendance_days for update
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists leave_read on public.leave_requests;
+create policy leave_read on public.leave_requests for select
+  using (public.is_owner() or user_id = auth.uid());
+
+drop policy if exists leave_insert on public.leave_requests;
+create policy leave_insert on public.leave_requests for insert
+  with check (user_id = auth.uid());
+
+drop policy if exists leave_update on public.leave_requests;
+create policy leave_update on public.leave_requests for update
+  using (public.is_owner()) with check (public.is_owner());
+
+drop policy if exists leave_delete on public.leave_requests;
+create policy leave_delete on public.leave_requests for delete
+  using (public.is_owner() or user_id = auth.uid());
+
+drop policy if exists holidays_read on public.company_holidays;
+create policy holidays_read on public.company_holidays for select
+  using (auth.uid() is not null);
+
+drop policy if exists holidays_write on public.company_holidays;
+create policy holidays_write on public.company_holidays for all
+  using (public.is_owner()) with check (public.is_owner());

@@ -293,29 +293,6 @@ const Auth = {
       Session.subUser = null;
       Auth._clearMember();
     }
-    const today = new Date().toISOString().slice(0,10);
-
-if (!DATA.attendance) DATA.attendance = [];
-
-const alreadyMarked = DATA.attendance.find(a =>
-  a.userId === me.id &&
-  a.date === today
-);
-
-if (!alreadyMarked) {
-  DATA.attendance.push({
-    userId: me.id,
-    userName: me.name,
-    role: me.roleId,
-    date: today,
-    inTime: new Date().toLocaleTimeString(),
-    outTime: null,
-    workedHours: 0,
-    status: "Present"
-  });
-
-  console.log("Attendance Added", DATA.attendance);
-}
     Auth.hideLogin();
     if (opts.skipEnter) {
       AppState.updateUserChip?.();
@@ -379,50 +356,20 @@ if (!alreadyMarked) {
     }
   },
 
-  async signOut() {
+  async signOut(skipAsk) {
+    if (!skipAsk && typeof Attendance !== "undefined" && Attendance.openLogoutAsk) {
+      Attendance.openLogoutAsk();
+      return;
+    }
     try { await Auth.supabase?.auth.signOut(); } catch {}
     Auth._clearStaff();
     Auth._clearMember();
-    const today = new Date().toISOString().slice(0,10);
-
-const record = DATA.attendance.find(a =>
-  a.userId === Session.user?.id &&
-  a.date === today
-);
-
-if (record) {
-
-  record.outTime = new Date().toLocaleTimeString();
-
-  const start = new Date(`${today} ${record.inTime}`);
-  const end = new Date(`${today} ${record.outTime}`);
-
-  record.workedHours =
-    ((end - start) / 3600000).toFixed(2);
-
-}
     Session.user = null;
     Session.subUser = null;
     Auth.showLogin();
   },
 
   demoMode() {
-    const today = new Date().toISOString().slice(0,10);
-
-const record = DATA.attendance.find(a =>
-  a.userId === Session.user?.id &&
-  a.date === today
-);
-
-if(record){
-  record.outTime = new Date().toLocaleTimeString();
-
-  const start = new Date(`${today} ${record.inTime}`);
-  const end = new Date(`${today} ${record.outTime}`);
-
-  record.workedHours =
-    ((end - start) / 3600000).toFixed(2);
-}
     Session.user = null;
     Session.subUser = null;
     Auth.hideLogin();

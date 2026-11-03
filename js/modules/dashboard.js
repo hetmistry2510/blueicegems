@@ -735,7 +735,7 @@ const Dashboard = {
   renderOwner() {
     const c = DATA.computed || {};
 
-    const userName = (Session?.user?.name || "Aarav").split(" ")[0];
+    const userName = (Session?.user?.name || "").split(" ")[0];
     const revenue = mtdRevenue();
     const activeDesigners = (DATA.users || []).filter(u => u.role === "designer" || u.roleId === "designer");
 
@@ -814,7 +814,7 @@ const Dashboard = {
     const html = `
       <div class="page-header">
         <div>
-          <h1 class="page-title">Good morning, ${esc(userName)} 👋</h1>
+          <h1 class="page-title">Good morning${userName ? ", " + esc(userName) : ""} 👋</h1>
           <div class="page-sub">Here's your business at a glance  -  ${esc(todayLabel())}</div>
         </div>
         <div class="page-actions">

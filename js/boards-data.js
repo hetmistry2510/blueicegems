@@ -16,7 +16,7 @@ DATA.boards = [
     archived: false,
     visibility: "internal", // private, internal, public (client-visible)
     createdAt: "2024-01-15",
-    members: ["u1","u2","u3","u4","u5","u6","u7","u8"],
+    members: [],
     columns: [
       { id: "new",       name: "New Design",         color: "#6b7280", wipLimit: null },
       { id: "sales",     name: "Sales Approval",     color: "#b46b00", wipLimit: null },
@@ -45,7 +45,7 @@ DATA.boards = [
     // ProjectsView.render (hides it from the boards list) and
     // BoardView.render (blocks direct navigation as a defensive backstop).
     visibleToRoles: ["owner", "sales", "hod", "production"],
-    members: ["u1","u2","u4"],
+    members: [],
     columns: [
       { id: "order_confirmed", name: "Order Confirmed", color: "#16a34a", wipLimit: null },
       { id: "queue",     name: "Queue",        color: "#6b7280", wipLimit: null },
@@ -69,7 +69,7 @@ DATA.boards = [
     archived: false,
     visibility: "internal",
     createdAt: "2024-06-10",
-    members: ["u1","u2","u3"],
+    members: [],
     columns: [
       { id: "ideas",      name: "Ideas",         color: "#6b7280", wipLimit: null },
       { id: "planning",   name: "Planning",      color: "#1a5fb4", wipLimit: null },
@@ -89,7 +89,7 @@ DATA.boards = [
     archived: false,
     visibility: "internal",
     createdAt: "2024-09-01",
-    members: ["u1","u2","u3"],
+    members: [],
     columns: [
       { id: "upcoming",  name: "Upcoming",   color: "#6b7280" },
       { id: "preparing", name: "Preparing",  color: "#b46b00" },
@@ -108,7 +108,7 @@ DATA.boards = [
     archived: false,
     visibility: "internal",
     createdAt: "2024-11-05",
-    members: ["u1","u2","u7"],
+    members: [],
     columns: [
       { id: "intake",    name: "Intake",        color: "#6b7280" },
       { id: "diagnosis", name: "Diagnosis",     color: "#1a5fb4" },
@@ -128,7 +128,7 @@ DATA.boards = [
     visibility: "internal",
     visibleToRoles: ["designer", "hod", "owner"],
     createdAt: "2025-02-01",
-    members: ["u4","u5","u6","u7","u8"], // HOD + designers
+    members: [], // HOD + designers
     columns: [
       { id: "new_design_request",   name: "🆕 New Design Request",   color: "#6b7280", wipLimit: null },
       { id: "design_revision",      name: "🔄 Design Revision",      color: "#a855f7", wipLimit: null },
@@ -162,7 +162,7 @@ function _ensureDesignerBoardExists() {
       starred: true, archived: false, visibility: "internal",
       visibleToRoles: ["designer", "hod", "owner"],
     createdAt: "2025-02-01",
-      members: ["u4","u5","u6","u7","u8"],
+      members: [],
       columns: [
         { id: "new_design_request",    name: "🆕 New Design Request",    color: "#6b7280", wipLimit: null },
         { id: "design_revision",       name: "🔄 Design Revision",       color: "#a855f7", wipLimit: null },
@@ -418,7 +418,7 @@ function _ensureProductionFloorBoardExists() {
       starred: true, archived: false, visibility: "internal",
       createdAt: "2024-03-20",
       visibleToRoles: ["owner", "sales", "hod", "production"],
-      members: ["u1","u2","u4"],
+      members: [],
       columns: [
         { id: "order_confirmed", name: "Order Confirmed", color: "#16a34a", wipLimit: null },
         { id: "queue",     name: "Queue",        color: "#6b7280", wipLimit: null },
@@ -1201,242 +1201,14 @@ function notifyClientOfCardPhaseChange(card, board, newColumn) {
   persistNotifications();
 }
 
-// --- 2. Attach existing cards to b1 ---
-DATA.cards.forEach(c => { c.boardId = "b1"; });
-
-// --- 3. Add cards on other boards ---
-// Add some attachments, checklists, watchers to existing cards (Trello-style enhancements)
+// New work is created in the app. Nothing is preloaded.
 DATA.cards.forEach(c => {
+  if (!c.boardId && DATA.boards[0]) c.boardId = DATA.boards[0].id;
   c.attachments = c.attachments || [];
   c.checklists = c.checklists || [];
   c.watchers = c.watchers || [...(c.assignees || [])];
-  c.archived = false;
+  if (c.archived == null) c.archived = false;
 });
-
-// Enrich a few existing cards with Trello-rich data
-DATA.cards.find(c => c.id === "DES-105").checklists = [
-  { id: "ck1", name: "Design Steps", items: [
-    { text: "Initial sketches", done: true },
-    { text: "CAD model", done: true },
-    { text: "Pendant pattern refinement", done: true },
-    { text: "Final renders", done: false },
-    { text: "Client preview", done: false },
-  ]},
-];
-DATA.cards.find(c => c.id === "DES-105").attachments = [
-  { name: "choker-sketch-v1.pdf", type: "pdf", size: "1.2 MB" },
-  { name: "reference-polki.jpg", type: "image", size: "640 KB" },
-  { name: "cad-v3.stl", type: "file", size: "8.4 MB" },
-];
-
-DATA.cards.find(c => c.id === "DES-101").checklists = [
-  { id: "ck1", name: "Pre-Design", items: [
-    { text: "Client consultation call", done: true },
-    { text: "Reference images collected", done: true },
-    { text: "Budget confirmed", done: true },
-  ]},
-];
-
-// New cards for board b2 (Production Floor)
-const productionCards = [
-  { id: "PRD-201", boardId: "b2", title: "Indi Bridal Necklace - CAD",
-    clientId: "c1", clientName: "Indi Jewels", status: "cad",
-    priority: "high", metal: "yellow", icon: "📿",
-    labels: ["Bridal", "Necklace"], assignees: ["u6"],
-    budget: 0, dueDate: "2026-06-10", createdAt: "2026-05-08",
-    description: "Production phase: CAD model preparation for Indi Bridal Necklace.",
-    diamondType: "Polki", gemstone: "Emerald", size: "Standard", estimateHrs: 8,
-    comments: [], activity: [], attachments: [], checklists: [],
-    archived: false, watchers: ["u6","u4"],
-  },
-  { id: "PRD-202", boardId: "b2", title: "Heritage Polki Set - Casting",
-    clientId: "c4", clientName: "Heritage Jewellers", status: "casting",
-    priority: "urgent", metal: "yellow", icon: "📿",
-    labels: ["Bridal", "Casting"], assignees: ["u8"],
-    budget: 0, dueDate: "2026-05-25", createdAt: "2026-04-30",
-    description: "Casting phase for Heritage polki set.",
-    diamondType: "Polki", gemstone: "Pearl, Ruby", size: "Standard", estimateHrs: 12,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u8"],
-  },
-  { id: "PRD-203", boardId: "b2", title: "Tennis Bracelet - Setting",
-    clientId: "c7", clientName: "Royal Gold House", status: "setting",
-    priority: "medium", metal: "white", icon: "💎",
-    labels: ["Bracelet"], assignees: ["u7"],
-    budget: 0, dueDate: "2026-05-22", createdAt: "2026-05-01",
-    description: "Stone setting for diamond tennis bracelet, 42 stones.",
-    diamondType: "Lab-grown", gemstone: "None", size: "7\"", estimateHrs: 6,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u7"],
-  },
-  { id: "PRD-204", boardId: "b2", title: "Anniversary Pendant - Polishing",
-    clientId: "c1", clientName: "Indi Jewels", status: "polishing",
-    priority: "medium", metal: "white", icon: "📍",
-    labels: ["Pendant"], assignees: ["u5"],
-    budget: 0, dueDate: "2026-05-20", createdAt: "2026-05-05",
-    description: "Final polish on heart-shape solitaire pendant.",
-    diamondType: "Lab-grown", gemstone: "None", size: "Standard", estimateHrs: 2,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u5"],
-  },
-  { id: "PRD-205", boardId: "b2", title: "Bangle Pair - QC",
-    clientId: "c4", clientName: "Heritage Jewellers", status: "qc",
-    priority: "low", metal: "yellow", icon: "💎",
-    labels: ["Bracelet"], assignees: ["u4"],
-    budget: 0, dueDate: "2026-05-18", createdAt: "2026-05-08",
-    description: "Final quality inspection for 22k bangle pair.",
-    diamondType: "None", gemstone: "None", size: "2.6\"", estimateHrs: 1,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u4"],
-  },
-  { id: "PRD-206", boardId: "b2", title: "Cluster Ring - Ready",
-    clientId: "c3", clientName: "Pearl & Stone Co.", status: "ready",
-    priority: "low", metal: "white", icon: "💍",
-    labels: ["Ring"], assignees: ["u5"],
-    budget: 0, dueDate: "2026-05-15", createdAt: "2026-05-05",
-    description: "Cluster ring ready for shipping.",
-    diamondType: "Lab-grown", gemstone: "None", size: "US 6", estimateHrs: 0,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u5"],
-  },
-];
-
-// Cards for b3 (Marketing)
-const marketingCards = [
-  { id: "MKT-301", boardId: "b3", title: "Diwali 2026 Photoshoot",
-    clientId: null, clientName: "Internal", status: "production",
-    priority: "high", metal: "yellow", icon: "📸",
-    labels: ["Photoshoot", "Campaign"], assignees: ["u2", "u3"],
-    budget: 0, dueDate: "2026-08-15", createdAt: "2026-05-01",
-    description: "Bridal collection photoshoot for Diwali season campaign. Model + venue + creative direction.",
-    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 40,
-    comments: [], activity: [], attachments: [], checklists: [
-      { id: "ck1", name: "Pre-production", items: [
-        { text: "Book photographer", done: true },
-        { text: "Confirm models (2)", done: true },
-        { text: "Source jewelry pieces (15)", done: false },
-        { text: "Venue scouting", done: false },
-      ]},
-    ], archived: false, watchers: ["u1","u2","u3"],
-  },
-  { id: "MKT-302", boardId: "b3", title: "Instagram Reel - Polki Story",
-    clientId: null, clientName: "Internal", status: "review",
-    priority: "medium", metal: "yellow", icon: "🎬",
-    labels: ["Social", "Reel"], assignees: ["u2"],
-    budget: 0, dueDate: "2026-05-22", createdAt: "2026-05-10",
-    description: "30-second reel showing the polki crafting process.",
-    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 8,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u2"],
-  },
-  { id: "MKT-303", boardId: "b3", title: "Q3 Email Newsletter",
-    clientId: null, clientName: "Internal", status: "planning",
-    priority: "medium", metal: "yellow", icon: "📧",
-    labels: ["Email"], assignees: ["u3"],
-    budget: 0, dueDate: "2026-07-01", createdAt: "2026-05-12",
-    description: "Monsoon collection newsletter to ~2500 subscribers.",
-    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 6,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u3"],
-  },
-  { id: "MKT-304", boardId: "b3", title: "Wedding Show Banner Ad",
-    clientId: null, clientName: "Internal", status: "live",
-    priority: "low", metal: "yellow", icon: "🖼",
-    labels: ["Print"], assignees: ["u2"],
-    budget: 0, dueDate: "2026-04-15", createdAt: "2026-04-01",
-    description: "Banner for Mumbai Wedding Expo 2026.",
-    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 4,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u2"],
-  },
-  { id: "MKT-305", boardId: "b3", title: "Influencer Collab Plan",
-    clientId: null, clientName: "Internal", status: "ideas",
-    priority: "low", metal: "yellow", icon: "💡",
-    labels: ["Strategy"], assignees: [],
-    budget: 0, dueDate: "2026-06-30", createdAt: "2026-05-14",
-    description: "Identify 5 jewelry influencers for collaboration.",
-    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 0,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u1"],
-  },
-];
-
-// Cards for b4 (Trade Shows)
-const eventCards = [
-  { id: "EVT-401", boardId: "b4", title: "IIJS Mumbai 2026",
-    clientId: null, clientName: "Internal", status: "preparing",
-    priority: "urgent", metal: "yellow", icon: "🎪",
-    labels: ["Exhibition"], assignees: ["u1", "u2", "u3"],
-    budget: 0, dueDate: "2026-08-04", createdAt: "2026-03-01",
-    description: "India International Jewellery Show - premium booth, full collection.",
-    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 80,
-    comments: [], activity: [], attachments: [], checklists: [
-      { id: "ck1", name: "Logistics", items: [
-        { text: "Booth design approved", done: true },
-        { text: "Hotel bookings", done: true },
-        { text: "Shipping crates ordered", done: false },
-        { text: "Staff scheduling", done: false },
-        { text: "Marketing materials printed", done: false },
-      ]},
-    ], archived: false, watchers: ["u1","u2","u3"],
-  },
-  { id: "EVT-402", boardId: "b4", title: "Surat Diamond Bourse 2026",
-    clientId: null, clientName: "Internal", status: "upcoming",
-    priority: "high", metal: "yellow", icon: "💎",
-    labels: ["Exhibition"], assignees: ["u1"],
-    budget: 0, dueDate: "2026-10-15", createdAt: "2026-04-20",
-    description: "Diamond-focused trade show in Surat.",
-    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 0,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u1"],
-  },
-  { id: "EVT-403", boardId: "b4", title: "Mumbai Wedding Expo (Live)",
-    clientId: null, clientName: "Internal", status: "active",
-    priority: "high", metal: "yellow", icon: "💐",
-    labels: ["Wedding"], assignees: ["u2", "u3"],
-    budget: 0, dueDate: "2026-05-18", createdAt: "2026-05-01",
-    description: "3-day wedding showcase. 200+ leads expected.",
-    diamondType: "-", gemstone: "-", size: "-", estimateHrs: 24,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u2","u3"],
-  },
-];
-
-// Cards for b5 (Repairs)
-const repairCards = [
-  { id: "RPR-501", boardId: "b5", title: "Resize gold ring",
-    clientId: "c2", clientName: "Tanvi Boutique", status: "repair",
-    priority: "medium", metal: "yellow", icon: "💍",
-    labels: ["Resize"], assignees: ["u7"],
-    budget: 2500, dueDate: "2026-05-22", createdAt: "2026-05-12",
-    description: "Resize yellow gold ring from US 7 to US 6.",
-    diamondType: "Lab-grown", gemstone: "None", size: "US 6", estimateHrs: 1,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u7"],
-  },
-  { id: "RPR-502", boardId: "b5", title: "Polish heirloom necklace",
-    clientId: "c4", clientName: "Heritage Jewellers", status: "intake",
-    priority: "low", metal: "yellow", icon: "📿",
-    labels: ["Polish"], assignees: [],
-    budget: 1500, dueDate: "2026-05-30", createdAt: "2026-05-14",
-    description: "Antique necklace requiring careful polish + light restoration.",
-    diamondType: "None", gemstone: "Pearl", size: "Standard", estimateHrs: 3,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: [],
-  },
-  { id: "RPR-503", boardId: "b5", title: "Replace broken clasp",
-    clientId: "c1", clientName: "Indi Jewels", status: "ready",
-    priority: "medium", metal: "yellow", icon: "🔗",
-    labels: ["Repair"], assignees: ["u7"],
-    budget: 800, dueDate: "2026-05-16", createdAt: "2026-05-10",
-    description: "Replaced broken lobster clasp on diamond pendant chain.",
-    diamondType: "None", gemstone: "None", size: "18\"", estimateHrs: 0.5,
-    comments: [], activity: [], attachments: [], checklists: [], archived: false,
-    watchers: ["u7"],
-  },
-];
-
-DATA.cards.push(...productionCards, ...marketingCards, ...eventCards, ...repairCards);
 
 // --- Board helpers ---
 function getBoard(id) { return DATA.boards.find(b => b.id === id); }
@@ -1578,39 +1350,7 @@ const COLUMN_COLOR_PALETTE = [
 ];
 
 // --- Personal To-Do lists per user ---
-DATA.personalTodos = {
-  u1: [ // Aarav (Owner)
-    { id: "t1", text: "Review monthly P&L with accountant", done: false, dueDate: "2026-05-20", priority: "high", createdAt: "2026-05-12" },
-    { id: "t2", text: "Sign off on Diwali campaign budget", done: false, dueDate: "2026-05-22", priority: "medium", createdAt: "2026-05-13" },
-    { id: "t3", text: "Call gold vendor about new rates", done: true, priority: "medium", createdAt: "2026-05-10" },
-    { id: "t4", text: "Schedule quarterly review with sales team", done: false, priority: "low", createdAt: "2026-05-14" },
-    { id: "t5", text: "Renew showroom insurance", done: false, dueDate: "2026-06-01", priority: "high", createdAt: "2026-05-11" },
-  ],
-  u2: [ // Priya (Sales)
-    { id: "t1", text: "Follow up with Tanvi on engagement ring revision", done: false, priority: "urgent", dueDate: "2026-05-16", createdAt: "2026-05-14" },
-    { id: "t2", text: "Send quote to Royal Gold House", done: false, priority: "high", createdAt: "2026-05-13" },
-    { id: "t3", text: "Prepare client review deck for Heritage", done: false, dueDate: "2026-05-18", priority: "medium", createdAt: "2026-05-12" },
-    { id: "t4", text: "Update CRM with last 5 calls", done: true, priority: "low", createdAt: "2026-05-09" },
-    { id: "t5", text: "Plan Mumbai client visits next month", done: false, priority: "low", createdAt: "2026-05-15" },
-  ],
-  u4: [ // Neha (HOD)
-    { id: "t1", text: "Balance designer workload for next week", done: false, priority: "medium", createdAt: "2026-05-14" },
-    { id: "t2", text: "Approve Riya's CAD revisions on DES-110", done: true, priority: "high", createdAt: "2026-05-13" },
-    { id: "t3", text: "Hire 1 more senior designer (interviews)", done: false, dueDate: "2026-05-30", priority: "high", createdAt: "2026-05-08" },
-    { id: "t4", text: "Order new render software licenses", done: false, priority: "low", createdAt: "2026-05-12" },
-  ],
-  u5: [ // Riya (Designer)
-    { id: "t1", text: "Finish Tennis Bracelet renders", done: false, priority: "urgent", dueDate: "2026-05-18", createdAt: "2026-05-14" },
-    { id: "t2", text: "Update portfolio with last 3 designs", done: false, priority: "low", createdAt: "2026-05-10" },
-    { id: "t3", text: "Order new design pencils", done: true, priority: "low", createdAt: "2026-05-08" },
-    { id: "t4", text: "Watch Rhino 7 tutorial - multi-axis", done: false, priority: "medium", createdAt: "2026-05-13" },
-  ],
-  client: [ // Client role (Indi Jewels)
-    { id: "t1", text: "Confirm budget for Bridal Necklace order", done: false, priority: "high", createdAt: "2026-05-13" },
-    { id: "t2", text: "Send reference images to Aurum", done: true, priority: "medium", createdAt: "2026-05-10" },
-    { id: "t3", text: "Schedule store fitting appointment", done: false, dueDate: "2026-05-25", priority: "medium", createdAt: "2026-05-14" },
-  ],
-};
+DATA.personalTodos = {};
 
 // Helpers
 // Resolves to the current user's id. Uses the Session layer when present

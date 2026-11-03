@@ -514,3 +514,68 @@ begin
     execute format('create trigger %I_set_updated_at before update on public.%I for each row execute function public.set_updated_at()', t, t);
   end loop;
 end $$;
+
+-- =====================================================================
+-- 14. ATTENDANCE (owner, designer, production)
+-- =====================================================================
+create table if not exists public.attendance_days (
+  id          uuid primary key default uuid_generate_v4(),
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  work_date   date not null,
+  check_in    timestamptz,
+  lunch_in    timestamptz,
+  lunch_out   timestamptz,
+  check_out   timestamptz,
+  location    text,
+  created_at  timestamptz default now(),
+  updated_at  timestamptz default now(),
+  unique (user_id, work_date)
+);
+create index if not exists attendance_days_date_idx on public.attendance_days(work_date);
+
+create table if not exists public.leave_requests (
+  id          uuid primary key default uuid_generate_v4(),
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  leave_type  text not null,
+  starts_on   date not null,
+  ends_on     date not null,
+  reason      text,
+  status      text not null default 'submitted'
+              check (status in ('submitted','pending','approved','rejected')),
+  created_at  timestamptz default now(),
+  updated_at  timestamptz default now()
+);
+create index if not exists leave_requests_user_idx on public.leave_requests(user_id);
+
+create table if not exists public.company_holidays (
+  id          uuid primary key default uuid_generate_v4(),
+  name        text not null,
+  subtitle    text,
+  holiday_on  date not null,
+  icon        text default '🎉',
+  fixed       boolean default true,
+  created_at  timestamptz default now(),
+  unique (name, holiday_on)
+);
+
+insert into public.company_holidays (name, subtitle, holiday_on, icon, fixed) values
+  ('Diwali', 'Diwali', '2026-11-09', '🪔', true),
+  ('Vikram Samvat New Year', 'Vikram Samvat New Year Day', '2026-11-10', '✨', true),
+  ('Bhai Bij', 'Bhai Bij', '2026-11-11', '🤝', true),
+  ('Christmas', 'Christmas Day', '2026-12-25', '🎄', true),
+  ('Gandhi Jayanti', 'Mahatma Gandhi Birthday', '2026-10-02', '👓', true),
+  ('Janmashtami', 'Janmashtami (Shravan Vad 8)', '2026-09-04', '🦚', true),
+  ('Raksha Bandhan', 'Raksha Bandhan', '2026-08-28', '🎀', true),
+  ('Independence Day', 'Independence Day', '2026-08-15', '🇮🇳', true),
+  ('Holi - Dhulati', 'Hol 2nd Day (Dhulati)', '2026-03-04', '🎨', true),
+  ('Republic Day', 'Republic Day', '2026-01-26', '🏛️', true)
+on conflict (name, holiday_on) do nothing;
+
+do $$
+declare t text;
+begin
+  for t in select unnest(array['attendance_days','leave_requests']) loop
+    execute format('drop trigger if exists %I_set_updated_at on public.%I', t, t);
+    execute format('create trigger %I_set_updated_at before update on public.%I for each row execute function public.set_updated_at()', t, t);
+  end loop;
+end $$;

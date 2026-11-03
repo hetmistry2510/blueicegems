@@ -186,11 +186,11 @@ DATA.roles = [
 
 // --- Departments ---
 DATA.departments = [
-  { id: "d1", name: "Executive",      icon: "👑", color: "#1e2a5e", description: "Business leadership & ownership", manager: "u1" },
-  { id: "d2", name: "Sales & CRM",    icon: "💼", color: "#b46b00", description: "Client relationships, deals, follow-ups", manager: "u2" },
-  { id: "d3", name: "Design Studio",  icon: "🎨", color: "#6d28d9", description: "Creative design team - CAD, sketches, prototyping", manager: "u4" },
+  { id: "d1", name: "Executive",      icon: "👑", color: "#1e2a5e", description: "Business leadership & ownership", manager: null },
+  { id: "d2", name: "Sales & CRM",    icon: "💼", color: "#b46b00", description: "Client relationships, deals, follow-ups", manager: null },
+  { id: "d3", name: "Design Studio",  icon: "🎨", color: "#6d28d9", description: "Creative design team - CAD, sketches, prototyping", manager: null },
   { id: "d4", name: "Production",     icon: "🏭", color: "#a87a1e", description: "Manufacturing - wax, casting, setting, polish, QC", manager: null },
-  { id: "d5", name: "Finance & Admin",icon: "📊", color: "#1a5fb4", description: "Accounts, tax, invoicing, operations", manager: "u9" },
+  { id: "d5", name: "Finance & Admin",icon: "📊", color: "#1a5fb4", description: "Accounts, tax, invoicing, operations", manager: null },
 ];
 
 // --- Assign each user a department & role-id (matches role string already used) ---

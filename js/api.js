@@ -314,6 +314,17 @@ const API = {
     },
   },
 
+  // ----- Attendance (owner, designer, production) -----
+  attendance: {
+    bundle:        ()           => get("/api/attendance"),
+    saveDay:       (data)       => put("/api/attendance/day", data),
+    createLeave:   (data)       => post("/api/attendance/leave", data),
+    setLeave:      (id, status) => patch(`/api/attendance/leave/${id}`, { status }),
+    removeLeave:   (id)         => del(`/api/attendance/leave/${id}`),
+    addHoliday:    (data)       => post("/api/attendance/holidays", data),
+    removeHoliday: (id)         => del(`/api/attendance/holidays/${id}`),
+  },
+
   // ----- Personal to-dos -----
   todos: {
     list:           ()                  => get("/api/todos"),

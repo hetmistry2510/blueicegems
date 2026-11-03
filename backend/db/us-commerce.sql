@@ -261,21 +261,7 @@ create index if not exists cards_title_search_idx on public.cards (title);
 create index if not exists clients_name_search_idx on public.clients (name);
 create index if not exists files_filename_search_idx on public.files (filename);
 
--- Placeholder until GoldAPI writes today's spot. The server replaces these rows.
-insert into public.metal_rates (metal, usd_per_oz, as_of, source)
-values
-  ('gold', 3996, current_date, 'seed'),
-  ('silver', 54, current_date, 'seed')
-on conflict (metal, as_of) do nothing;
-
-insert into public.inventory_items (sku, name, kind, qty, unit, reorder_level, unit_cost, metal)
-select * from (values
-  ('MTL-AU-14', '14K yellow gold grain', 'metal', 120::numeric, 'g', 30::numeric, 45.0, 'gold'),
-  ('MTL-AG-925', 'Sterling silver sheet', 'metal', 400::numeric, 'g', 80::numeric, 1.2, 'silver'),
-  ('STN-DIA-1', 'Round diamond melee', 'stone', 40::numeric, 'ct', 10::numeric, 180.0, null::text),
-  ('FND-EAR', 'Earring posts', 'finding', 200::numeric, 'ea', 40::numeric, 0.8, null::text)
-) as v(sku, name, kind, qty, unit, reorder_level, unit_cost, metal)
-where not exists (select 1 from public.inventory_items i where i.sku = v.sku);
+-- Metal rates and inventory start empty. GoldAPI and the workshop fill them in.
 
 -- --------- RLS: the API uses the service role; these policies cover direct access ---------
 do $$

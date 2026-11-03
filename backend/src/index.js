@@ -29,6 +29,7 @@ import bootstrapRoutes     from "./routes/bootstrap.js";
 import meRoutes            from "./routes/me.js";
 import commerceRoutes      from "./routes/commerce.js";
 import floorRoutes         from "./routes/floor.js";
+import attendanceRoutes    from "./routes/attendance.js";
 import { startSchedulers } from "./services/scheduler.js";
 
 const fastify = Fastify({
@@ -107,6 +108,7 @@ await fastify.register(bootstrapRoutes,     { prefix: "/api/bootstrap" });
 await fastify.register(meRoutes,            { prefix: "/api" });
 await fastify.register(commerceRoutes);
 await fastify.register(floorRoutes);
+await fastify.register(attendanceRoutes, { prefix: "/api/attendance" });
 
 // Database and schema errors used to reach the screen as raw SQL.
 // Keep the real message in the log and send a short one to the browser.
