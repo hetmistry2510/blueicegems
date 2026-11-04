@@ -41,7 +41,8 @@ const Clients = {
         (c.code || "").toLowerCase().includes(q) ||
         (c.contact || "").toLowerCase().includes(q) ||
         (c.email || "").toLowerCase().includes(q) ||
-        (c.phone || "").toLowerCase().includes(q)
+        (c.phone || "").toLowerCase().includes(q) ||
+        (c.address || "").toLowerCase().includes(q)
       );
     }
 
@@ -74,10 +75,10 @@ const Clients = {
     const list = Clients.filtered();
     if (list.length === 0) { showToast("No clients to export"); return; }
 
-    const headers = ["Code","Name","Contact","Email","Phone","City","Tier","Credit Limit","Outstanding","Available Credit","Terms","Status"];
+    const headers = ["Code","Name","Contact","Email","Phone","Address","City","Tier","Credit Limit","Outstanding","Available Credit","Terms","Status"];
     const rows = list.map(c => [
       c.code || "", c.name || "", c.contact || "", c.email || "", c.phone || "",
-      c.city || "", c.tier || "",
+      c.address || "", c.city || "", c.tier || "",
       c.creditLimit || 0, c.outstanding || 0,
       Math.max(0, (c.creditLimit || 0) - (c.outstanding || 0)),
       c.terms || "", c.status || "",
@@ -255,6 +256,7 @@ const Clients = {
           <h4>Contact</h4>
           <div class="detail-row"><span class="label">Email</span><span class="value">${esc(cl.email || "-")}</span></div>
           <div class="detail-row"><span class="label">Phone</span><span class="value">${esc(cl.phone || "-")}</span></div>
+          <div class="detail-row"><span class="label">Address</span><span class="value" style="white-space:pre-line;">${esc(cl.address || "-")}</span></div>
           <div class="detail-row"><span class="label">City</span><span class="value">${esc(cl.city || "-")}</span></div>
           <div class="detail-row"><span class="label">Payment terms</span><span class="value">${esc(cl.terms || "-")}</span></div>
           <div class="detail-row"><span class="label">Status</span><span class="value">${

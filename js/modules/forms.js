@@ -2560,6 +2560,10 @@ const Forms = {
             <label>City</label>
             <input id="f_city" placeholder="Mumbai" />
           </div>
+          <div class="form-field full">
+            <label>Address</label>
+            <textarea id="f_address" rows="2" placeholder="Street, building, area, PIN"></textarea>
+          </div>
           <div class="form-field">
             <label>Pricing Tier</label>
             <select id="f_tier">${tierOpts}</select>
@@ -2601,6 +2605,7 @@ const Forms = {
       email:   Forms.val("f_email"),
       phone:   Forms.val("f_phone"),
       city:    Forms.val("f_city") || "-",
+      address_line: (Forms.val("f_address") || "").trim(),
       tier:    tierVal,
       credit_limit: parseFloat(Forms.val("f_credit")) || 0,
       terms:   Forms.val("f_terms"),
@@ -2622,6 +2627,7 @@ const Forms = {
         DATA.clients.push({
           id: row.id, code: row.code, name: row.name, contact: row.contact,
           email: row.email, phone: row.phone, city: row.city,
+          address: row.address_line || row.metadata?.address_line || fields.address_line || "",
           tier: (DATA.pricingTiers.find(t => t.id === row.tier)?.name) || row.tier,
           creditLimit: Number(row.credit_limit) || 0, outstanding: Number(row.outstanding) || 0,
           terms: row.terms, since: (row.since || "").slice(0,10) || "2026-06-10",
@@ -2639,7 +2645,7 @@ const Forms = {
     const cl = {
       id: "c" + (DATA.clients.length + 1), code: "CL-" + nextNum,
       name: fields.name, contact: fields.contact, email: fields.email, phone: fields.phone,
-      city: fields.city, tier: matchedTier?.name || fields.tier, creditLimit: fields.credit_limit, outstanding: 0,
+      city: fields.city, address: fields.address_line, tier: matchedTier?.name || fields.tier, creditLimit: fields.credit_limit, outstanding: 0,
       terms: fields.terms, since: "2026-06-10", status: "active", subUsers: [],
     };
     DATA.clients.push(cl);
@@ -2665,6 +2671,7 @@ const Forms = {
           <div class="form-field"><label>Phone</label><input id="f_phone" value="${cl.phone || ""}" /></div>
           <div class="form-field"><label>Email</label><input id="f_email" type="email" value="${cl.email || ""}" /></div>
           <div class="form-field"><label>City</label><input id="f_city" value="${cl.city || ""}" /></div>
+          <div class="form-field full"><label>Address</label><textarea id="f_address" rows="2" placeholder="Street, building, area, PIN">${esc(cl.address || "")}</textarea></div>
           <div class="form-field"><label>Pricing Tier</label><select id="f_tier">${tierOpts}</select></div>
           <div class="form-field">
             <label>Payment Terms</label>
@@ -2703,6 +2710,7 @@ const Forms = {
       email: Forms.val("f_email"),
       phone: Forms.val("f_phone"),
       city: Forms.val("f_city"),
+      address_line: (Forms.val("f_address") || "").trim(),
       tier: tierId,
       terms: Forms.val("f_terms"),
       credit_limit: parseFloat(Forms.val("f_credit")) || 0,
@@ -2722,7 +2730,7 @@ const Forms = {
       }
     }
     cl.name = patch.name; cl.contact = patch.contact; cl.email = patch.email;
-    cl.phone = patch.phone; cl.city = patch.city;
+    cl.phone = patch.phone; cl.city = patch.city; cl.address = patch.address_line;
     cl.tier = tier?.name || tierId;
     cl.terms = patch.terms; cl.creditLimit = patch.credit_limit; cl.status = patch.status;
     closeModal();
@@ -3225,24 +3233,98 @@ const Forms = {
     (lines || []).forEach(line => Forms._revokeLineBlob(line));
   },
 
+  _clientKeys(clientId) {
+    const client = typeof clientById === "function" ? clientById(clientId) : null;
+    const keys = new Set();
+    [clientId, client?.id, client?.code, client?.name].forEach(v => {
+      const s = String(v || "").trim().toLowerCase();
+      if (!s) return;
+      keys.add(s);
+      const digits = s.replace(/^cl-/, "").replace(/^0+/, "");
+      if (digits) keys.add(digits);
+    });
+    return keys;
+  },
+
+  _cardMatchesClient(card, clientId) {
+    if (!card || card.archived || !clientId) return false;
+    const keys = Forms._clientKeys(clientId);
+    const vals = [card.clientId, card.clientCode, card.clientName];
+    if (vals.some(v => {
+      const s = String(v || "").trim().toLowerCase();
+      if (!s) return false;
+      if (keys.has(s)) return true;
+      const digits = s.replace(/^cl-/, "").replace(/^0+/, "");
+      return !!(digits && keys.has(digits));
+    })) return true;
+    const board = typeof getBoard === "function" ? getBoard(card.boardId) : null;
+    return !!(board && board.clientId === clientId);
+  },
+
+  // One row per real order. Designer copies and production hand-offs of the
+  // same order are the same piece, so they stay out of the list.
+  _clientOrdersForInvoice(clientId) {
+    const cards = (DATA.cards || []).filter(c => Forms._cardMatchesClient(c, clientId));
+    const ids = new Set(cards.map(c => c.id));
+    const dbIds = new Set(cards.map(c => c.dbId).filter(Boolean));
+    return cards.filter(c => {
+      if (c.sourceCardId && (ids.has(c.sourceCardId) || dbIds.has(c.sourceCardId))) return false;
+      if (/-DES$|-PROD$/.test(String(c.id || ""))) {
+        const src = c.sourceCardId || String(c.id).replace(/-DES$|-PROD$/, "");
+        if (ids.has(src)) return false;
+      }
+      const marker = (c.labels || []).find(l => String(l).startsWith("handoff:"));
+      if (marker) {
+        const sourceDb = String(marker).slice("handoff:".length);
+        if (cards.some(other => other !== c && (other.dbId === sourceDb || other.id === sourceDb))) return false;
+      }
+      return true;
+    }).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || String(a.title || "").localeCompare(String(b.title || "")));
+  },
+
+  _orderSummary(card) {
+    const od = card.orderDetails || {};
+    const bits = [
+      card.id,
+      od.metalType || (card.metal && card.metal !== "-" ? card.metal : ""),
+      od.metalTone,
+      od.stoneType || (card.diamondType && card.diamondType !== "-" ? card.diamondType : ""),
+      od.stoneClarity,
+      od.size || od.ringSize || (card.size && card.size !== "-" ? card.size : ""),
+      od.weight || card.weight,
+      card.description && card.description !== card.title ? card.description : "",
+    ];
+    const seen = new Set();
+    return bits.map(v => String(v || "").trim()).filter(v => {
+      if (!v || v === "-") return false;
+      const key = v.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).join(" · ");
+  },
+
+  _lineFromOrder(card) {
+    const price = Number(card.finalPrice || card.budget || 0);
+    const imageUrl = Forms._usableImageUrl(card.coverImage);
+    const summary = Forms._orderSummary(card);
+    const title = card.title || card.id || "Order";
+    return {
+      orderId: card.id,
+      item: Forms._productKind(card),
+      description: summary && !summary.startsWith(title) ? `${title} · ${summary}` : (summary || title),
+      qty: 1,
+      unit: "pcs",
+      rate: price > 0 ? price : 0,
+      imageUrl,
+      imageName: imageUrl ? title : "",
+      imageFile: null,
+      imageFileId: /^[0-9a-f-]{36}$/i.test(card.coverFileId || "") ? card.coverFileId : "",
+    };
+  },
+
   _clientProductLines(clientId) {
-    const cards = (DATA.cards || []).filter(c => c.clientId === clientId && !c.archived);
-    const lines = cards.map(c => {
-      const price = Number(c.finalPrice || c.budget || 0);
-      if (!(price > 0)) return null;
-      const imageUrl = Forms._usableImageUrl(c.coverImage);
-      return {
-        item: Forms._productKind(c),
-        description: c.title || "",
-        qty: 1,
-        unit: "pcs",
-        rate: price,
-        imageUrl,
-        imageName: imageUrl ? (c.title || "Product photo") : "",
-        imageFile: null,
-        imageFileId: /^[0-9a-f-]{36}$/i.test(c.coverFileId || "") ? c.coverFileId : "",
-      };
-    }).filter(Boolean);
+    const lines = Forms._clientOrdersForInvoice(clientId).map(c => Forms._lineFromOrder(c));
     return lines.length ? lines : [Forms._blankInvoiceLine()];
   },
 
@@ -3256,6 +3338,9 @@ const Forms = {
       termsEl.value = match ? terms : "Due on Receipt";
     }
     Forms._syncInvoiceDue();
+    const search = document.getElementById("invOrderSearch");
+    if (search) search.value = "";
+    Forms._orderPickActive = 0;
     Forms._applyInvoiceLines();
   },
 
@@ -3272,13 +3357,14 @@ const Forms = {
     if (hint) {
       hint.textContent = blank
         ? "Blank invoice. None of this client's orders are listed. Add each product yourself. Amount is quantity × rate."
-        : "Priced orders for this client are filled in, with that order's photo when it has one. Add or change the photo on a product. Amount is quantity × rate.";
+        : "Every order for this client is in the list. Search, select one, and it is added below. Select another and it stays with the rest.";
     }
+    const pick = document.getElementById("invOrderPick");
+    if (pick) pick.hidden = !!blank;
     Forms._revokeLineBlobs(Forms._invoiceLines);
-    Forms._invoiceLines = blank
-      ? [Forms._blankInvoiceLine()]
-      : Forms._clientProductLines(Forms.val("f_client"));
+    Forms._invoiceLines = blank ? [Forms._blankInvoiceLine()] : [];
     Forms._renderInvoiceLines();
+    if (!blank) Forms._showClientOrders(true);
   },
 
   _syncInvoiceDue() {
@@ -3302,6 +3388,7 @@ const Forms = {
         imageName: old.imageName || "",
         imageFile: old.imageFile || null,
         imageFileId: old.imageFileId || "",
+        orderId: old.orderId || "",
       });
     });
     Forms._invoiceLines = lines;
@@ -3362,10 +3449,102 @@ const Forms = {
     Forms._renderInvoiceLines();
   },
 
+  _bindOrderPicker() {
+    if (Forms._orderPickerBound) return;
+    Forms._orderPickerBound = true;
+    document.addEventListener("mousedown", (e) => {
+      const box = document.getElementById("invOrderPick");
+      if (!box || box.hidden || box.contains(e.target)) return;
+      const menu = document.getElementById("invOrderMenu");
+      if (menu) menu.hidden = true;
+    });
+  },
+
+  _showClientOrders(resetActive) {
+    const menu = document.getElementById("invOrderMenu");
+    const countEl = document.getElementById("invOrderCount");
+    if (!menu || Forms._invoiceStart === "blank") return;
+    const orders = Forms._clientOrdersForInvoice(Forms.val("f_client"));
+    const q = String(document.getElementById("invOrderSearch")?.value || "").trim().toLowerCase();
+    const added = new Set((Forms._invoiceLines || []).map(l => l.orderId).filter(Boolean));
+    const rows = orders.filter(c => {
+      if (!q) return true;
+      const hay = [c.id, c.title, c.description, Forms._orderSummary(c), Forms._productKind(c)].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    Forms._orderPickRows = rows;
+    if (resetActive) Forms._orderPickActive = 0;
+    if (Forms._orderPickActive >= rows.length) Forms._orderPickActive = 0;
+    if (countEl) {
+      countEl.textContent = orders.length
+        ? `${orders.length} order${orders.length === 1 ? "" : "s"} for this client. Select one to add it.`
+        : "This client has no orders yet.";
+    }
+    menu.hidden = false;
+    if (!rows.length) {
+      menu.innerHTML = `<div class="inv-order-empty-list">${orders.length ? "No orders match that search." : "No orders are linked to this client yet."}</div>`;
+      return;
+    }
+    menu.innerHTML = rows.map((c, i) => {
+      const price = Number(c.finalPrice || c.budget || 0);
+      const photo = Forms._usableImageUrl(c.coverImage);
+      const onInvoice = added.has(c.id);
+      return `<button type="button" class="inv-order-option${i === Forms._orderPickActive ? " active" : ""}${onInvoice ? " added" : ""}" onmousedown="event.preventDefault(); Forms._addClientOrder(${i})">
+        ${photo ? `<img class="inv-order-thumb" src="${esc(photo)}" alt="" />` : `<span class="inv-order-thumb inv-order-thumb-empty">${esc((c.icon || "💎").slice(0, 2))}</span>`}
+        <span class="inv-order-main">
+          <span class="inv-order-title">${esc(c.title || c.id || "Order")}</span>
+          <span class="inv-order-meta">${esc(Forms._orderSummary(c) || c.id || "")}</span>
+        </span>
+        <span class="inv-order-price">${onInvoice ? "Added" : (price > 0 ? Forms._money2(price) : "No price")}</span>
+      </button>`;
+    }).join("");
+    menu.querySelector(".inv-order-option.active")?.scrollIntoView({ block: "nearest" });
+  },
+
+  _orderPickKey(event) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter") event.preventDefault();
+    if (event.key === "Escape") {
+      const menu = document.getElementById("invOrderMenu");
+      if (menu) menu.hidden = true;
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
+    Forms._showClientOrders(false);
+    const total = (Forms._orderPickRows || []).length;
+    if (!total) return;
+    if (event.key === "ArrowDown") Forms._orderPickActive = Math.min((Forms._orderPickActive || 0) + 1, total - 1);
+    if (event.key === "ArrowUp") Forms._orderPickActive = Math.max((Forms._orderPickActive || 0) - 1, 0);
+    if (event.key === "Enter") {
+      Forms._addClientOrder(Forms._orderPickActive || 0);
+      return;
+    }
+    Forms._showClientOrders(false);
+  },
+
+  _addClientOrder(index) {
+    const card = (Forms._orderPickRows || [])[index];
+    if (!card) return;
+    Forms._readInvoiceLines();
+    Forms._invoiceLines = (Forms._invoiceLines || []).filter(l => l.orderId || l.item || l.description || Number(l.rate) || l.imageUrl);
+    if ((Forms._invoiceLines || []).some(l => l.orderId && l.orderId === card.id)) {
+      showToast("That order is already on this invoice");
+      Forms._showClientOrders(false);
+      return;
+    }
+    Forms._invoiceLines.push(Forms._lineFromOrder(card));
+    Forms._renderInvoiceLines();
+    Forms._showClientOrders(false);
+  },
+
   _renderInvoiceLines() {
     const body = document.getElementById("invLineBody");
     if (!body) return;
     const lines = Forms._invoiceLines || [];
+    if (!lines.length) {
+      body.innerHTML = `<div class="inv-order-empty">Nothing added yet. Select an order above and it will show here.</div>`;
+      Forms._paintInvoiceTotals();
+      return;
+    }
     body.innerHTML = lines.map((line, i) => `
       <div class="inv-line">
         <div class="inv-line-num">${i + 1}</div>
@@ -3405,7 +3584,7 @@ const Forms = {
     Forms._readInvoiceLines();
     const [removed] = Forms._invoiceLines.splice(index, 1);
     Forms._revokeLineBlob(removed);
-    if (!Forms._invoiceLines.length) Forms._invoiceLines.push(Forms._blankInvoiceLine());
+    if (!Forms._invoiceLines.length && Forms._invoiceStart !== "orders") Forms._invoiceLines.push(Forms._blankInvoiceLine());
     Forms._renderInvoiceLines();
   },
 
@@ -3502,7 +3681,7 @@ const Forms = {
     const termChoices = ["Due on Receipt", "Advance only", "Net 15", "Net 30", "Net 45"];
     if (terms && !termChoices.includes(terms)) termChoices.push(terms);
     const defaultDue = Forms._dueFromTerms(todayStr, terms);
-    Forms._invoiceLines = Forms._clientProductLines(firstId);
+    Forms._invoiceLines = [];
 
     Forms.open(
       "New Invoice",
@@ -3538,7 +3717,12 @@ const Forms = {
               <button type="button" id="invStartOrders" class="chip active" onclick="Forms._setInvoiceStart('orders')">From this client's orders</button>
               <button type="button" id="invStartBlank" class="chip" onclick="Forms._setInvoiceStart('blank')">Blank invoice</button>
             </div>
-            <div id="invStartHint" class="inv-start-hint">Priced orders for this client are filled in, with that order's photo when it has one. Add or change the photo on a product. Amount is quantity × rate.</div>
+            <div id="invStartHint" class="inv-start-hint">Every order for this client is in the list. Search, select one, and it is added below. Select another and it stays with the rest.</div>
+            <div id="invOrderPick" class="inv-order-pick">
+              <div id="invOrderCount" class="inv-order-count"></div>
+              <input id="invOrderSearch" type="search" placeholder="Search orders, then select one to add" autocomplete="off" onfocus="Forms._showClientOrders(false)" oninput="Forms._showClientOrders(true)" onkeydown="Forms._orderPickKey(event)" />
+              <div id="invOrderMenu" class="inv-order-menu" hidden></div>
+            </div>
             <div class="inv-lines">
               <div class="inv-editor">
                 <div class="inv-head">
@@ -3581,7 +3765,11 @@ const Forms = {
       "Create Invoice",
       "Forms.submitInvoice"
     );
-    setTimeout(() => Forms._renderInvoiceLines(), 0);
+    setTimeout(() => {
+      Forms._bindOrderPicker();
+      Forms._renderInvoiceLines();
+      Forms._showClientOrders(true);
+    }, 0);
 
     // Setup drag and drop events on dropzone
     setTimeout(() => {

@@ -115,6 +115,9 @@ const Exporter = {
              makes for .matrix-table on the main app. */
           table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; white-space: nowrap; font-size: 12px; }
         }
+        /* Zero page margin hides the browser header/footer
+           ("about:blank" and "1/1") in Chrome and Edge. */
+        @page { margin: 0; }
         @media print { body { margin: ${bare ? "0" : "12mm"}; } }
         ${Exporter.DESIGN_CSS}
       </style></head><body>
@@ -126,28 +129,51 @@ const Exporter = {
     w.document.close();
   },
 
+  /** Letterhead used when company settings are still blank. */
+  letterheadDefaults() {
+    return {
+      name: "Gateway of Diamonds",
+      address: "48 STREET, 48 WEST 600 SUITE New York 10036|U.S.A",
+      phone: "646 284 1191",
+      email: "gatewayofdiamonds@gmail.com",
+      bankName: "Bank of America",
+      accountName: "GATEWAY OF DIAMONDS LLC",
+      accountNumber: "483115310451",
+      zelle: "gatewayofdiamonds@gmail.com",
+      achRouting: "021000322",
+      wireRouting: "026009593",
+      terms: "All sales are final (no returns/exchanges except for manufacturing defects). Goods are conflict-free regarding Russia (EU 833/2014 compliant), explicitly disclosed as laboratory-grown diamonds, and remain property of Gateway of Diamonds LLC until paid in full. Late payments incur a 2.5% monthly interest charge.",
+    };
+  },
+
   companyProfile() {
     const fromData = (typeof DATA !== "undefined" && DATA.company) || {};
     const extra = (typeof window !== "undefined" && window.AURUM_COMPANY) || {};
-    const profile = {
-      name: "Gateway of Diamonds",
-      address: "",
-      phone: "",
-      email: "",
-      bankName: "",
-      accountName: "",
-      accountNumber: "",
-      zelle: "",
-      achRouting: "",
-      wireRouting: "",
-      terms: "",
-      ...fromData,
-      ...extra,
-    };
+    const defaults = Exporter.letterheadDefaults();
+    const profile = { ...defaults, ...fromData, ...extra };
+    for (const key of Object.keys(defaults)) {
+      if (!String(profile[key] ?? "").trim()) profile[key] = defaults[key];
+    }
     const raw = String(profile.name || "").trim();
     if (!raw || /^aurum(\s+erp)?$/i.test(raw)) profile.name = "Gateway of Diamonds";
-    if (/^aurum(\s+erp)?$/i.test(String(profile.accountName || "").trim())) profile.accountName = "Gateway of Diamonds";
+    if (/^aurum(\s+erp)?$/i.test(String(profile.accountName || "").trim())) profile.accountName = "GATEWAY OF DIAMONDS LLC";
     return profile;
+  },
+
+  /** GOD mark the user added under images/. Absolute so the print window can load it. */
+  logoUrl() {
+    const file = "images/Gateway of Diamond-Logo-GOD PNG.png";
+    if (typeof window === "undefined" || !window.location) return file;
+    const encoded = "images/" + encodeURIComponent("Gateway of Diamond-Logo-GOD PNG.png");
+    const loc = window.location;
+    if (loc.protocol === "file:") {
+      const href = String(loc.href || "").split("#")[0];
+      const base = href.slice(0, href.lastIndexOf("/") + 1);
+      return base + encoded;
+    }
+    const path = loc.pathname || "/";
+    const dir = path.endsWith("/") ? path : path.replace(/[^/]*$/, "");
+    return loc.origin + dir + encoded;
   },
 
   /** http(s) or a data-image URL that is safe to put in an img src. */
@@ -185,7 +211,16 @@ const Exporter = {
     const localTax = Number(inv?.localTax) || 0;
     const total = Number(inv?.amount) || (subtotal + shipping + stateTax + localTax);
     const paid = Number(inv?.paid) || 0;
-    const bill = [cl?.name || inv?.clientName || "", cl?.contact || "", cl?.city || "", cl?.phone || "", cl?.email || ""].filter(Boolean);
+    const addressBits = String(cl?.address || "").split(/\n/).map(s => s.trim()).filter(Boolean);
+    const city = cl?.city && cl.city !== "-" ? cl.city : "";
+    const bill = [
+      cl?.name || inv?.clientName || "",
+      cl?.contact || "",
+      ...addressBits,
+      city,
+      cl?.phone || "",
+      cl?.email || "",
+    ].filter(Boolean);
     return {
       number: inv?.id || "DRAFT",
       date: inv?.date || "",
@@ -222,8 +257,11 @@ const Exporter = {
       return `${m[3]} ${months[Number(m[2]) - 1] || ""} ${m[1]}`;
     };
     const co = Exporter.companyProfile();
+    const legalName = /^gateway of diamonds$/i.test(String(co.name || "").trim())
+      ? "GATEWAY OF DIAMONDS LLC"
+      : String(co.name || "Gateway of Diamonds").toUpperCase();
     const address = String(co.address || "").split(/\s*\|\s*|\n/).map(s => s.trim()).filter(Boolean);
-    const terms = co.terms || `All sales are final (no returns or exchanges except for manufacturing defects). Goods remain the property of ${co.name || "Gateway of Diamonds"} until paid in full. Late payments may incur a monthly interest charge.`;
+    const terms = co.terms || Exporter.letterheadDefaults().terms;
     const bank = [
       co.bankName ? `<div class="bank-name">${e(String(co.bankName).toUpperCase())}</div>` : "",
       co.accountName ? `<div>ACCOUNT NAME : ${e(co.accountName)}</div>` : "",
@@ -250,49 +288,52 @@ const Exporter = {
       </tr>`).join("");
     return `
       <style>
-        .sheet { max-width: 760px; margin: 0 auto; color: #1c1c1c; font-family: Arial, Helvetica, sans-serif; }
-        .top, .mid { display: flex; justify-content: space-between; gap: 24px; }
-        .co { font-size: 16px; font-weight: 700; letter-spacing: 0.3px; }
-        .co-line { font-size: 12px; line-height: 1.45; color: #333; }
-        .doc-title { font-size: 28px; font-weight: 500; text-align: right; }
+        .sheet { max-width: 760px; margin: 0 auto; padding: 28px 36px 48px; color: #1c1c1c; font-family: Arial, Helvetica, sans-serif; }
+        .top, .mid { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+        .brand-lockup { width: 188px; }
+        .logo { width: 188px; height: auto; display: block; }
+        .wordmark { margin-top: 2px; text-align: center; color: #175c57; font-family: Georgia, "Times New Roman", serif; font-size: 13px; letter-spacing: 0.2px; }
+        .co-block { margin-top: 16px; }
+        .co { font-size: 13px; font-weight: 700; letter-spacing: 0.2px; }
+        .co-line { font-size: 12px; line-height: 1.45; color: #222; }
+        .doc-title { font-size: 28px; font-weight: 500; text-align: right; color: #222; }
         .doc-no { text-align: right; font-size: 13px; margin-top: 2px; }
-        .bal-k { text-align: right; font-size: 12px; color: #555; margin-top: 10px; }
-        .bal-v { text-align: right; font-size: 20px; font-weight: 700; }
-        .mid { margin-top: 22px; }
+        .bal-k { text-align: right; font-size: 12px; color: #555; margin-top: 14px; }
+        .bal-v { text-align: right; font-size: 18px; font-weight: 700; }
+        .mid { margin-top: 26px; }
         .k { font-size: 12px; color: #666; margin-bottom: 4px; }
-        .bill-name { font-weight: 700; font-size: 14px; }
+        .bill-name { font-weight: 700; font-size: 13px; }
         .bill-line { font-size: 12px; line-height: 1.45; }
         .facts { width: auto; margin: 0; font-size: 12px; }
-        .facts td { border: 0; background: transparent; padding: 2px 10px 2px 0; white-space: nowrap; }
+        .facts td { border: 0; background: transparent; padding: 2px 8px 2px 0; white-space: nowrap; }
         .items { margin-top: 18px; font-size: 12px; }
-        .items th { background: #f3f4f6; border-bottom: 1px solid #c5c9d1; font-size: 12px; }
-        .items td { border-bottom: 1px solid #eceff3; vertical-align: top; }
+        .items th { background: #3a3a3a; color: #fff; border: 0; font-size: 12px; font-weight: 600; padding: 7px 8px; }
+        .items td { border-bottom: 1px solid #e6e6e6; vertical-align: top; padding: 8px; }
         .num { text-align: right; }
-        .item-name { font-weight: 700; }
+        .item-name { font-weight: 700; text-transform: uppercase; }
         .item-desc, .unit { color: #444; font-size: 11px; }
         .item-line { display: flex; gap: 8px; align-items: flex-start; }
         .item-photo { width: 52px; height: 52px; object-fit: cover; border: 1px solid #d3d8e2; border-radius: 4px; }
-        .sum { width: 280px; margin-left: auto; margin-top: 10px; font-size: 13px; }
+        .sum { width: 280px; margin-left: auto; margin-top: 8px; font-size: 13px; }
         .sum table { margin: 0; }
-        .sum td { border: 0; padding: 3px 0; }
-        .grand td { font-weight: 700; font-size: 14px; border-top: 1px solid #c5c9d1; }
-        .notes { margin-top: 22px; font-size: 12px; }
-        .bank-page { margin-top: 28px; break-inside: avoid; page-break-inside: avoid; font-size: 12px; line-height: 1.55; }
+        .sum td { border: 0; background: transparent; padding: 3px 8px; }
+        .grand td { font-weight: 700; border-top: 1px solid #c5c9d1; }
+        .due td { font-weight: 700; background: #ececec; }
+        .notes { margin-top: 28px; font-size: 12px; min-height: 48px; }
+        .bank-page { margin-top: 36px; font-size: 12px; line-height: 1.55; }
         .bank-name { font-weight: 700; margin-bottom: 4px; }
-        .terms { margin-top: 18px; }
-        .sign { margin-top: 36px; text-align: right; }
-        .sign .co { font-size: 13px; }
+        .terms { margin-top: 16px; }
+        .terms .k { font-weight: 700; color: #1c1c1c; }
         @media print {
-          .bank-page { break-inside: avoid; page-break-inside: avoid; }
+          .sheet { padding: 14mm 12mm 16mm; }
+          .items th, .due td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
       </style>
       <div class="sheet">
         <div class="top">
-          <div>
-            <div class="co">${e(String(co.name || "Gateway of Diamonds").toUpperCase())}</div>
-            ${address.map(line => `<div class="co-line">${e(line)}</div>`).join("")}
-            ${co.phone ? `<div class="co-line">${e(co.phone)}</div>` : ""}
-            ${co.email ? `<div class="co-line">${e(co.email)}</div>` : ""}
+          <div class="brand-lockup">
+            <img class="logo" src="${e(Exporter.logoUrl())}" alt="Gateway of Diamonds" />
+            <div class="wordmark">Gateway of Diamonds</div>
           </div>
           <div>
             <div class="doc-title">Invoice</div>
@@ -300,6 +341,12 @@ const Exporter = {
             <div class="bal-k">Balance Due</div>
             <div class="bal-v">${e(money(model.balance))}</div>
           </div>
+        </div>
+        <div class="co-block">
+          <div class="co">${e(legalName)}</div>
+          ${address.map(line => `<div class="co-line">${e(line)}</div>`).join("")}
+          ${co.phone ? `<div class="co-line">${e(co.phone)}</div>` : ""}
+          ${co.email ? `<div class="co-line">${e(co.email)}</div>` : ""}
         </div>
         <div class="mid">
           <div>
@@ -332,19 +379,15 @@ const Exporter = {
             ${model.stateTax ? `<tr><td>State sales tax</td><td class="num">${e(plain(model.stateTax))}</td></tr>` : ""}
             ${model.localTax ? `<tr><td>Local sales tax</td><td class="num">${e(plain(model.localTax))}</td></tr>` : ""}
             <tr class="grand"><td>Total</td><td class="num">${e(money(model.total))}</td></tr>
-            <tr class="grand"><td>Balance Due</td><td class="num">${e(money(model.balance))}</td></tr>
+            <tr class="due"><td>Balance Due</td><td class="num">${e(money(model.balance))}</td></tr>
           </table>
         </div>
         ${model.notes ? `<div class="notes"><div class="k">Notes</div><div>${e(model.notes)}</div></div>` : `<div class="notes"><div class="k">Notes</div></div>`}
         <div class="bank-page">
           ${bank}
           <div class="terms">
-            <div class="k" style="font-weight:700;color:#1c1c1c;">Terms &amp; Conditions</div>
+            <div class="k">Terms &amp; Conditions</div>
             <div>${e(terms)}</div>
-          </div>
-          <div class="sign">
-            <div class="co">${e(String(co.name || "Gateway of Diamonds").toUpperCase())}</div>
-            <div>(Authorised Signatory)</div>
           </div>
         </div>
       </div>`;

@@ -173,6 +173,7 @@
       email: c.email,
       phone: c.phone,
       city: c.city,
+      address: c.address_line || (c.metadata && c.metadata.address_line) || "",
       tier: tierName(snap, c.tier),
       creditLimit: Number(c.credit_limit),
       outstanding: Number(c.outstanding),

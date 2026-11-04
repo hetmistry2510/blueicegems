@@ -380,6 +380,7 @@ export default async function clientsRoutes(fastify) {
       email: z.string().email(),
       phone: z.string().optional(),
       city: z.string().optional(),
+      address_line: z.string().optional(),
       tier: z.string().default("retail"),
       credit_limit: z.number().nonnegative().default(0),
       terms: z.string().default("Advance only"),
@@ -390,6 +391,9 @@ export default async function clientsRoutes(fastify) {
     delete body.password;
     body.email = body.email.trim().toLowerCase();
     body.tier = normalizeTier(body.tier);
+    const addressLine = String(body.address_line || "").trim();
+    delete body.address_line;
+    if (addressLine) body.metadata = { address_line: addressLine };
 
     // Generate next CL-### code
     const { data: existing } = await serviceClient
@@ -397,11 +401,14 @@ export default async function clientsRoutes(fastify) {
     const lastNum = existing?.[0]?.code ? parseInt(existing[0].code.split("-")[1] ?? "0", 10) : 0;
     const code = `CL-${String(lastNum + 1).padStart(3, "0")}`;
 
-    const { data: row, error } = await serviceClient
-      .from("clients")
-      .insert({ ...body, code, status: "active", outstanding: 0 })
-      .select()
-      .single();
+    const insertRow = { ...body, code, status: "active", outstanding: 0 };
+    if (addressLine) insertRow.address_line = addressLine;
+    let { data: row, error } = await serviceClient.from("clients").insert(insertRow).select().single();
+    if (error && addressLine && (error.code === "42703" || error.code === "PGRST204")) {
+      const retry = await serviceClient.from("clients").insert({ ...body, code, status: "active", outstanding: 0 }).select().single();
+      row = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
 
     try {

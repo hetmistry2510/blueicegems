@@ -182,6 +182,11 @@ const Finance = {
         <div class="detail-section">
           <h4>Details</h4>
           <div class="detail-row"><span class="label">Client</span><span class="value">${esc(clientLabel(i.clientId) || i.clientName || "")}</span></div>
+          ${cl ? `<div class="detail-row"><span class="label">Contact</span><span class="value">${esc(cl.contact || "-")}</span></div>` : ""}
+          ${cl ? `<div class="detail-row"><span class="label">Email</span><span class="value">${esc(cl.email || "-")}</span></div>` : ""}
+          ${cl ? `<div class="detail-row"><span class="label">Phone</span><span class="value">${esc(cl.phone || "-")}</span></div>` : ""}
+          ${cl ? `<div class="detail-row"><span class="label">Address</span><span class="value" style="white-space:pre-line;">${esc(cl.address || "-")}</span></div>` : ""}
+          ${cl ? `<div class="detail-row"><span class="label">City</span><span class="value">${esc(cl.city || "-")}</span></div>` : ""}
           <div class="detail-row"><span class="label">Issue date</span><span class="value">${fmtDate(i.date)}</span></div>
           <div class="detail-row"><span class="label">Due date</span><span class="value">${fmtDate(i.dueDate)}${isOverdue ? ' <span style="color:var(--color-danger);font-size:11px;">OVERDUE</span>' : ''}</span></div>
           ${cl ? `<div class="detail-row"><span class="label">Terms</span><span class="value">${esc(cl.terms || "-")}</span></div>` : ""}
@@ -245,6 +250,27 @@ const Finance = {
           <div class="grand"><span>Balance Due</span><span>${inr(model.balance)}</span></div>
         </div>
       </div>`;
+  },
+
+  async deleteInvoice(invoiceId) {
+    const i = (DATA.invoices || []).find(x => x.id === invoiceId);
+    if (!i) return;
+    if (!confirm(`Delete invoice ${i.id}? This cannot be undone.`)) return;
+    if (window.__AURUM_LIVE__ && i.dbId && window.API?.invoices?.delete) {
+      try {
+        await API.invoices.delete(i.dbId);
+      } catch (e) {
+        showToast("✗ " + (e.message || "Could not delete invoice"));
+        return;
+      }
+    }
+    const balance = Math.max(0, (Number(i.amount) || 0) - (Number(i.paid) || 0));
+    const cl = typeof clientById === "function" ? clientById(i.clientId) : null;
+    if (cl) cl.outstanding = Math.max(0, (Number(cl.outstanding) || 0) - balance);
+    DATA.invoices = DATA.invoices.filter(x => x.id !== invoiceId);
+    closeModal();
+    showToast(`✓ Invoice ${i.id} deleted`);
+    AppState.refresh();
   },
 
   // Print-ready invoice. Save as PDF from the print dialog and send that file.
@@ -497,6 +523,7 @@ const Finance = {
                 <button class="btn btn-sm" onclick="Finance.viewInvoice('${esc(i.id)}')">View</button>
                 <button class="btn btn-sm" onclick="Finance.invoicePDF('${esc(i.id)}')">PDF</button>
                 ${balance > 0 ? `<button class="btn btn-sm btn-primary" onclick="Finance.recordPayFor('${esc(i.id)}')">Pay</button>` : ''}
+                <button class="btn btn-sm btn-danger" onclick="Finance.deleteInvoice('${esc(i.id)}')">Delete</button>
               </td>` : ''}
             </tr>`;
           }).join("")}

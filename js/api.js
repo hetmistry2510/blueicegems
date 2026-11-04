@@ -269,6 +269,7 @@ const API = {
     get:            (id)                => get(`/api/invoices/${id}`),
     create:         (data)              => post("/api/invoices", data),
     update:         (id, data)          => patch(`/api/invoices/${id}`, data),
+    delete:         (id)                => del(`/api/invoices/${id}`),
     send:           (id)                => post(`/api/invoices/${id}/send`),
     recordPayment:  (id, body)          => post(`/api/invoices/${id}/record-payment`, body),
     cash:           (id, body)          => post(`/api/invoices/${id}/cash`, body),

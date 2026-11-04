@@ -2,6 +2,27 @@
 // Layout follows a jewelry wholesale invoice: letterhead, bill-to,
 // one row per product (item, description, qty, rate, amount), shipping,
 // balance due, then bank details and terms.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const LETTERHEAD = {
+  address: "48 STREET, 48 WEST 600 SUITE New York 10036|U.S.A",
+  phone: "646 284 1191",
+  email: "gatewayofdiamonds@gmail.com",
+  bankName: "Bank of America",
+  accountName: "GATEWAY OF DIAMONDS LLC",
+  accountNumber: "483115310451",
+  zelle: "gatewayofdiamonds@gmail.com",
+  achRouting: "021000322",
+  wireRouting: "026009593",
+  terms: "All sales are final (no returns/exchanges except for manufacturing defects). Goods are conflict-free regarding Russia (EU 833/2014 compliant), explicitly disclosed as laboratory-grown diamonds, and remain property of Gateway of Diamonds LLC until paid in full. Late payments incur a 2.5% monthly interest charge.",
+};
+
+function filled(value, fallback) {
+  const text = String(value ?? "").trim();
+  return text || fallback;
+}
 
 function esc(value) {
   return String(value ?? "")
@@ -108,6 +129,13 @@ function splitItem(description) {
   return { item: parts[0] || "Item", detail: parts.slice(1).join(" ") };
 }
 
+let logoJpeg = null;
+try {
+  logoJpeg = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../images/god-logo-print.jpg"));
+} catch {
+  logoJpeg = null;
+}
+
 function invoiceLines(inv) {
   const units = (inv.metadata && Array.isArray(inv.metadata.units)) ? inv.metadata.units : [];
   const photos = Array.isArray(inv.lineImageBuffers) ? inv.lineImageBuffers : [];
@@ -145,19 +173,26 @@ function billName(value) {
 
 export function renderInvoicePdf(inv, company = {}) {
   const name = billName(company.name);
+  const legalName = /^gateway of diamonds$/i.test(name) ? "GATEWAY OF DIAMONDS LLC" : name.toUpperCase();
   if (/^aurum(\s+erp)?$/i.test(String(company.accountName || "").trim())) {
-    company = { ...company, accountName: "Gateway of Diamonds" };
+    company = { ...company, accountName: "" };
   }
-  const addr = addressLines(company.address);
-  const phone = company.phone || "";
-  const email = company.email || "";
+  const addr = addressLines(filled(company.address, LETTERHEAD.address));
+  const phone = filled(company.phone, LETTERHEAD.phone);
+  const email = filled(company.email, LETTERHEAD.email);
+  const bankName = filled(company.bankName, LETTERHEAD.bankName);
+  const accountName = filled(company.accountName, LETTERHEAD.accountName);
+  const accountNumber = filled(company.accountNumber, LETTERHEAD.accountNumber);
+  const zelle = filled(company.zelle, LETTERHEAD.zelle);
+  const achRouting = filled(company.achRouting, LETTERHEAD.achRouting);
+  const wireRouting = filled(company.wireRouting, LETTERHEAD.wireRouting);
   const bill = inv.bill_to || {};
   const client = inv.client || {};
   const meta = inv.metadata || {};
-  const billName = bill.name || client.name || "";
+  const clientBillName = bill.name || client.name || "";
   const billRest = [
     bill.contact || client.contact || "",
-    bill.line || client.address_line || "",
+    ...addressLines(bill.line || client.address_line || client.metadata?.address_line || ""),
     [bill.city || client.city, bill.state || inv.ship_state, bill.postal || inv.ship_postal].filter(Boolean).join(", "),
     bill.phone || client.phone || "",
     bill.email || client.email || "",
@@ -174,18 +209,19 @@ export function renderInvoicePdf(inv, company = {}) {
   const terms = meta.terms || inv.terms || "Due on Receipt";
   const po = meta.po_number || inv.po_number || "";
   const notes = inv.notes || "";
-  const termsText = company.terms || `All sales are final (no returns or exchanges except for manufacturing defects). Goods remain the property of ${name} until paid in full. Late payments may incur a monthly interest charge.`;
+  const termsText = filled(company.terms, LETTERHEAD.terms);
+  const logoInfo = jpegSize(logoJpeg);
 
   const pages = [];
   let cmds = [];
   let pageImages = [];
   let y = 750;
 
-  const text = (size, x, yy, str, font = "F1") => {
-    cmds.push(`BT /${font} ${size} Tf 0 0 0 rg ${x} ${yy} Td (${esc(str)}) Tj ET`);
+  const text = (size, x, yy, str, font = "F1", color = "0 0 0") => {
+    cmds.push(`BT /${font} ${size} Tf ${color} rg ${x} ${yy} Td (${esc(str)}) Tj ET`);
   };
-  const textRight = (size, right, yy, str, font = "F1") => {
-    text(size, right - textWidth(str, size), yy, str, font);
+  const textRight = (size, right, yy, str, font = "F1", color = "0 0 0") => {
+    text(size, right - textWidth(str, size), yy, str, font, color);
   };
   const rule = (x1, x2, yy) => {
     cmds.push(`0.75 0.78 0.82 RG 0.6 w ${x1} ${yy} m ${x2} ${yy} l S`);
@@ -201,31 +237,37 @@ export function renderInvoicePdf(inv, company = {}) {
   };
 
   const drawLetterhead = () => {
-    text(13, 48, y, name.toUpperCase(), "F2");
-    text(20, 360, y, "Invoice", "F2");
-    y -= 16;
-    text(10, 360, y, `# ${inv.invoice_number || ""}`);
-    let leftY = y + 16;
+    const top = y;
+    let leftY = top;
+    if (logoInfo) {
+      const drawW = 156;
+      const drawH = drawW * (logoInfo.h / logoInfo.w);
+      const bottom = top - drawH + 10;
+      pageImages.push({ name: "Logo", jpeg: logoJpeg, w: logoInfo.w, h: logoInfo.h });
+      cmds.push(`q ${drawW.toFixed(2)} 0 0 ${drawH.toFixed(2)} 48 ${bottom.toFixed(2)} cm /Logo Do Q`);
+      leftY = bottom - 14;
+      text(9, 62, leftY, "Gateway of Diamonds", "F1", "0.09 0.36 0.34");
+      leftY -= 20;
+    }
+    text(11, 48, leftY, legalName, "F2");
     for (const line of addr) {
       leftY -= 12;
       text(8, 48, leftY, line);
     }
     if (phone) { leftY -= 12; text(8, 48, leftY, phone); }
     if (email) { leftY -= 12; text(8, 48, leftY, email); }
-    y -= 18;
-    text(8, 360, y, "Balance Due");
-    y -= 16;
-    text(14, 360, y, usd(balance), "F2");
-    y = Math.min(y, leftY) - 14;
-    rule(48, 564, y);
-    y -= 22;
+    text(20, 400, top, "Invoice", "F2");
+    text(10, 400, top - 18, `# ${inv.invoice_number || ""}`);
+    text(8, 400, top - 40, "Balance Due");
+    text(14, 400, top - 58, usd(balance), "F2");
+    y = Math.min(leftY, top - 58) - 26;
   };
 
   const drawBillTo = () => {
     const top = y;
     text(8, 48, y, "Bill To");
     y -= 14;
-    text(11, 48, y, billName, "F2");
+    text(11, 48, y, clientBillName, "F2");
     for (const line of billRest) {
       y -= 12;
       text(9, 48, y, line);
@@ -246,12 +288,12 @@ export function renderInvoicePdf(inv, company = {}) {
   };
 
   const drawTableHead = () => {
-    cmds.push(`0.93 0.94 0.96 rg 48 ${y - 4} 516 16 re f`);
-    text(8, 54, y, "#", "F2");
-    text(8, 78, y, "Item & Description", "F2");
-    textRight(8, 400, y, "Qty", "F2");
-    textRight(8, 470, y, "Rate", "F2");
-    textRight(8, 556, y, "Amount", "F2");
+    cmds.push(`0.23 0.23 0.23 rg 48 ${y - 4} 516 16 re f`);
+    text(8, 54, y, "#", "F2", "1 1 1");
+    text(8, 78, y, "Item & Description", "F2", "1 1 1");
+    textRight(8, 400, y, "Qty", "F2", "1 1 1");
+    textRight(8, 470, y, "Rate", "F2", "1 1 1");
+    textRight(8, 556, y, "Amount", "F2", "1 1 1");
     y -= 20;
   };
 
@@ -270,7 +312,7 @@ export function renderInvoicePdf(inv, company = {}) {
     }
     const textX = hasImg ? 126 : 78;
     if (hasImg) {
-      const imgName = `Im${pageImages.length}`;
+      const imgName = `Im${pageImages.filter((img) => img.name.startsWith("Im")).length}`;
       pageImages.push({ name: imgName, jpeg: it.image.jpeg, w: it.image.w, h: it.image.h });
       const draw = 46;
       const bottom = y - draw + 10;
@@ -292,8 +334,9 @@ export function renderInvoicePdf(inv, company = {}) {
   y -= 6;
   rule(330, 564, y);
   y -= 16;
-  const totalRow = (label, value, bold = false) => {
+  const totalRow = (label, value, bold = false, shaded = false) => {
     need(16);
+    if (shaded) cmds.push(`0.93 0.93 0.93 rg 330 ${y - 4} 234 16 re f`);
     text(bold ? 11 : 9, 340, y, label, bold ? "F2" : "F1");
     textRight(bold ? 11 : 9, 556, y, value, bold ? "F2" : "F1");
     y -= 15;
@@ -303,7 +346,7 @@ export function renderInvoicePdf(inv, company = {}) {
   if (stateTax) totalRow("State sales tax", plainAmount(stateTax));
   if (localTax) totalRow("Local sales tax", plainAmount(localTax));
   totalRow("Total", usd(total), true);
-  totalRow("Balance Due", usd(balance), true);
+  totalRow("Balance Due", usd(balance), true, true);
 
   if (notes) {
     y -= 8;
@@ -321,12 +364,12 @@ export function renderInvoicePdf(inv, company = {}) {
   else y -= 18;
 
   const bankBits = [
-    company.bankName ? company.bankName.toUpperCase() : "",
-    company.accountName ? `ACCOUNT NAME : ${company.accountName}` : "",
-    company.zelle ? `ZELLE : ${company.zelle}` : "",
-    company.accountNumber ? `ACCOUNT NUMBER : ${company.accountNumber}` : "",
-    company.achRouting ? `For electronic transfers, payments, direct deposits, and ordering checks: ${company.achRouting}` : "",
-    company.wireRouting ? `For U.S. wire transfers: ${company.wireRouting}` : "",
+    bankName ? bankName.toUpperCase() : "",
+    accountName ? `ACCOUNT NAME : ${accountName}` : "",
+    zelle ? `ZELLE : ${zelle}` : "",
+    accountNumber ? `ACCOUNT NUMBER : ${accountNumber}` : "",
+    achRouting ? `For electronic transfers, payments, direct deposits, and ordering checks: ${achRouting}` : "",
+    wireRouting ? `For U.S. wire transfers: ${wireRouting}` : "",
   ].filter(Boolean);
 
   if (bankBits.length) {
@@ -346,11 +389,6 @@ export function renderInvoicePdf(inv, company = {}) {
     text(8, 48, y, line);
     y -= 11;
   }
-  y -= 22;
-  need(28);
-  text(10, 360, y, name.toUpperCase(), "F2");
-  y -= 13;
-  text(8, 360, y, "(Authorised Signatory)");
 
   finishPage();
   return buildPdf(pages);

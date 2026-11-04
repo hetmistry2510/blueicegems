@@ -215,6 +215,38 @@ export default async function invoicesRoutes(fastify) {
     return inv;
   });
 
+  /** DELETE /api/invoices/:id - remove an invoice and its line items */
+  fastify.delete("/:id", async (req) => {
+    const user = req.requirePermission("edit_invoices");
+    const { data: inv, error } = await serviceClient.from("invoices")
+      .select("id, invoice_number, client_id, amount, paid")
+      .eq("id", req.params.id)
+      .single();
+    if (error || !inv) {
+      const e = new Error("Invoice not found");
+      e.statusCode = 404;
+      throw e;
+    }
+    const balance = Math.max(0, Number(inv.amount) - Number(inv.paid || 0));
+    const { error: delErr } = await serviceClient.from("invoices").delete().eq("id", inv.id);
+    if (delErr) throw delErr;
+    if (balance > 0 && inv.client_id) {
+      const { data: cl } = await serviceClient.from("clients").select("outstanding").eq("id", inv.client_id).single();
+      if (cl) {
+        const outstanding = Math.max(0, Math.round((Number(cl.outstanding) - balance) * 100) / 100);
+        await serviceClient.from("clients").update({ outstanding }).eq("id", inv.client_id);
+      }
+    }
+    await serviceClient.from("audit_log").insert({
+      actor_id: user.isDev ? null : user.id,
+      action: "invoice_deleted",
+      entity_type: "invoice",
+      entity_id: inv.id,
+      meta: { invoice_number: inv.invoice_number, amount: Number(inv.amount) },
+    });
+    return { ok: true };
+  });
+
   /** PATCH /api/invoices/:id - attach a photo to each product line */
   fastify.patch("/:id", async (req) => {
     req.requirePermission("edit_invoices");

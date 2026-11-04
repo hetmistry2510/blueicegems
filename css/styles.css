@@ -2211,6 +2211,67 @@ button.card-desc-hit:focus-visible {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+.inv-order-pick { margin: 0 0 10px; }
+.inv-order-count { font-size: 12px; font-weight: 600; margin-bottom: 6px; color: var(--color-text); }
+.inv-order-menu {
+  margin-top: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  max-height: min(420px, 50vh);
+  overflow-y: auto;
+}
+.inv-order-option {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.inv-order-option:last-child { border-bottom: 0; }
+.inv-order-option:hover,
+.inv-order-option.active { background: var(--color-surface-2); }
+.inv-order-option.added { opacity: 0.72; }
+.inv-order-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--color-surface-2);
+  flex: 0 0 36px;
+}
+.inv-order-thumb-empty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+.inv-order-main { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.inv-order-title { font-weight: 600; font-size: 13px; }
+.inv-order-meta {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inv-order-price { font-weight: 700; font-size: 12px; white-space: nowrap; }
+.inv-order-empty-list { padding: 12px; font-size: 13px; color: var(--color-text-muted); }
+.inv-order-empty {
+  padding: 14px;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  border: 1px dashed var(--color-border);
+  border-radius: 10px;
+}
 .inv-totals { margin-left: auto; width: min(280px, 100%); font-size: 13px; margin-top: 8px; }
 .inv-totals div { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; }
 .inv-totals .grand { font-weight: 700; border-top: 1px solid var(--color-border); margin-top: 4px; padding-top: 6px; }
@@ -4978,17 +5039,17 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .finance-invoice-wrap .table th:nth-child(1) { width: 12%; }
-  .finance-invoice-wrap .table th:nth-child(2) { width: 14%; }
+  .finance-invoice-wrap .table th:nth-child(1) { width: 11%; }
+  .finance-invoice-wrap .table th:nth-child(2) { width: 12%; }
   .finance-invoice-wrap .table th:nth-child(3),
-  .finance-invoice-wrap .table th:nth-child(4) { width: 11%; }
+  .finance-invoice-wrap .table th:nth-child(4) { width: 10%; }
   .finance-invoice-wrap .table th:nth-child(5),
   .finance-invoice-wrap .table th:nth-child(6),
-  .finance-invoice-wrap .table th:nth-child(7) { width: 9%; }
+  .finance-invoice-wrap .table th:nth-child(7) { width: 8%; }
   .finance-invoice-wrap .table th:nth-child(8) { width: 9%; }
   .finance-invoice-wrap .table th:last-child,
   .finance-invoice-wrap .table td.actions-cell {
-    width: 16%;
+    width: 22%;
     overflow: visible;
     text-overflow: clip;
     white-space: normal;
