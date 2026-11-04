@@ -183,6 +183,29 @@ const Dashboard = {
     });
   },
 
+  // Same card the board panel draws, with View / Approve / Reject under it.
+  boardStyleCard(c, opts = {}) {
+    const role = (typeof AppState !== "undefined" && AppState.role) || "owner";
+    const cardHtml = (typeof BoardView !== "undefined" && BoardView.renderCard)
+      ? BoardView.renderCard(c, role, { static: true, showPrice: true })
+      : "";
+    const id = esc(c.id);
+    const roleArg = esc(role);
+    return `
+      <div class="pipeline-board-card">
+        ${cardHtml}
+        <div class="approval-row-actions" onclick="event.stopPropagation()">
+          <button class="btn btn-sm" onclick="Kanban.openCard('${id}','${roleArg}')">View</button>
+          ${opts.approve ? `
+            <button class="btn btn-sm btn-primary" onclick="Dashboard.quickApprove('${id}')">Approve</button>
+            <button class="btn btn-sm" style="color:var(--color-danger);" onclick="Dashboard.rejectRequest('${id}')">Reject</button>
+          ` : `
+            <button class="btn btn-sm btn-primary" onclick="Kanban.openCard('${id}','${roleArg}')">Open</button>
+          `}
+        </div>
+      </div>`;
+  },
+
   renderStatusShowcase() {
     const designBoard = Dashboard._designBoard() || (DATA.boards || [])[0];
     const boardId = Dashboard._selectedBoardId || designBoard?.id || "b1";
@@ -231,31 +254,10 @@ const Dashboard = {
             </button>
           </div>
         </div>
-        <div class="design-requests-scroll" style="max-height:280px;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-right:4px;">
-          ${cards.map(c => {
-            const clientCode = esc(c.clientCode || (typeof clientById === "function" && clientById(c.clientId)?.code) || (typeof clientLabel === "function" && clientLabel(c.clientId)) || c.clientName || "CL-001");
-            const metalOrCat = esc(c.category || c.metal || (c.labels && c.labels[0]) || "gold");
-            const priceVal = inr(c.budget || c.finalPrice || 0);
-            const needsApprove = c.approvalStatus === "pending";
-            return `
-              <div class="approval-row" style="cursor:pointer;" onclick="Kanban.openCard('${esc(c.id)}','owner')">
-                <div class="approval-row-icon">${c.icon || "💍"}</div>
-                <div class="approval-row-main">
-                  <div class="approval-row-title">${esc(c.title)}</div>
-                  <div class="approval-row-meta">${clientCode} · ${esc(c.id)} · ${metalOrCat} · ${priceVal}</div>
-                </div>
-                <div class="approval-row-actions" onclick="event.stopPropagation()">
-                  <button class="btn btn-sm" onclick="Kanban.openCard('${esc(c.id)}','owner')">View</button>
-                  ${needsApprove ? `
-                    <button class="btn btn-sm btn-primary" onclick="Dashboard.quickApprove('${esc(c.id)}')">Approve</button>
-                    <button class="btn btn-sm" style="color:var(--color-danger);" onclick="Dashboard.rejectRequest('${esc(c.id)}')">Reject</button>
-                  ` : `
-                    <button class="btn btn-sm btn-primary" onclick="Kanban.openCard('${esc(c.id)}','owner')">Open</button>
-                  `}
-                </div>
-              </div>
-            `;
-          }).join("")}
+        <div class="design-requests-scroll pipeline-board-scroll">
+          <div class="pipeline-board-grid">
+          ${cards.map(c => Dashboard.boardStyleCard(c, { approve: c.approvalStatus === "pending" })).join("")}
+          </div>
           ${cards.length === 0 ? `
             <div class="empty" style="padding:28px 0;">
               <div class="empty-icon">📭</div>
@@ -956,20 +958,10 @@ const Dashboard = {
         <div class="card-title">Awaiting Approval</div>
         ${pendingRequests.length === 0
           ? '<div class="empty"><div class="empty-icon">✅</div>No design requests waiting on you</div>'
-          : `<div class="design-requests-scroll" style="max-height:360px;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-right:4px;">
-            ${pendingRequests.map(card => `
-              <div class="approval-row">
-                <div class="approval-row-icon">${card.icon || "💍"}</div>
-                <div class="approval-row-main">
-                  <div class="approval-row-title">${esc(card.title)}</div>
-                  <div class="approval-row-meta">${esc(card.clientName || "Client")} · ${esc(card.id)} · ${inr(card.budget || card.finalPrice || 0)}</div>
-                </div>
-                <div class="approval-row-actions">
-                  <button class="btn btn-sm" onclick="Kanban.openCard('${esc(card.id)}','owner')">View</button>
-                  <button class="btn btn-sm btn-primary" onclick="Dashboard.quickApprove('${esc(card.id)}')">Approve</button>
-                  <button class="btn btn-sm" style="color:var(--color-danger);" onclick="Dashboard.rejectRequest('${esc(card.id)}')">Reject</button>
-                </div>
-              </div>`).join("")}
+          : `<div class="design-requests-scroll pipeline-board-scroll">
+            <div class="pipeline-board-grid">
+            ${pendingRequests.map(card => Dashboard.boardStyleCard(card, { approve: true })).join("")}
+            </div>
             </div>`}
       </div>
 
@@ -1139,20 +1131,10 @@ const Dashboard = {
           <div class="card-title">Awaiting Your Approval</div>
           ${pending.length === 0
             ? '<div class="empty"><div class="empty-icon">✅</div>No pending approvals</div>'
-            : `<div class="design-requests-scroll" style="max-height:400px;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-right:4px;">
-            ${pending.map(c => `
-            <div class="approval-row">
-              <div class="approval-row-icon">${c.icon}</div>
-              <div class="approval-row-main">
-                <div class="approval-row-title">${esc(c.title)}</div>
-                <div class="approval-row-meta">${esc(c.clientCode || clientById(c.clientId)?.code || clientLabel(c.clientId) || c.clientName || "")} · ${esc(c.id)} · ${esc(c.category || c.metal || "Custom")} · ${inr(c.budget)}</div>
-              </div>
-              <div class="approval-row-actions">
-                <button class="btn btn-sm" onclick="Kanban.openCard('${esc(c.id)}','sales')">View</button>
-                <button class="btn btn-sm btn-primary" onclick="Dashboard.quickApprove('${esc(c.id)}')">Approve</button>
-                <button class="btn btn-sm" style="color:var(--color-danger);" onclick="Dashboard.rejectRequest('${esc(c.id)}')">Reject</button>
-              </div>
-            </div>`).join("")}
+            : `<div class="design-requests-scroll pipeline-board-scroll">
+            <div class="pipeline-board-grid">
+            ${pending.map(c => Dashboard.boardStyleCard(c, { approve: true })).join("")}
+            </div>
             </div>`}
         </div>
         <div class="card">
@@ -1231,7 +1213,7 @@ const Dashboard = {
         notifyClientOfCardPhaseChange(card, moved.designerBoard, targetColObj);
       }
 
-      showToast(`✓ ${cardId} approved → moved to Designer Board`);
+      showToast(`✓ ${cardId} approved → New Design Request`);
     } else {
       showToast(`✓ ${cardId} approved`);
     }

@@ -357,7 +357,7 @@ function cardsForOwnerOrders(board) {
   if (!main) return [];
   const byId = new Map((DATA.boards || []).map(b => [b.id, b]));
   const candidates = (DATA.cards || []).filter(c => {
-    if (!c || c.archived || !c.clientId) return false;
+    if (!c || c.archived || !c.clientId || cardWaitsForApproval(c)) return false;
     return _isOwnerOrderSourceBoard(byId.get(c.boardId), main.id);
   });
   const ids = new Set(candidates.map(c => c.id));
@@ -456,8 +456,27 @@ function findMatchingBoardColumn(sourceBoard, targetBoard, sourceColumnId) {
   const exactMatch = targetBoard.columns?.find(col => normalizeBoardColumnName(col.name) === normalizedTarget);
   if (exactMatch) return exactMatch;
 
+  // "New Design" and "New Design Request" are the same first step. Never
+  // substitute Design in Progress when that step is what was asked for.
+  const aliases = {
+    "new design request": ["new design", "new"],
+    "new design": ["new design request", "new"],
+    "new": ["new design request", "new design"],
+  }[normalizedTarget] || [];
+  const aliasMatch = targetBoard.columns?.find(col => aliases.includes(normalizeBoardColumnName(col.name)));
+  if (aliasMatch) return aliasMatch;
+  if (normalizedTarget === "new design request" || normalizedTarget === "new design" || normalizedTarget === "new") {
+    return null;
+  }
+
   const fallback = targetBoard.columns?.find(col => normalizeBoardColumnName(col.name) === normalizeBoardColumnName("Design in Progress"));
   return fallback || targetBoard.columns?.[0] || null;
+}
+
+function findNewDesignRequestColumn(board) {
+  if (!board) return null;
+  const names = ["new design request", "new design", "new"];
+  return (board.columns || []).find(col => names.includes(normalizeBoardColumnName(col.name))) || null;
 }
 
 function findLinkedCard(card) {
@@ -978,7 +997,8 @@ function ensureDesignerBoardCard(card, options = {}) {
   const designerBoard = (typeof getDesignerBoard === "function") ? getDesignerBoard() : null;
   if (!designerBoard) return null;
 
-  const targetColumnId = designerBoard.columns?.[0]?.id || null;
+  const targetColumn = findNewDesignRequestColumn(designerBoard) || designerBoard.columns?.[0] || null;
+  const targetColumnId = targetColumn?.id || null;
   if (!targetColumnId) return null;
 
   const fromBoard = (typeof getBoard === "function") ? getBoard(card.boardId) : null;
@@ -1029,6 +1049,8 @@ function ensureDesignerBoardCard(card, options = {}) {
   card.linkedCardId = designerCard.id;
   card.approvalStatus = "approved";
   card.accepted = true;
+  const homeColumn = findNewDesignRequestColumn(fromBoard);
+  if (homeColumn) card.status = homeColumn.id;
   card.activity = card.activity || [];
   card.activity.unshift({ time: "just now", text: `Approved - remains visible on ${fromBoard?.name || "your order board"}` });
 
@@ -1046,7 +1068,7 @@ function ensureDesignerBoardCard(card, options = {}) {
   // Completed, Order Confirmed), instead of a separate, localStorage-only
   // mechanism. This ensures the client's own card also gets a real backend
   // API.cards.move() call for this first phase, not just subsequent ones.
-  const firstColumn = designerBoard.columns?.[0] || null;
+  const firstColumn = targetColumn;
   if (typeof syncLinkedClientCard === "function" && firstColumn) {
     syncLinkedClientCard(designerCard, designerBoard, firstColumn, {
       activityText: `Approved by ${approverName} - now in ${firstColumn.name}`,
@@ -1218,6 +1240,21 @@ function getBoardColumn(boardId, colId) {
 }
 function cardsOnBoard(boardId) {
   return DATA.cards.filter(c => c.boardId === boardId && !c.archived);
+}
+
+// A client submission stays off every working board until Owner/Sales
+// approves it. Approval drops it into New Design Request. The client who
+// sent it can still see the pending or rejected card on their own board.
+function cardWaitsForApproval(card) {
+  const status = card && card.approvalStatus;
+  return status === "pending" || status === "rejected";
+}
+
+function cardsReadyForBoard(cards, board, role) {
+  const r = String(role || "").toLowerCase();
+  const clientOwn = r === "client" && board && board.clientId;
+  if (clientOwn) return cards || [];
+  return (cards || []).filter(c => c && !cardWaitsForApproval(c));
 }
 
 // Cards to actually SHOW for a board, including - for a client's own board -

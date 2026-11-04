@@ -41,7 +41,7 @@ const DATA = {
   notifications: [],
 
   automations: [
-    { id: "a1", trigger: "Sales approves design", action: "Move to 'Design in Progress' → Notify HOD", active: true },
+    { id: "a1", trigger: "Sales approves design", action: "Move to 'New Design Request' → Notify HOD", active: true },
     { id: "a2", trigger: "Sales approval pending > 1 day", action: "Send reminder to assigned salesperson", active: true },
     { id: "a3", trigger: "Sales approval pending > 2 days", action: "Escalate to manager + Owner", active: true },
     { id: "a4", trigger: "Designer marks Done", action: "Move to 'Design Done' → Notify Sales", active: true },

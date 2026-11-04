@@ -828,6 +828,42 @@ function rehydrateDesignerBoardLinks(designerBoard) {
   });
 }
 
+// Drop the browser copies of an order that was just deleted. Without this,
+// the next data load rebuilds the designer or production twin and the card
+// shows up again at the top of the first column.
+function forgetPersistedOrderCopies(ids) {
+  const wanted = new Set((ids || []).filter(Boolean).map(String));
+  if (!wanted.size) return;
+  const prefixes = [CLIENT_DESIGNER_LINK_PREFIX, CLIENT_PRODUCTION_LINK_PREFIX, CLIENT_CARD_MEDIA_PREFIX];
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      const prefix = prefixes.find(p => key.startsWith(p));
+      if (!prefix) continue;
+      const rest = key.slice(prefix.length);
+      if (wanted.has(rest)) {
+        localStorage.removeItem(key);
+        continue;
+      }
+      if (prefix === CLIENT_CARD_MEDIA_PREFIX) continue;
+      const rec = _loadJSON(key, null);
+      if (!rec || typeof rec !== "object") continue;
+      const hit = [rec.sourceCardId, rec.sourceDbId, rec.designerCardId, rec.designerDbId, rec.productionCardId, rec.productionDbId]
+        .some(v => v && wanted.has(String(v)));
+      if (hit) localStorage.removeItem(key);
+    }
+  } catch (e) { /* storage may be unavailable */ }
+  try {
+    const map = _loadJSON(CLIENT_ORDERS_KEY, {});
+    let changed = false;
+    Object.keys(map || {}).forEach(k => {
+      if (wanted.has(String(k))) { delete map[k]; changed = true; }
+    });
+    if (changed) _saveJSON(CLIENT_ORDERS_KEY, map);
+  } catch (e) { /* best-effort */ }
+}
+
 // Re-apply any persisted approve/reject decisions onto DATA.cards. Safe to call
 // any time - on first load, and again after bootstrap.js re-fetches cards from
 // the live API (see bootstrap.js).

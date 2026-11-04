@@ -98,7 +98,7 @@ on conflict (id) do update set name = excluded.name, icon = excluded.icon, sort_
 
 -- Default automations
 insert into public.automation_rules(trigger, action, is_active) values
-  ('Sales approves design',            'Move to In Progress, notify HOD',           true),
+  ('Sales approves design',            'Move to New Design Request, notify HOD',   true),
   ('Sales approval pending > 1 day',   'Send reminder to assigned salesperson',     true),
   ('Sales approval pending > 2 days',  'Escalate to manager + Owner',               true),
   ('Designer marks Done',              'Move to Design Done, notify Sales',         true),
@@ -109,3 +109,9 @@ insert into public.automation_rules(trigger, action, is_active) values
   ('Invoice overdue',                  'Send reminder day 1, 7, 14, 30',            true),
   ('Shipping tracking added',          'Notify client via SMS + Email',             true)
 on conflict do nothing;
+
+-- Older seeds moved an approved design straight into Design in Progress.
+update public.automation_rules
+set action = 'Move to New Design Request, notify HOD'
+where trigger = 'Sales approves design'
+  and action ilike '%in progress%';

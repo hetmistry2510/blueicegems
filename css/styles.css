@@ -853,6 +853,36 @@ body.client-mode .sidebar-footer { display: none; }
   margin-top: 2px;
 }
 .kcard-copy { flex: 1; min-width: 0; }
+.kcard-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 3px;
+}
+.kcard-number,
+.kcard-client-no {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  line-height: 16px;
+  white-space: nowrap;
+  word-break: keep-all;
+  overflow-wrap: normal;
+  vertical-align: middle;
+}
+.kcard-number {
+  background: #1e2a5e;
+  color: #fff;
+}
+.kcard-client-no {
+  background: #fff7ed;
+  color: #9a3412;
+}
 .kcard-title {
   font-weight: 600;
   font-size: 13.5px;
@@ -4366,6 +4396,12 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
     height: 92px !important;
     object-fit: cover;
   }
+  .kanban.kanban-cols-3 .kcard-number,
+  .kanban.kanban-cols-3 .kcard-client-no {
+    font-size: 10.5px;
+    line-height: 15px;
+    padding: 0 5px;
+  }
   .kanban.kanban-cols-3 .kcard-desc,
   .kanban.kanban-cols-3 .kcard-specs,
   .kanban.kanban-cols-3 .kcard-owner-facts,
@@ -4968,6 +5004,16 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
 
 /* Approval rows: title and price stay readable, buttons sit on the next line when the card is narrow. */
 .design-requests-scroll { container-type: inline-size; }
+.pipeline-board-scroll { max-height: 560px; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 4px; }
+.pipeline-board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.pipeline-board-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pipeline-board-card .kcard { width: 100%; }
+.pipeline-board-card .approval-row-actions { justify-content: flex-end; flex-wrap: wrap; }
 .approval-row {
   display: flex;
   align-items: center;

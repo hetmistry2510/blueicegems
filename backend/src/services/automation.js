@@ -84,7 +84,10 @@ export async function runScheduledAutomations() {
 async function execute(rule, event, context) {
   const kinds = actionKinds(rule.action);
   const card = context.card;
-  if (kinds.includes("move_progress") && card) await moveCard(card, /in progress/i);
+  // Approving a request starts it in New Design Request. Design in Progress
+  // is a later step, chosen by hand after the design is on the board.
+  if (event === "card_approved" && card) await moveCard(card, /new design request|^new design$|^new$/i);
+  else if (kinds.includes("move_progress") && card) await moveCard(card, /in progress/i);
   if (kinds.includes("move_done") && card) await moveCard(card, /design done|^done$/i);
   if (kinds.includes("move_confirmed") && card) await moveCard(card, /confirmed/i);
   if (kinds.includes("invoice") && card) {

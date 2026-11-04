@@ -382,6 +382,7 @@ function cardsForDesignStudio(studioBoard) {
   const viewerIsDesigner = ((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase() === "designer";
   const raw = (DATA.cards || []).filter(c => {
     if (c.archived || c.hiddenFromDesigner || !boardIds.has(c.boardId)) return false;
+    if (typeof cardWaitsForApproval === "function" && cardWaitsForApproval(c)) return false;
     // Order Confirmed is the end of design. The designer must not keep
     // seeing the job after it has been handed to production.
     if (viewerIsDesigner && typeof getBoardColumn === "function" && typeof columnIsAfterOrderConfirm === "function") {
@@ -837,6 +838,7 @@ const ProjectsView = {
     if (r === "designer" && !designerHome) {
       cards = cards.filter(c => !c.hiddenFromDesigner);
     }
+    if (typeof cardsReadyForBoard === "function") cards = cardsReadyForBoard(cards, board, r);
 
     // Client board, Designer Board, and the owner's All Orders board:
     // arrange designs by card number, descending
@@ -937,7 +939,12 @@ const ProjectsView = {
     let changed = false;
     for (const row of rows) {
       if (!row || !row.id) continue;
-      const matches = (DATA.cards || []).filter(c => c && c.dbId === row.id);
+      // Designer and production copies share the real order's database id.
+      // Writing this row onto every copy moved the twin onto the same
+      // column, so deleting the order left that twin sitting at the top.
+      let matches = (DATA.cards || []).filter(c => c && c.dbId === row.id);
+      const primary = matches.filter(c => !c.sourceCardId && !(c.labels || []).some(l => String(l).startsWith("handoff:")));
+      if (primary.length) matches = primary;
       for (const local of matches) {
         const nextPos = Number(row.position ?? 0);
         const pos = Number.isFinite(nextPos) ? nextPos : 0;
@@ -1511,7 +1518,7 @@ const ProjectsView = {
     AppState.refresh();
   },
 
-  renderCard(c, role) {
+  renderCard(c, role, opts = {}) {
     const priority = (c.priority || (c.labels && c.labels[0]) || "MEDIUM").toUpperCase();
 
     const priorityClass =
@@ -1537,6 +1544,9 @@ const ProjectsView = {
     const clientDisplayName = hideBusiness
       ? ""
       : (clientObj?.name || (c.clientName && c.clientName !== "Internal" ? c.clientName : (c.clientId ? (typeof clientLabel === "function" ? clientLabel(c.clientId) : "Client") : "Internal")));
+    const clientNo = hideBusiness
+      ? ""
+      : (clientObj?.code || c.clientCode || (/^\d+$/.test(String(clientDisplayName || "").trim()) ? String(clientDisplayName).trim() : ""));
     const isInternal = !clientObj && (!c.clientId || c.clientName === "Internal");
 
     const specs = [];
@@ -1587,7 +1597,8 @@ const ProjectsView = {
     }).filter(Boolean).join("");
     const viewOnlyMember = typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("editor");
     const coarsePointer = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
-    const lockDrag = c._mirrored || viewOnlyMember;
+    const lockDrag = !!opts.static || c._mirrored || viewOnlyMember;
+    const showPrice = priceVal > 0 && (isOwner || !!opts.showPrice);
     const canResubmit = c.approvalStatus === "rejected"
       && (role === "client" || (typeof AppState !== "undefined" && AppState.role === "client"))
       && !viewOnlyMember;
@@ -1636,6 +1647,10 @@ const ProjectsView = {
           <div class="kcard-main">
             ${statusIconHtml}
             <div class="kcard-copy">
+              <div class="kcard-numbers">
+                <span class="kcard-number" title="Card number">${esc(c.id)}</span>
+                ${clientNo ? `<span class="kcard-client-no" title="Client number">${esc(clientNo)}</span>` : ""}
+              </div>
               <div class="kcard-title">${esc(c.title || "Untitled Card")}</div>
               ${c._realBoardId ? `<div class="kcard-board-name">${esc((typeof getBoard === "function" && getBoard(c._realBoardId)?.name) || "")}</div>` : ""}
               ${c.description && c.description.trim() !== (c.title || '').trim() ? `
@@ -1646,9 +1661,8 @@ const ProjectsView = {
 
           <!-- Subtle meta line: ID · Client · Metal -->
           <div class="kcard-specs">
-            <span class="kcard-spec-id">${esc(c.id)}</span>
-            ${clientDisplayName && clientDisplayName !== "Internal" ? `<span class="kcard-spec-dot">·</span><span>👤 ${esc(clientDisplayName)}</span>` : ""}
-            ${c.metal ? `<span class="kcard-spec-dot">·</span><span>🟡 ${esc(metalLabel(c.metal))}</span>` : ""}
+            ${clientDisplayName && clientDisplayName !== "Internal" && clientDisplayName !== clientNo ? `<span>👤 ${esc(clientDisplayName)}</span>` : ""}
+            ${c.metal ? `${clientDisplayName && clientDisplayName !== "Internal" && clientDisplayName !== clientNo ? `<span class="kcard-spec-dot">·</span>` : ""}<span>🟡 ${esc(metalLabel(c.metal))}</span>` : ""}
           </div>
           ${ownerFacts ? `<div class="kcard-owner-facts">${ownerFacts}</div>` : ""}
 
@@ -1705,8 +1719,8 @@ const ProjectsView = {
                 </span>
               ` : ""}
 
-              ${isOwner && priceVal > 0 ? `
-                <span class="kcard-price owner-only-inline" title="Order Budget / Price (Click to edit)" onclick="event.stopPropagation(); BoardView.quickSetBudget('${c.id}')">
+              ${showPrice ? `
+                <span class="kcard-price${isOwner ? " owner-only-inline" : ""}" title="${isOwner ? "Order Budget / Price (Click to edit)" : "Order price"}" ${isOwner ? `onclick="event.stopPropagation(); BoardView.quickSetBudget('${c.id}')"` : ""}>
                   💰 ${inr(priceVal)}
                 </span>
               ` : ""}
@@ -1991,7 +2005,8 @@ const ProjectsView = {
         ? cardsForOwnerOrders(board)
         : (typeof cardsOnBoard === "function" ? cardsOnBoard(board.id) : []);
     if (role === "designer" && !designerHome) cards = cards.filter(c => !c.hiddenFromDesigner);
-    return (cards || []).filter(c => c && !c.archived);
+    cards = (cards || []).filter(c => c && !c.archived);
+    return typeof cardsReadyForBoard === "function" ? cardsReadyForBoard(cards, board, role) : cards;
   },
   _realCard(card) {
     if (!card) return null;
@@ -2621,7 +2636,7 @@ const ProjectsView = {
         {
           id: "ord_1",
           trigger: "Sales approves design request",
-          action: "Move to 'Design in Progress' → Notify Head of Design & assign lead",
+          action: "Move to 'New Design Request' → Notify Head of Design & assign lead",
           desc: "Instantly routes newly approved client orders to the design team without waiting"
         },
         {
@@ -5964,14 +5979,76 @@ const ProjectsView = {
     showToast("✓ Unarchived");
     BoardView.openCardDetail(cardId, AppState.role);
   },
+  // One order is stored as several cards: the client's card, the designer
+  // copy, and the production hand-off. They share an id, a database id, or
+  // a link. Removing only the one on screen left the other copy in the
+  // column, which then sorted to the top.
+  _cardFamily(seed) {
+    const all = DATA.cards || [];
+    const picked = new Set();
+    const queue = seed ? [seed] : [];
+    const tied = (a, b) => {
+      if (!a || !b || a === b) return false;
+      if (a.id && b.id && a.id === b.id) return true;
+      if (a.dbId && b.dbId && a.dbId === b.dbId) return true;
+      if (a.sourceCardId && (a.sourceCardId === b.id || a.sourceCardId === b.dbId)) return true;
+      if (b.sourceCardId && (b.sourceCardId === a.id || b.sourceCardId === a.dbId)) return true;
+      if (a.linkedCardId && a.linkedCardId !== a.id && (a.linkedCardId === b.id || a.linkedCardId === b.dbId)) return true;
+      if (b.linkedCardId && b.linkedCardId !== b.id && (b.linkedCardId === a.id || b.linkedCardId === a.dbId)) return true;
+      if (a.id && (b.id === `${a.id}-DES` || b.id === `${a.id}-PROD`)) return true;
+      if (b.id && (a.id === `${b.id}-DES` || a.id === `${b.id}-PROD`)) return true;
+      const marked = (card, other) => (card.labels || []).some(l => {
+        const s = String(l || "");
+        return s.startsWith("handoff:") && (s === `handoff:${other.dbId}` || s === `handoff:${other.id}`);
+      });
+      return marked(a, b) || marked(b, a);
+    };
+    while (queue.length) {
+      const cur = queue.pop();
+      if (!cur || picked.has(cur)) continue;
+      picked.add(cur);
+      all.forEach(c => {
+        if (!picked.has(c) && tied(cur, c)) queue.push(c);
+      });
+    }
+    return [...picked];
+  },
+
   async deleteCard(cardId) {
     BoardView.closeCardMenu();
     if (!confirm("Remove this card permanently?")) return;
-    const idx = DATA.cards.findIndex(x => x.id === cardId);
-    const c = idx >= 0 ? DATA.cards[idx] : null;
-    if (idx >= 0) DATA.cards.splice(idx, 1);
-    if (isLiveMode() && c?.dbId) {
-      try { await API.cards.delete(c.dbId); } catch (e) { showToast("Deleted locally (" + e.message + ")"); }
+    const seed = (DATA.cards || []).find(x => x.id === cardId);
+    if (!seed) return;
+    const family = BoardView._cardFamily(seed);
+    const removed = [];
+    family.forEach(c => {
+      const idx = (DATA.cards || []).indexOf(c);
+      if (idx < 0) return;
+      removed.push(DATA.cards[idx]);
+      DATA.cards.splice(idx, 1);
+      if (BoardView._orderRank) BoardView._orderRank.delete(c.id);
+    });
+    const remembered = [];
+    removed.forEach(c => {
+      if (c.id) remembered.push(c.id);
+      if (c.dbId) remembered.push(c.dbId);
+      if (c.sourceCardId) remembered.push(c.sourceCardId);
+      if (c.linkedCardId) remembered.push(c.linkedCardId);
+    });
+    if (typeof forgetPersistedOrderCopies === "function") forgetPersistedOrderCopies(remembered);
+    const dbIds = [...new Set(removed.map(c => c.dbId).filter(id => id && isUuid(id)))];
+    if (isLiveMode() && dbIds.length) {
+      const failures = [];
+      for (const id of dbIds) {
+        try { await API.cards.delete(id); }
+        catch (e) { failures.push(e); }
+      }
+      if (failures.length === dbIds.length) {
+        removed.forEach(c => DATA.cards.push(c));
+        showToast("Could not remove that card. Please try again.");
+        AppState.refresh();
+        return;
+      }
     }
     showToast("🗑 Deleted");
     closeModal();

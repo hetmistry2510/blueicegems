@@ -376,10 +376,24 @@ export default async function cardsRoutes(fastify) {
   });
 
   // -------- DELETE --------
+  // The production copy is a second row tagged handoff:<source id>. Deleting
+  // only the source left that copy on the board, so the same order came
+  // back at the top and had to be removed again.
   fastify.delete("/:id", async (req) => {
     const user = req.requirePermission("delete_cards");
-    await serviceClient.from("cards").delete().eq("id", req.params.id);
-    await audit({ actorId: user.id, action: "card_deleted", entityType: "card", entityId: req.params.id });
+    const id = req.params.id;
+    const ids = [id];
+    const { data: copies, error: copyErr } = await serviceClient
+      .from("cards")
+      .select("id")
+      .contains("labels", [`handoff:${id}`]);
+    if (copyErr) throw copyErr;
+    for (const row of copies || []) {
+      if (row?.id && row.id !== id) ids.push(row.id);
+    }
+    const { error } = await serviceClient.from("cards").delete().in("id", ids);
+    if (error) throw error;
+    await audit({ actorId: user.id, action: "card_deleted", entityType: "card", entityId: id });
     return { ok: true };
   });
 
