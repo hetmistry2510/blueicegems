@@ -1553,7 +1553,7 @@ const TodoList = {
     const me = TodoList.currentUser();
     const myId = me && me.id;
     const role = (me && TodoList.postOf(me)) || (typeof AppState !== "undefined" && AppState.role) || "";
-    const internal = (DATA.users || []).filter(u => TodoList.postOf(u) !== "client" && u.id !== myId);
+    const internal = (DATA.users || []).filter(u => u.active !== false && TodoList.postOf(u) !== "client" && u.id !== myId);
     if (role === "client") {
       return { kind: "self", allLabel: "", people: [], hint: "This list is only yours." };
     }

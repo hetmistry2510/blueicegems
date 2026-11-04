@@ -259,7 +259,10 @@ const Attendance = {
       }
       if (person.name && map.get(person.id).name === "Staff") map.get(person.id).name = person.name;
     };
+    // Only people who are on the team list. Old check-in rows must not
+    // put a removed employee back on Today, History, or Hours.
     for (const user of (typeof DATA !== "undefined" ? DATA.users : []) || []) {
+      if (user.active === false) continue;
       add({
         id: user.id,
         name: user.name,
@@ -267,12 +270,6 @@ const Attendance = {
         email: user.email || "",
         departmentId: user.departmentId || "",
       });
-    }
-    const me = this.self();
-    if (me.role !== "owner") add(me);
-    for (const [userId, byDate] of Object.entries(this.store.days || {})) {
-      const sample = Object.values(byDate)[0];
-      if (sample) add({ id: userId, name: sample.userName, role: sample.role });
     }
     return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
   },
@@ -673,7 +670,9 @@ const Attendance = {
 
   leavesInScope() {
     const rows = this.store.leaves || [];
-    const scoped = this.isSelfView() ? rows.filter((leave) => leave.userId === this.self().id) : rows.slice();
+    const scoped = this.isSelfView()
+      ? rows.filter((leave) => leave.userId === this.self().id)
+      : rows.filter((leave) => this.roster().some((person) => person.id === leave.userId));
     return scoped.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
   },
 

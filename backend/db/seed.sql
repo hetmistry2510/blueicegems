@@ -73,10 +73,19 @@ on conflict do nothing;
 insert into public.departments(id, name, icon, color, description) values
   ('d1','Executive',       '👑','#1e2a5e','Business leadership & ownership'),
   ('d2','Sales & CRM',     '💼','#b46b00','Client relationships, deals, follow-ups'),
-  ('d3','Design Studio',   '🎨','#6d28d9','Creative design team - CAD, sketches, prototyping'),
   ('d4','Production',      '🏭','#a87a1e','Manufacturing - wax, casting, setting, polish, QC'),
   ('d5','Finance & Admin', '📊','#1a5fb4','Accounts, tax, invoicing, operations')
 on conflict (id) do update set name = excluded.name, icon = excluded.icon;
+
+-- Design Studio is no longer a department. Clear members, then delete it.
+update public.profiles
+set department_id = null
+where department_id in (
+  select id from public.departments
+  where id = 'd3' or lower(trim(name)) = 'design studio'
+);
+delete from public.departments
+where id = 'd3' or lower(trim(name)) = 'design studio';
 
 -- Catalog categories
 insert into public.catalog_categories(id, name, icon, color, description, sort_order) values

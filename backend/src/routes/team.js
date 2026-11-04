@@ -142,6 +142,9 @@ export default async function teamRoutes(fastify) {
     const { error } = await serviceClient.from("profiles")
       .update({ is_active: false }).eq("id", req.params.id);
     if (error) throw error;
+    await serviceClient.from("card_assignees").delete().eq("user_id", req.params.id);
+    await serviceClient.from("card_watchers").delete().eq("user_id", req.params.id);
+    await serviceClient.from("board_members").delete().eq("user_id", req.params.id);
     await audit({ actorId: user.id, action: "member_deactivated", entityType: "profile", entityId: req.params.id });
     return { ok: true };
   });

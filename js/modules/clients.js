@@ -333,10 +333,10 @@ const Clients = {
             <tbody>
               ${pmts.map(p => `<tr>
                 <td><strong>${esc(p.id)}</strong></td>
-                <td>${fmtDate(p.date)}</td>
-                <td>${esc(p.invoice || "-")}</td>
-                <td>${esc(p.mode || "-")}</td>
-                <td>${inr(p.amount)}</td>
+                <td data-label="Date">${fmtDate(p.date)}</td>
+                <td data-label="Invoice">${esc(p.invoice || "-")}</td>
+                <td data-label="Mode">${esc(p.mode || "-")}</td>
+                <td data-label="Amount">${inr(p.amount)}</td>
               </tr>`).join("")}
             </tbody>
           </table>`}
@@ -355,14 +355,15 @@ const Clients = {
         <tbody>
           ${invs.map(i => {
             const bal = (i.amount || 0) - (i.paid || 0);
+            const status = String(i.status || "unpaid").toLowerCase();
             return `<tr>
               <td><strong>${esc(i.id)}</strong></td>
-              <td>${fmtDate(i.date)}</td>
-              <td>${fmtDate(i.dueDate)}</td>
-              <td>${inr(i.amount)}</td>
-              <td>${inr(i.paid)}</td>
-              <td><strong>${inr(bal)}</strong></td>
-              <td><span class="status-pill status-${i.status}">${(i.status || "").toUpperCase()}</span></td>
+              <td data-label="Date">${fmtDate(i.date)}</td>
+              <td data-label="Due">${fmtDate(i.dueDate)}</td>
+              <td data-label="Amount">${inr(i.amount)}</td>
+              <td data-label="Paid">${inr(i.paid)}</td>
+              <td data-label="Balance"><strong style="${bal > 0 ? "color:var(--color-danger);" : ""}">${inr(bal)}</strong></td>
+              <td data-label="Status"><span class="status-pill status-${esc(status)}">${esc(status.toUpperCase())}</span></td>
             </tr>`;
           }).join("")}
         </tbody>

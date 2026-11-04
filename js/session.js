@@ -90,8 +90,6 @@ const Session = {
     const id = ({
       owner: "d1",
       sales: "d2",
-      hod: "d3",
-      designer: "d3",
       production: "d4",
       accountant: "d5",
     })[role];
@@ -99,12 +97,15 @@ const Session = {
   },
 
   // People whose work belongs in the current view.
-  // Signed in: just you. Previewing: everyone in that department.
+  // Signed in: just you. Previewing a department: everyone in it.
+  // Previewing a role with no department: everyone in that role.
   scopeIds() {
     if (Session.isPreviewing()) {
+      if (typeof DATA === "undefined") return [];
       const dept = Session.departmentForRole(Session.roleId());
-      if (!dept || typeof DATA === "undefined") return [];
-      return (DATA.users || []).filter(u => u.departmentId === dept.id).map(u => u.id);
+      if (dept) return (DATA.users || []).filter(u => u.departmentId === dept.id).map(u => u.id);
+      const role = Session.roleId();
+      return (DATA.users || []).filter(u => (u.roleId || u.role) === role).map(u => u.id);
     }
     const id = Session.userId();
     return id ? [id] : [];
@@ -183,8 +184,14 @@ const Session = {
         return { name, roleLabel: "Client", initials: initialsOf(name), color: "#c9a86c" };
       }
       const dept = Session.departmentForRole(role);
+      const roleMeta = (typeof DATA !== "undefined" && DATA.roles || []).find(r => r.id === role);
       const name = dept?.name || roleLabelFor(role);
-      return { name, roleLabel: "Department", initials: initialsOf(name), color: dept?.color || "#1e2a5e" };
+      return {
+        name,
+        roleLabel: dept ? "Department" : roleLabelFor(role),
+        initials: initialsOf(name),
+        color: dept?.color || roleMeta?.color || "#1e2a5e",
+      };
     }
     // Demo fallback
     const role = Session.roleId();

@@ -1055,10 +1055,10 @@ const Dashboard = {
             ${invs.map(i => `
               <tr>
                 <td><strong>${esc(i.id)}</strong></td>
-                <td>${esc(i.clientName)}</td>
-                <td>${fmtDate(i.date)}</td>
-                <td>${inr(i.amount)}</td>
-                <td><span class="status-pill status-${esc(i.status || "open")}">${esc(String(i.status || "open").toUpperCase())}</span></td>
+                <td data-label="Client">${esc(i.clientName)}</td>
+                <td data-label="Date">${fmtDate(i.date)}</td>
+                <td data-label="Amount">${inr(i.amount)}</td>
+                <td data-label="Status"><span class="status-pill status-${esc(i.status || "open")}">${esc(String(i.status || "open").toUpperCase())}</span></td>
               </tr>
             `).join("")}
           </tbody>
@@ -1367,7 +1367,7 @@ const Dashboard = {
   // ────────────────────────────────────────
   renderHOD() {
     const me = typeof Session !== "undefined" && Session.user ? userById(Session.userId()) : null;
-    const designers = DATA.users.filter(u => u.role === "designer");
+    const designers = DATA.users.filter(u => u.active !== false && (u.role === "designer" || u.roleId === "designer"));
     const progressCols = Dashboard._designColIds(["Design in Progress","Design Changes","progress","change"]);
     const unassigned = DATA.cards.filter(c => progressCols.includes(c.status) && (!c.assignees || c.assignees.length === 0));
     const allActive = DATA.cards.filter(c => progressCols.includes(c.status));
@@ -1381,8 +1381,8 @@ const Dashboard = {
     const html = `
       <div class="page-header">
         <div>
-          <h1 class="page-title">Design Studio</h1>
-          <div class="page-sub">${(typeof Session !== "undefined" && Session.isPreviewing && Session.isPreviewing()) ? `${esc(Session.departmentForRole("hod")?.name || "Design Studio")} · ${allActive.length} active designs across the studio` : `Welcome, ${esc(me?.name || "")}  -  ${allActive.length} active designs across your team`}</div>
+          <h1 class="page-title">Head of Design</h1>
+          <div class="page-sub">${(typeof Session !== "undefined" && Session.isPreviewing && Session.isPreviewing()) ? `${allActive.length} active designs across the team` : `Welcome, ${esc(me?.name || "")}  -  ${allActive.length} active designs across your team`}</div>
         </div>
       </div>
 
@@ -1521,8 +1521,8 @@ const Dashboard = {
     const html = `
       <div class="page-header">
         <div>
-          <h1 class="page-title">${preview ? "Design Studio" : "My Designs"}</h1>
-          <div class="page-sub">${preview ? `${esc(Session.departmentForRole("designer")?.name || "Design Studio")} · ${active.length} active assignments` : `Welcome, ${esc(me?.name || "")}  -  ${active.length} active assignments`}</div>
+          <h1 class="page-title">${preview ? "Designer" : "My Designs"}</h1>
+          <div class="page-sub">${preview ? `${active.length} active assignments` : `Welcome, ${esc(me?.name || "")}  -  ${active.length} active assignments`}</div>
         </div>
         <div class="page-actions">
           <button class="btn" onclick="Dashboard.logManualTime()">⏱ Add manual time</button>

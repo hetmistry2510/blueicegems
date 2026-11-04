@@ -255,8 +255,10 @@
       (colsByBoard[col.board_id] = colsByBoard[col.board_id] || []).push(col);
     }
     // Group members by board
+    const activeIds = new Set((snap.profiles || []).filter(p => p.is_active !== false).map(p => p.id));
     const membersByBoard = {};
     for (const m of (snap.boardMembers || [])) {
+      if (!activeIds.has(m.user_id)) continue;
       (membersByBoard[m.board_id] = membersByBoard[m.board_id] || []).push(m.user_id);
     }
     DATA.boards = snap.boards.map(b => ({
@@ -283,6 +285,9 @@
 
   function mapCards(snap) {
     const clientById = new Map(snap.clients.map(c => [c.id, c]));
+    const activeIds = new Set(
+      (snap.profiles || []).filter(p => p.is_active !== false).map(p => p.id)
+    );
     const assigneesByCard = group(snap.cardAssignees, "card_id", "user_id");
     const watchersByCard  = group(snap.cardWatchers,  "card_id", "user_id");
     const commentsByCard  = groupRows(snap.cardComments, "card_id");
@@ -342,8 +347,8 @@
         metal: c.metal,
         icon: c.icon,
         labels: c.labels ?? [],
-        assignees: assigneesByCard[c.id] || [],
-        watchers: watchersByCard[c.id] || [],
+        assignees: (assigneesByCard[c.id] || []).filter(id => activeIds.has(id)),
+        watchers: (watchersByCard[c.id] || []).filter(id => activeIds.has(id)),
         opportunity: c.opportunity_pct,
         budget: Number(c.budget) || 0,
         finalPrice: c.final_price ? Number(c.final_price) : undefined,
@@ -514,26 +519,37 @@
       permissions: permsByRole[r.id] || [],
     }));
 
-    // Departments
-    DATA.departments = snap.departments.map(d => ({
-      id: d.id,
-      name: d.name,
-      icon: d.icon,
-      color: d.color,
-      description: d.description,
-      manager: d.manager_id,
-    }));
+    // Departments. Design Studio has been removed; drop it if an older
+    // database still returns the row, and clear anyone still assigned to it.
+    const removedDeptIds = new Set(
+      (snap.departments || [])
+        .filter(d => d.id === "d3" || String(d.name || "").trim().toLowerCase() === "design studio")
+        .map(d => d.id)
+    );
+    DATA.departments = (snap.departments || [])
+      .filter(d => !removedDeptIds.has(d.id))
+      .map(d => ({
+        id: d.id,
+        name: d.name,
+        icon: d.icon,
+        color: d.color,
+        description: d.description,
+        manager: d.manager_id,
+      }));
 
     // Users from profiles (if any exist yet)
     if (snap.profiles?.length) {
-      DATA.users = snap.profiles.map(p => ({
+      DATA.users = snap.profiles
+        .filter(p => p.is_active !== false)
+        .map(p => ({
         id: p.id,
         code: p.code,
         name: p.name,
         email: p.email,
         role: p.role_id,
         roleId: p.role_id,
-        departmentId: p.department_id,
+        active: true,
+        departmentId: removedDeptIds.has(p.department_id) ? null : p.department_id,
         initials: p.initials || initialsOf(p.name),
         color: p.avatar_color,
         hourlyCost: Number(p.hourly_cost) || 0,

@@ -874,7 +874,6 @@ const ProjectsView = {
         <div class="board-header-main">
           ${(r === "designer" || r === "hod") ? "" : `<button class="btn-ghost board-back" style="color:white;" onclick="Kanban.backToProjects()"><span aria-hidden="true">←</span><span class="board-back-label">Boards</span></button>`}
           <h1 class="board-header-title">${board.icon} ${board.name}</h1>
-          ${ownerHome ? `<div style="color:rgba(255,255,255,.9);font-size:12px;font-weight:600;">Every order · client details · members · all steps</div>` : ""}
           <div class="board-header-tools">
             ${isClient ? "" : `<button class="board-star ${board.starred ? "starred" : ""}" onclick="ProjectsView.toggleStar('${board.id}')" aria-label="Star board">★</button>`}
             <button type="button" class="board-settings" ${(ownerHome || (isClient && typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("editor"))) ? "hidden" : ""} onclick="Forms.editBoard('${board.id}')" aria-label="Board settings" title="Board settings">
@@ -1565,13 +1564,27 @@ const ProjectsView = {
     const isRejected = c.approvalStatus === "rejected";
 
     const statusIconHtml = isCompleted
-      ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;background:#10b981;color:#fff;font-size:10px;font-weight:800;flex-shrink:0;margin-top:2px;" title="Completed / Approved">✓</span>`
+      ? `<span class="kcard-status" style="background:#10b981;color:#fff;font-size:10px;" title="Completed / Approved">✓</span>`
       : isRejected
-      ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;background:#ef4444;color:#fff;font-size:9.5px;font-weight:800;flex-shrink:0;margin-top:2px;" title="Not Approved">✕</span>`
-      : `<span style="display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;background:${colColor}18;color:${colColor};border:1.5px solid ${colColor};font-size:8px;font-weight:800;flex-shrink:0;margin-top:2px;" title="${col?.name || c.status}">●</span>`;
+      ? `<span class="kcard-status" style="background:#ef4444;color:#fff;font-size:9.5px;" title="Not Approved">✕</span>`
+      : `<span class="kcard-status" style="background:${colColor}18;color:${colColor};border:1.5px solid ${colColor};font-size:8px;" title="${esc(col?.name || c.status || "")}">●</span>`;
 
     const isOverdue = c.dueDate && new Date(c.dueDate) < new Date().setHours(0,0,0,0);
+    const dueShort = (() => {
+      if (!c.dueDate) return "";
+      const dt = new Date(c.dueDate);
+      if (Number.isNaN(dt.getTime())) return fmtDate(c.dueDate);
+      return dt.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    })();
     const hasDesc = !!(c.description && c.description.trim());
+    const ownerFacts = c._ownerView ? BoardView.ownerCardFacts(c) : "";
+    const peopleHtml = (c.assignees || []).slice(0, 2).map(uid => {
+      const u = typeof userById === "function" ? userById(uid) : null;
+      if (!u) return "";
+      const initials = (typeof userInitialsForView === "function" ? userInitialsForView(uid) : null) || u.initials || String(u.name || "?").slice(0, 2).toUpperCase();
+      const color = (typeof userColorForView === "function" ? userColorForView(uid) : null) || u.color || "#0ea5e9";
+      return `<span class="kcard-avatar" title="${esc(u.name || "")}" style="background:${color}">${esc(initials)}</span>`;
+    }).filter(Boolean).join("");
     const viewOnlyMember = typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("editor");
     const coarsePointer = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     const lockDrag = c._mirrored || viewOnlyMember;
@@ -1619,46 +1632,25 @@ const ProjectsView = {
 
         <!-- CARD CONTENT AREA -->
         <div class="kcard-body" style="padding:10px 12px 10px;display:flex;flex-direction:column;gap:6px;flex:1;">
-          <!-- Status icon + Title / Description (Like Image 1) -->
-          <div style="display:flex;align-items:flex-start;gap:8px;">
+          <!-- Status icon + Title / Description -->
+          <div class="kcard-main">
             ${statusIconHtml}
-            <div style="flex:1;min-width:0;">
-              <div class="kcard-title" style="
-                font-size:13.5px;
-                font-weight:600;
-                color:#0f172a;
-                line-height:1.4;
-                word-break:break-word;
-                margin:0;
-              ">
-                ${esc(c.title || "Untitled Card")}
-              </div>
-              ${c._realBoardId ? `<div style="font-size:10.5px;color:#94a3b8;margin-top:2px;">${esc((typeof getBoard === "function" && getBoard(c._realBoardId)?.name) || "")}</div>` : ""}
+            <div class="kcard-copy">
+              <div class="kcard-title">${esc(c.title || "Untitled Card")}</div>
+              ${c._realBoardId ? `<div class="kcard-board-name">${esc((typeof getBoard === "function" && getBoard(c._realBoardId)?.name) || "")}</div>` : ""}
               ${c.description && c.description.trim() !== (c.title || '').trim() ? `
-                <div style="
-                  font-size:12px;
-                  color:#64748b;
-                  line-height:1.4;
-                  margin-top:3px;
-                  display:-webkit-box;
-                  -webkit-line-clamp:2;
-                  -webkit-box-orient:vertical;
-                  overflow:hidden;
-                  text-overflow:ellipsis;
-                ">
-                  ${esc(c.description)}
-                </div>
+                <div class="kcard-desc">${esc(c.description)}</div>
               ` : ""}
             </div>
           </div>
 
           <!-- Subtle meta line: ID · Client · Metal -->
-          <div style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#94a3b8;flex-wrap:wrap;margin-top:1px;">
-            <span style="letter-spacing:0.3px;">${esc(c.id)}</span>
-            ${clientDisplayName && clientDisplayName !== "Internal" ? `<span>·</span><span>👤 ${esc(clientDisplayName)}</span>` : ""}
-            ${c.metal ? `<span>·</span><span>🟡 ${esc(metalLabel(c.metal))}</span>` : ""}
+          <div class="kcard-specs">
+            <span class="kcard-spec-id">${esc(c.id)}</span>
+            ${clientDisplayName && clientDisplayName !== "Internal" ? `<span class="kcard-spec-dot">·</span><span>👤 ${esc(clientDisplayName)}</span>` : ""}
+            ${c.metal ? `<span class="kcard-spec-dot">·</span><span>🟡 ${esc(metalLabel(c.metal))}</span>` : ""}
           </div>
-          ${c._ownerView ? BoardView.ownerCardFacts(c) : ""}
+          ${ownerFacts ? `<div class="kcard-owner-facts">${ownerFacts}</div>` : ""}
 
           <!-- Bottom / Footer Row (Like Image 1: ☰, 💬 1, 📎 2) -->
           <div class="kcard-foot">
@@ -1706,12 +1698,10 @@ const ProjectsView = {
             <!-- Right icons: Due date & Owner Price -->
             <div class="kcard-foot-side">
               ${c.dueDate ? `
-                <span class="kcard-due" style="
-                  background:${isOverdue ? '#fef2f2' : '#f8fafc'};
-                  color:${isOverdue ? '#dc2626' : '#64748b'};
-                  border:1px solid ${isOverdue ? '#fecaca' : '#e2e8f0'};
-                ">
-                  📅 ${fmtDate(c.dueDate)}
+                <span class="kcard-due ${isOverdue ? "is-overdue" : ""}">
+                  <svg class="kcard-due-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/></svg>
+                  <span class="kcard-due-full">📅 ${fmtDate(c.dueDate)}</span>
+                  <span class="kcard-due-short">${esc(dueShort)}</span>
                 </span>
               ` : ""}
 
@@ -1720,6 +1710,7 @@ const ProjectsView = {
                   💰 ${inr(priceVal)}
                 </span>
               ` : ""}
+              ${peopleHtml ? `<span class="kcard-people">${peopleHtml}</span>` : ""}
             </div>
           </div>
         </div>
@@ -5497,7 +5488,7 @@ const ProjectsView = {
   },
   // Candidate members for assignment = all active internal users (not clients).
   _assignableUsers() {
-    return (DATA.users || []).filter(u => (u.roleId || u.role) !== "client");
+    return (DATA.users || []).filter(u => u.active !== false && (u.roleId || u.role) !== "client");
   },
 
   editMembers(cardId, search = "") {

@@ -1200,11 +1200,13 @@ const ClientPortal = {
       : `${periodLabel}: <strong>${windowOrders}</strong> order${windowOrders === 1 ? "" : "s"} · ${avgLabel}: <strong>${(windowOrders / divisor).toFixed(1)}</strong>`;
 
     const colWidth = isYearly ? 64 : (numDays === 30 ? 40 : 48);
+    const compactChart = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(max-width: 720px)").matches;
+    const barMax = compactChart ? 52 : 130;
     const titleText = isYearly ? "📊 Your Sales (Last 12 Months)" : `📊 Your Sales (Last ${numDays} Days)`;
     return `
       <div id="clientSalesChartContainer" class="card chart-card" style="margin-bottom:20px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
-          <div>
+        <div class="client-sales-chart-toolbar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <div class="client-sales-chart-copy">
             <div class="card-title" style="margin:0; font-size:16px; font-weight:700;">${titleText}</div>
             <div style="font-size:12px; color:var(--color-text-muted); margin-top:2px;">${detail}${showMoney ? "" : " · amounts hidden"}</div>
           </div>
@@ -1225,7 +1227,7 @@ const ClientPortal = {
           <div class="client-sales-chart-track chart-plot" style="gap:8px;">
             ${buckets.map(b => {
               const val = isSales ? b.value : b.orders;
-              const barHeight = Math.max(4, Math.round((val / maxVal) * 130));
+              const barHeight = Math.max(4, Math.round((val / maxVal) * barMax));
               const displayVal = isSales ? ClientPortal._shortMoney(val) : String(val);
               const exact = isSales
                 ? inr(val)
@@ -1340,8 +1342,11 @@ const ClientPortal = {
     if (isSub && !perms.view) {
       document.getElementById("content").innerHTML = `
         <div class="client-hero">
-          <h2>Welcome back, ${welcomeName} 👋</h2>
-          <p>Your account owner hasn't given you View access yet.</p>
+          <div class="client-hero-title-row">
+            <h2>Welcome back, ${welcomeName} 👋</h2>
+            <button type="button" class="client-hero-board-btn" onclick="ClientPortal.goToMyBoard()">Open Board</button>
+          </div>
+          <p style="margin-top:8px;">Your account owner hasn't given you View access yet.</p>
         </div>
         <div class="card" style="margin-top:18px;border-left:3px solid var(--color-accent);">
           <div class="card-title">🔑 Your Access</div>
@@ -1376,11 +1381,19 @@ const ClientPortal = {
 
     const html = `
       <style>
+        .client-dash-stack {
+          display: flex;
+          flex-direction: column;
+        }
+        .client-dash-chart { order: 1; }
+        .client-dash-chart .client-sales-chart-toolbar { margin-bottom: 16px; }
+        .client-dash-tasks { order: 2; }
         .client-dash-phase-tiles {
           display: grid;
           grid-template-columns: repeat(3, minmax(0, 1fr));
           gap: 12px;
           margin-top: 18px;
+          order: 3;
         }
         .client-phase-tile { min-width: 0; }
         .client-phase-count { font-size: 18px; font-weight: 600; line-height: 1.1; }
@@ -1428,7 +1441,19 @@ const ClientPortal = {
           .client-hero-metrics .value { font-size: 18px; }
         }
         @media (max-width: 720px) {
-          .client-dash-phase-tiles { grid-template-columns: 1fr 1fr; }
+          /* Phone: phase tiles sit under the welcome card; the sales graph follows them. */
+          .client-dash-phase-tiles { order: 1; grid-template-columns: 1fr 1fr; }
+          .client-dash-chart { order: 2; }
+          .client-dash-tasks { order: 3; }
+          .client-dash-chart > .card { margin-top: 12px; padding: 12px; }
+          .client-hero { padding: 12px 14px; margin-bottom: 12px; }
+          .client-hero h2 { font-size: 16px; }
+          .client-hero-metrics { margin-top: 10px; gap: 8px 8px; }
+          .client-hero-metrics .value { font-size: 15px; }
+          .client-hero-stat .label { font-size: 9px; letter-spacing: 0.3px; }
+          .client-dash-chart .client-sales-chart-copy { display: none; }
+          .client-dash-chart .client-sales-chart-toolbar { justify-content: flex-start; margin-bottom: 8px; }
+          .client-dash-chart .client-sales-chart-track { height: 92px; padding: 2px 4px 2px; }
           .client-phase-confirmed {
             grid-column: 1 / -1;
             display: flex;
@@ -1466,8 +1491,10 @@ const ClientPortal = {
 
       <div class="client-hero">
         <div class="client-hero-head">
-          <h2>Welcome back, ${welcomeName} 👋</h2>
-          <p>${isSub ? `Here's what's happening with ${esc(cl.name)}'s jewelry orders.` : "Here's what's happening with your jewelry orders."}</p>
+          <div class="client-hero-title-row">
+            <h2>Welcome back, ${welcomeName} 👋</h2>
+            <button type="button" class="client-hero-board-btn" onclick="ClientPortal.goToMyBoard()">Open Board</button>
+          </div>
         </div>
         <div class="client-hero-metrics">
           <div class="client-hero-stat">
@@ -1498,6 +1525,8 @@ const ClientPortal = {
         </div>
       </div>
 
+      <div class="client-dash-stack">
+      <div class="client-dash-chart">
       ${(() => {
         try { return ClientPortal.renderSalesChart(); }
         catch (err) {
@@ -1505,11 +1534,14 @@ const ClientPortal = {
           return `<div class="card"><div class="card-title">Your Sales</div><div style="font-size:13px;color:var(--color-text-muted);">${esc(err && err.message ? err.message : "Could not draw the sales chart")}</div></div>`;
         }
       })()}
+      </div>
 
       ${isSub ? `
+      <div class="client-dash-tasks">
       <div class="card" style="margin-top:18px;">
         <div class="card-title">✅ Tasks Assigned to You</div>
         ${ClientPortal._renderTaskList(cl, { forOwner: false })}
+      </div>
       </div>` : ""}
 
       ${(() => {
@@ -1544,6 +1576,7 @@ const ClientPortal = {
         </div>
       </div>`;
       })()}
+      </div>
 
       <div class="client-dash-cols">
         <div class="client-dash-col">
@@ -2023,6 +2056,17 @@ const ClientPortal = {
     }, 0);
   },
 
+  // Opens this client's own order board. Falls back to the boards list
+  // only when they do not have one yet.
+  goToMyBoard() {
+    const id = ClientPortal.boardId();
+    if (id) {
+      ClientPortal.openBoardById(id);
+      return;
+    }
+    navigate("client-boards");
+  },
+
   // ── No client fallback ──
   _noClient() {
     document.getElementById("content").innerHTML = `
@@ -2176,15 +2220,16 @@ const ClientPortal = {
             ${myInvoices.map(i => {
               const bal = i.amount - i.paid;
               const isOverdue = bal > 0 && new Date(i.dueDate) < new Date();
+              const status = String(i.status || "unpaid").toLowerCase();
               return `<tr>
                 <td><strong>${esc(i.id)}</strong></td>
-                <td>${fmtDate(i.date)}</td>
-                <td>${fmtDate(i.dueDate)}${isOverdue ? ' <span style="color:var(--color-danger);font-size:10px;">OVERDUE</span>' : ''}</td>
-                <td>${inr(i.amount)}</td>
-                <td>${inr(i.paid)}</td>
-                <td><strong>${inr(bal)}</strong></td>
-                <td><span class="status-pill status-${i.status}">${i.status.toUpperCase()}</span></td>
-                <td>
+                <td data-label="Date">${fmtDate(i.date)}</td>
+                <td data-label="Due">${fmtDate(i.dueDate)}${isOverdue ? ' <span style="color:var(--color-danger);font-size:10px;">OVERDUE</span>' : ''}</td>
+                <td data-label="Amount">${inr(i.amount)}</td>
+                <td data-label="Paid">${inr(i.paid)}</td>
+                <td data-label="Balance"><strong style="${bal > 0 ? "color:var(--color-danger);" : ""}">${inr(bal)}</strong></td>
+                <td data-label="Status"><span class="status-pill status-${esc(status)}">${esc(status.toUpperCase())}</span></td>
+                <td class="actions-cell">
                   <button class="btn btn-sm" onclick="ClientPortal.downloadInvoice('${esc(i.id)}')">📄 PDF</button>
                   ${bal > 0
                     ? `<button class="btn btn-sm btn-primary" onclick="ClientPortal.initPayment('${esc(cl.id)}', ${bal}, '${esc(i.id)}')">Pay Now</button>`
@@ -2208,11 +2253,11 @@ const ClientPortal = {
           <tbody>
             ${myPayments.map(p => `<tr>
               <td><strong>${esc(p.id)}</strong></td>
-              <td>${fmtDate(p.date)}</td>
-              <td>${esc(p.invoice)}</td>
-              <td>${esc(p.mode)}</td>
-              <td>${inr(p.amount)}</td>
-              <td>
+              <td data-label="Date">${fmtDate(p.date)}</td>
+              <td data-label="Invoice">${esc(p.invoice)}</td>
+              <td data-label="Mode">${esc(p.mode)}</td>
+              <td data-label="Amount">${inr(p.amount)}</td>
+              <td class="actions-cell">
                 ${ClientPortal._proofLink(p)}
                 <button class="btn btn-sm" onclick="ClientPortal.downloadReceipt('${esc(p.id)}')">📄 Receipt</button>
               </td>

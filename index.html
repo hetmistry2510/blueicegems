@@ -3,10 +3,15 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Gateway of Diamonds - Jewelry Design & Manufacturing Management System" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <title>Gateway of Diamonds - Jewelry Design &amp; Manufacturing</title>
+  <meta name="description" content="Gateway of Diamonds - Jewelry Design &amp; Manufacturing" />
+  <meta name="application-name" content="Gateway of Diamonds" />
+  <meta name="apple-mobile-web-app-title" content="Gateway of Diamonds" />
+  <meta property="og:site_name" content="Gateway of Diamonds" />
+  <meta property="og:title" content="Gateway of Diamonds - Jewelry Design &amp; Manufacturing" />
+  <meta property="og:description" content="Gateway of Diamonds - Jewelry Design &amp; Manufacturing" />
   <meta name="theme-color" content="#1a1a2e" />
-  <title>Gateway of Diamonds - Jewelry Design & Manufacturing</title>
 
   <!-- Favicon: simple SVG diamond icon -->
   <link rel="icon"
@@ -55,7 +60,6 @@
           <select id="roleSelect" aria-label="Open a department">
             <option value="owner">Owner</option>
             <option value="sales">Sales &amp; CRM</option>
-            <option value="hod">Design Studio</option>
             <option value="designer">Designer</option>
             <option value="production">Production</option>
             <option value="accountant">Finance &amp; Admin</option>
@@ -266,6 +270,49 @@
     // undoing the other's toggle - the net effect was that the hamburger
     // button did nothing. Do not re-add a second handler here; extend
     // app.js's version instead.
+
+    // iPhone Safari shrinks a description and knocks it out of place once
+    // the keyboard opens. Lock the box at the size it had when focused, and
+    // scroll only the open dialog so the field stays above the keyboard.
+    (function () {
+      var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      if (!ios) return;
+
+      function keepInView(el) {
+        var scroller = el.closest(".modal") || el.closest(".modal-backdrop");
+        if (!scroller) return;
+        var box = scroller.getBoundingClientRect();
+        var field = el.getBoundingClientRect();
+        var viewBottom = window.visualViewport
+          ? window.visualViewport.offsetTop + window.visualViewport.height
+          : window.innerHeight;
+        var limit = Math.min(box.bottom, viewBottom) - 12;
+        if (field.bottom > limit) scroller.scrollTop += field.bottom - limit;
+        else if (field.top < box.top + 12) scroller.scrollTop -= (box.top + 12) - field.top;
+      }
+
+      document.addEventListener("focusin", function (e) {
+        var el = e.target;
+        if (!el || (el.tagName !== "TEXTAREA" && el.tagName !== "INPUT" && el.tagName !== "SELECT")) return;
+        if (el.tagName === "TEXTAREA" && !el.dataset.iosMin) {
+          var h = el.getBoundingClientRect().height;
+          if (h < 96) h = 96;
+          el.style.minHeight = Math.ceil(h) + "px";
+          el.dataset.iosMin = "1";
+        }
+        setTimeout(function () { keepInView(el); }, 80);
+        setTimeout(function () { if (document.activeElement === el) keepInView(el); }, 350);
+      });
+
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", function () {
+          var el = document.activeElement;
+          if (!el || (el.tagName !== "TEXTAREA" && el.tagName !== "INPUT")) return;
+          keepInView(el);
+        });
+      }
+    })();
 
     // Trap focus inside modal when open (basic a11y)
     document.querySelectorAll('.modal-backdrop').forEach(function (backdrop) {

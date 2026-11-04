@@ -95,7 +95,7 @@ export default async function bootstrapRoutes(fastify) {
     let outInvoices  = invoices.data ?? [];
     let outPayments  = payments.data ?? [];
     let outProducts  = catalogProducts.data ?? [];
-    let outProfiles  = profiles.data ?? [];
+    let outProfiles  = (profiles.data ?? []).filter(p => p.is_active !== false);
     let outTimeLogs  = cardTimeLogs.data ?? [];
 
     if (!isOwner) {

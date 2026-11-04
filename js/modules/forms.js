@@ -271,7 +271,7 @@ const Forms = {
 
     const isDesigner = (typeof AppState !== "undefined" && (AppState.role || "").toLowerCase() === "designer");
     const clientOpts = `<option value="">- Internal -</option>` + DATA.clients.map(c => `<option value="${c.id}">${clientLabel(c.id)}</option>`).join("");
-    const designerOpts = DATA.users.filter(u => u.role === "designer").map(u => `<option value="${u.id}">${u.name}</option>`).join("");
+    const designerOpts = DATA.users.filter(u => u.active !== false && (u.role === "designer" || u.roleId === "designer")).map(u => `<option value="${u.id}">${u.name}</option>`).join("");
     const boardOpts = DATA.boards.map(b => `<option value="${b.id}" ${b.id === targetBoardId ? "selected" : ""}>${b.icon} ${b.name}</option>`).join("");
     const statusSource = (typeof AppState !== "undefined" && (AppState.role || "").toLowerCase() === "designer" && typeof designerSelectableColumns === "function")
       ? designerSelectableColumns(board?.columns, presetStatus)

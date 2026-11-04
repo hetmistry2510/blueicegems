@@ -188,7 +188,6 @@ DATA.roles = [
 DATA.departments = [
   { id: "d1", name: "Executive",      icon: "👑", color: "#1e2a5e", description: "Business leadership & ownership", manager: null },
   { id: "d2", name: "Sales & CRM",    icon: "💼", color: "#b46b00", description: "Client relationships, deals, follow-ups", manager: null },
-  { id: "d3", name: "Design Studio",  icon: "🎨", color: "#6d28d9", description: "Creative design team - CAD, sketches, prototyping", manager: null },
   { id: "d4", name: "Production",     icon: "🏭", color: "#a87a1e", description: "Manufacturing - wax, casting, setting, polish, QC", manager: null },
   { id: "d5", name: "Finance & Admin",icon: "📊", color: "#1a5fb4", description: "Accounts, tax, invoicing, operations", manager: null },
 ];
@@ -198,11 +197,11 @@ const _userDeptMap = {
   u1: { roleId: "owner",      departmentId: "d1" },
   u2: { roleId: "sales",      departmentId: "d2" },
   u3: { roleId: "sales",      departmentId: "d2" },
-  u4: { roleId: "hod",        departmentId: "d3" },
-  u5: { roleId: "designer",   departmentId: "d3" },
-  u6: { roleId: "designer",   departmentId: "d3" },
-  u7: { roleId: "designer",   departmentId: "d3" },
-  u8: { roleId: "designer",   departmentId: "d3" },
+  u4: { roleId: "hod",        departmentId: null },
+  u5: { roleId: "designer",   departmentId: null },
+  u6: { roleId: "designer",   departmentId: null },
+  u7: { roleId: "designer",   departmentId: null },
+  u8: { roleId: "designer",   departmentId: null },
   u9: { roleId: "accountant", departmentId: "d5" },
 };
 DATA.users.forEach(u => {

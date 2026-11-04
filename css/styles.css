@@ -840,7 +840,49 @@ body.client-mode .sidebar-footer { display: none; }
 .prio-urgent { background: #b3261e; }
 
 .kcard-body { padding:12px; }
-.kcard-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; line-height: 1.3; }
+.kcard-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.kcard-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  font-weight: 800;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.kcard-copy { flex: 1; min-width: 0; }
+.kcard-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  margin: 0;
+  line-height: 1.4;
+  color: #0f172a;
+  word-break: break-word;
+}
+.kcard-board-name { font-size: 10.5px; color: #94a3b8; margin-top: 2px; }
+.kcard-desc {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.4;
+  margin-top: 3px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kcard-specs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 1px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+.kcard-spec-id { letter-spacing: 0.3px; }
 .kcard-client { font-size: 11.5px; color: var(--color-text-muted); margin-bottom: 8px; }
 .kcard-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .label-pill {
@@ -893,6 +935,7 @@ body.client-mode .sidebar-footer { display: none; }
 .kcard-price {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   max-width: 100%;
   font-size: 10.5px;
   font-weight: 600;
@@ -901,6 +944,26 @@ body.client-mode .sidebar-footer { display: none; }
   white-space: nowrap;
   box-sizing: border-box;
 }
+.kcard-due {
+  background: #f8fafc;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
+}
+.kcard-due.is-overdue {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+.kcard-due-short,
+.kcard-due-ico { display: none; }
+.kcard-people { display: inline-flex; align-items: center; flex-shrink: 0; }
+.kcard-people .kcard-avatar {
+  width: 22px;
+  height: 22px;
+  margin-left: -4px;
+  font-size: 10px;
+}
+.kcard-people .kcard-avatar:first-child { margin-left: 0; }
 .kcard-price {
   font-size: 11px;
   font-weight: 700;
@@ -2970,6 +3033,27 @@ body.client-mode { background: linear-gradient(180deg, #f7f3e8, #f6f7fb); }
 }
 .client-hero h2 { margin: 0 0 4px; font-size: 22px; font-weight: 600; letter-spacing: -0.3px; }
 .client-hero p { margin: 0; opacity: 0.85; font-size: 14px; }
+.client-hero-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.client-hero-title-row h2 { margin: 0; min-width: 0; }
+.client-hero-board-btn {
+  flex-shrink: 0;
+  background: #fff;
+  color: #1e2a5e;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.client-hero-board-btn:hover { background: #f3efe4; }
+body.client-mode .topbar-boards-btn { display: none !important; }
 .client-hero-stats { display: flex; gap: 26px; margin-top: 16px; flex-wrap: wrap; }
 .client-hero-stat .label { font-size: 11px; opacity: 0.8; text-transform: uppercase; letter-spacing: 0.5px; }
 .client-hero-stat .value { font-size: 20px; font-weight: 700; margin-top: 2px; }
@@ -4235,8 +4319,7 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
   }
   .kanban-cols-2 .kcard-cover,
   .kanban-cols-2 .kcard-cover img { height: 92px !important; }
-  .kanban-cols-2 .kcard-foot-side,
-  .kanban-cols-3 .kcard-foot-side {
+  .kanban-cols-2 .kcard-foot-side {
     flex-basis: 100%;
     margin-left: 0;
     justify-content: flex-start;
@@ -4268,18 +4351,97 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
     white-space: normal;
   }
   .kanban.kanban-cols-3 .kanban-col-top { padding: 4px 6px 2px; }
-  .kanban.kanban-cols-3 .kanban-col-body { padding: 6px; gap: 8px; }
+  .kanban.kanban-cols-3 .kanban-col-body { padding: 8px; gap: 8px; }
   .kanban.kanban-cols-3 .kanban-col-add { padding: 6px 4px; font-size: 11px; }
-  .kanban.kanban-cols-3 .kcard-cover,
-  .kanban.kanban-cols-3 .kcard-cover img { height: 56px !important; }
-  .kanban.kanban-cols-3 .kcard-body { padding: 6px 6px !important; gap: 4px !important; }
-  .kanban.kanban-cols-3 .kcard-title {
-    font-size: 11.5px !important;
-    display: -webkit-box !important;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  /* Full zoom-out: the photo and the whole title stay visible.
+     Extra spec lines stay on the closer zoom levels. */
+  .kanban.kanban-cols-3 .kcard {
+    border-radius: 12px !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16) !important;
   }
+  .kanban.kanban-cols-3 .kcard-cover,
+  .kanban.kanban-cols-3 .kcard-cover img {
+    display: block !important;
+    width: 100% !important;
+    height: 92px !important;
+    object-fit: cover;
+  }
+  .kanban.kanban-cols-3 .kcard-desc,
+  .kanban.kanban-cols-3 .kcard-specs,
+  .kanban.kanban-cols-3 .kcard-owner-facts,
+  .kanban.kanban-cols-3 .kcard-board-name,
+  .kanban.kanban-cols-3 .kcard-price,
+  .kanban.kanban-cols-3 .kcard-foot-icons { display: none !important; }
+  .kanban.kanban-cols-3 .kcard-body { padding: 8px 8px 7px !important; gap: 7px !important; }
+  .kanban.kanban-cols-3 .kcard-main { gap: 6px !important; align-items: flex-start !important; }
+  .kanban.kanban-cols-3 .kcard-status {
+    width: 16px;
+    height: 16px;
+    margin-top: 1px;
+  }
+  .kanban.kanban-cols-3 .kcard-title {
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+    line-height: 1.3 !important;
+    color: #0f172a !important;
+    display: block !important;
+    -webkit-line-clamp: unset !important;
+    line-clamp: unset !important;
+    overflow: visible !important;
+    white-space: normal !important;
+    text-overflow: unset !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere;
+  }
+  .kanban.kanban-cols-3 .kcard-foot {
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 6px !important;
+    padding-top: 0 !important;
+    margin-top: 0 !important;
+  }
+  .kanban.kanban-cols-3 .kcard-foot:not(:has(.kcard-due)):not(:has(.kcard-avatar)) { display: none !important; }
+  .kanban.kanban-cols-3 .kcard-foot-side {
+    flex: 1 1 auto !important;
+    flex-basis: auto !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    margin-left: 0 !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  .kanban.kanban-cols-3 .kcard-people { margin-left: auto; }
+  .kanban.kanban-cols-3 .kcard-due {
+    background: #86efac !important;
+    color: #052e16 !important;
+    border: none !important;
+    border-radius: 6px !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    line-height: 1 !important;
+    padding: 4px 6px !important;
+    max-width: 100%;
+  }
+  .kanban.kanban-cols-3 .kcard-due.is-overdue {
+    background: #fecaca !important;
+    color: #7f1d1d !important;
+  }
+  .kanban.kanban-cols-3 .kcard-due-full { display: none !important; }
+  .kanban.kanban-cols-3 .kcard-due-short,
+  .kanban.kanban-cols-3 .kcard-due-ico { display: inline-flex !important; }
+  .kanban.kanban-cols-3 .kcard-due-ico { width: 12px; height: 12px; flex-shrink: 0; }
+  .kanban.kanban-cols-3 .kcard-people .kcard-avatar {
+    width: 22px;
+    height: 22px;
+    margin-left: 0;
+    border: none;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .kanban.kanban-cols-3 .kcard-people .kcard-avatar:not(:first-child) { display: none; }
 
   /* Boards landing — single column on small phones */
   .boards-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -4593,6 +4755,36 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
   .inv-add-product { width: 100%; min-height: 44px; }
   .inv-form .inv-totals { width: 100%; margin-left: 0; }
   .aurum-dropzone-title, .aurum-dropzone-sub { max-width: 100%; overflow-wrap: anywhere; }
+
+  /* iOS Safari zooms any field under 16px, then shrinks the description
+     and slides it out from under the keyboard. Keep the box at a stable size. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not(.photo-picker-input),
+  select,
+  textarea,
+  .form-field input,
+  .form-field select,
+  .form-field textarea,
+  .kanban-col-composer input,
+  .kanban-col-composer select,
+  .kanban-col-composer textarea,
+  .card-comment-box,
+  .comment-edit-box,
+  .card-desc-input {
+    font-size: 16px;
+  }
+  textarea,
+  .form-field textarea,
+  .kanban-col-composer textarea,
+  .card-comment-box,
+  .comment-edit-box {
+    min-height: 96px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    resize: vertical;
+  }
+  .card-desc-input { min-height: 140px; }
+  .photo-picker-input { font-size: 0; min-height: 0; }
+  textarea, input, select { scroll-margin: 16px 0 42vh; }
 }
 
 /* ===== Very small phones (≤ 380px) ===== */
