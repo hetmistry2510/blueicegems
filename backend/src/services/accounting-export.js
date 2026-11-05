@@ -38,12 +38,16 @@ export function toXeroCsv(invoices) {
   ];
   const rows = [header.join(",")];
   for (const inv of invoices) {
-    const items = inv.items?.length ? inv.items : [{
+    const items = inv.items?.length ? inv.items.map((it) => ({ ...it })) : [{
       description: "Jewelry invoice",
       quantity: 1,
       unit_price: Number(inv.subtotal || inv.amount) || 0,
       total: Number(inv.subtotal || inv.amount) || 0,
     }];
+    const discount = Number(inv.discount) || 0;
+    if (discount > 0.009) {
+      items.push({ description: "Discount", quantity: 1, unit_price: -discount, total: -discount });
+    }
     items.forEach((it, idx) => {
       const tax = idx === 0 ? (Number(inv.state_tax) || 0) + (Number(inv.local_tax) || 0) : 0;
       rows.push([
@@ -58,7 +62,7 @@ export function toXeroCsv(invoices) {
         it.quantity ?? 1,
         Number(it.unit_price || 0).toFixed(2),
         tax.toFixed(2),
-        Number(inv.amount || 0).toFixed(2),
+        idx === 0 ? Number(inv.amount || 0).toFixed(2) : "",
         inv.currency || "USD",
       ].map(cell).join(","));
     });

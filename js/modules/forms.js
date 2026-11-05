@@ -2800,6 +2800,12 @@ const Forms = {
   productForm(productId) {
     const p = productId ? DATA.catalog.find(x => x.id === productId) : null;
     const isEdit = !!p;
+    Forms._pendingProductImage = null;
+    Forms._productImageRemoved = false;
+    if (Forms._productPreviewUrl) {
+      URL.revokeObjectURL(Forms._productPreviewUrl);
+      Forms._productPreviewUrl = null;
+    }
     const categoryOpts = DATA.catalogCategories.map(c =>
       `<option value="${c.id}" ${p?.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`
     ).join("");
@@ -2813,6 +2819,21 @@ const Forms = {
       isEdit ? `SKU ${p.sku} · last updated ${fmtDate(p.updatedAt)}` : "Quickly add a jewelry piece to your catalog",
       `
         <div class="form-grid">
+          <div class="form-field full">
+            <label>Photo</label>
+            <div class="order-photo" id="f_pimage_drop"
+              onclick="Forms._pickProductPhoto()"
+              ondragenter="Forms._productPhotoDrag(event)"
+              ondragover="Forms._productPhotoDrag(event)"
+              ondragleave="Forms._productPhotoLeave(event)"
+              ondrop="Forms._productPhotoDrop(event)">
+              <div id="f_pimage_preview" class="order-photo-preview">${p?.image ? `<img src="${String(p.image).replace(/"/g, "%22")}" alt="">` : ""}</div>
+              <span id="f_pimage_hint" class="order-photo-hint">${p?.image ? "This photo shows on the catalog card" : "Add a photo so the piece can be recognized"}</span>
+              <span class="order-photo-btn">Choose photo</span>
+            </div>
+            <input id="f_pimage" class="order-photo-input" type="file" accept="image/*" onchange="Forms._previewProductImage(this)" />
+            <button type="button" class="btn btn-sm" id="f_pimage_remove" ${p?.image ? "" : "hidden"} style="margin-top:8px;" onclick="event.stopPropagation();Forms._clearProductImage()">Remove photo</button>
+          </div>
           <div class="form-field full">
             <label>Product Name *</label>
             <input id="f_name" value="${p?.name || ''}" placeholder="e.g. Solitaire Diamond Ring" required autofocus />
@@ -2889,6 +2910,138 @@ const Forms = {
     );
   },
 
+  _pickProductPhoto() {
+    document.getElementById("f_pimage")?.click();
+  },
+
+  _productPhotoDrag(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    document.getElementById("f_pimage_drop")?.classList.add("is-dragover");
+  },
+
+  _productPhotoLeave(event) {
+    event.preventDefault();
+    const box = document.getElementById("f_pimage_drop");
+    if (!box) return;
+    if (event.relatedTarget && box.contains(event.relatedTarget)) return;
+    box.classList.remove("is-dragover");
+  },
+
+  _productPhotoDrop(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    document.getElementById("f_pimage_drop")?.classList.remove("is-dragover");
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (file.type && !file.type.startsWith("image/")) {
+      showToast("Drop a photo of the piece");
+      return;
+    }
+    const input = document.getElementById("f_pimage");
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      if (input) input.files = dt.files;
+    } catch (e) { /* preview still uses the dropped file */ }
+    Forms._previewProductImage(input?.files?.length ? input : { files: [file] });
+  },
+
+  _previewProductImage(input) {
+    const file = input.files?.[0];
+    const preview = document.getElementById("f_pimage_preview");
+    const hint = document.getElementById("f_pimage_hint");
+    const remove = document.getElementById("f_pimage_remove");
+    if (!file) return;
+    if (file.type && !file.type.startsWith("image/")) {
+      showToast("Choose a photo");
+      return;
+    }
+    if (Forms._productPreviewUrl) URL.revokeObjectURL(Forms._productPreviewUrl);
+    const url = URL.createObjectURL(file);
+    Forms._productPreviewUrl = url;
+    const prepared = window.API?.files?.prepare ? API.files.prepare(file) : Promise.resolve(file);
+    Forms._pendingProductImage = { name: file.name, dataUrl: url, file, prepared };
+    Forms._productImageRemoved = false;
+    prepared.then(small => {
+      if (Forms._pendingProductImage?.prepared === prepared) Forms._pendingProductImage.file = small;
+    }).catch(() => {});
+    if (preview) preview.innerHTML = `<img src="${url}" alt="">`;
+    if (hint) hint.textContent = file.name;
+    if (remove) remove.hidden = false;
+  },
+
+  _clearProductImage() {
+    if (Forms._productPreviewUrl) {
+      URL.revokeObjectURL(Forms._productPreviewUrl);
+      Forms._productPreviewUrl = null;
+    }
+    Forms._pendingProductImage = null;
+    Forms._productImageRemoved = true;
+    const preview = document.getElementById("f_pimage_preview");
+    const hint = document.getElementById("f_pimage_hint");
+    const input = document.getElementById("f_pimage");
+    const remove = document.getElementById("f_pimage_remove");
+    if (preview) preview.innerHTML = "";
+    if (hint) hint.textContent = "Add a photo so the piece can be recognized";
+    if (input) input.value = "";
+    if (remove) remove.hidden = true;
+  },
+
+  _fileToDataUrl(file) {
+    if (!file) return Promise.resolve("");
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(file);
+    });
+  },
+
+  async _saveProductPhoto(product) {
+    const pending = Forms._pendingProductImage;
+    const removed = Forms._productImageRemoved;
+    Forms._pendingProductImage = null;
+    Forms._productImageRemoved = false;
+    if (!product) return;
+    if (pending?.file) {
+      const file = await Forms._fileToUpload(pending);
+      const dataUrl = await Forms._fileToDataUrl(file);
+      if (window.__AURUM_LIVE__ && window.API && typeof isUuid === "function" && isUuid(product.id)) {
+        try {
+          const uploaded = await API.files.upload({
+            file,
+            ownerType: "catalog",
+            ownerId: product.id,
+            visibility: "public",
+          });
+          if (uploaded?.id) {
+            await API.catalog.products.update(product.id, { cover_file_id: uploaded.id });
+            product.coverFileId = uploaded.id;
+          }
+          product.image = uploaded?.url || dataUrl || "";
+        } catch (e) {
+          product.image = dataUrl || product.image || "";
+          showToast("Piece saved, but the photo did not upload (" + e.message + ")");
+        }
+        return;
+      }
+      product.image = dataUrl || "";
+      return;
+    }
+    if (removed) {
+      product.image = "";
+      product.coverFileId = null;
+      if (window.__AURUM_LIVE__ && window.API && typeof isUuid === "function" && isUuid(product.id)) {
+        try {
+          await API.catalog.products.update(product.id, { cover_file_id: null });
+        } catch (e) {
+          showToast("Photo removed here (" + e.message + ")");
+        }
+      }
+    }
+  },
+
   _readProductFields() {
     const catId = Forms.val("f_category");
     const cat = getCategory(catId);
@@ -2940,17 +3093,20 @@ const Forms = {
         });
         closeModal();
         showToast(`✓ ${row.name} saved${row.client_visible ? ' (shared with clients)' : ''}`);
+        await Forms._saveProductPhoto(DATA.catalog[DATA.catalog.length - 1]);
         AppState.refresh();
       } catch (e) { showToast("✗ " + e.message); }
       return;
     }
 
-    DATA.catalog.push({
+    const created = {
       id: "p" + (DATA.catalog.length + 1) + "_" + Date.now().toString(36).slice(-4),
       category: cat?.name || "-", createdAt: "2026-06-10", updatedAt: "2026-06-10", ...fields,
-    });
+    };
+    DATA.catalog.push(created);
     closeModal();
     showToast(`✓ ${fields.name} added to catalog`);
+    await Forms._saveProductPhoto(created);
     AppState.refresh();
   },
 
@@ -2972,6 +3128,7 @@ const Forms = {
     Object.assign(p, fields, { updatedAt: "2026-06-11", category: getCategory(fields.categoryId)?.name || p.category });
     closeModal();
     showToast(`✓ ${p.name} updated`);
+    await Forms._saveProductPhoto(p);
     AppState.refresh();
   },
 
@@ -3561,17 +3718,45 @@ const Forms = {
   },
 
   _paintInvoiceTotals() {
+    const seq = (Forms._taxSeq = (Forms._taxSeq || 0) + 1);
     const box = document.getElementById("invTotals");
     if (!box) return;
     const lines = Forms._invoiceLines || [];
-    const subtotal = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
-    const shipping = parseFloat(document.getElementById("f_shipping")?.value) || 0;
-    const total = subtotal + shipping;
-    box.innerHTML = `
-      <div><span>Sub Total</span><span>${Forms._money2(subtotal)}</span></div>
-      <div><span>Shipping charge</span><span>${Forms._money2(shipping)}</span></div>
-      <div class="grand"><span>Total</span><span>${Forms._money2(total)}</span></div>
-      <div class="grand"><span>Balance Due</span><span>${Forms._money2(total)}</span></div>`;
+    const subtotal = Math.round(lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0) * 100) / 100;
+    const shipping = Math.round((parseFloat(document.getElementById("f_shipping")?.value) || 0) * 100) / 100;
+    const clientId = Forms.val("f_client");
+    const paint = (stateTax, localTax) => {
+      if (seq !== Forms._taxSeq || !document.getElementById("invTotals")) return;
+      const total = Math.round((subtotal + shipping + stateTax + localTax) * 100) / 100;
+      Forms._invoiceTax = { clientId, subtotal, shipping, stateTax, localTax };
+      const taxRows = window.__AURUM_LIVE__
+        ? `<div><span>State sales tax</span><span>${Forms._money2(stateTax)}</span></div>
+           <div><span>Local sales tax</span><span>${Forms._money2(localTax)}</span></div>`
+        : "";
+      document.getElementById("invTotals").innerHTML = `
+        <div><span>Sub Total</span><span>${Forms._money2(subtotal)}</span></div>
+        <div><span>Shipping charge</span><span>${Forms._money2(shipping)}</span></div>
+        ${taxRows}
+        <div class="grand"><span>Total</span><span>${Forms._money2(total)}</span></div>
+        <div class="grand"><span>Balance Due</span><span>${Forms._money2(total)}</span></div>`;
+    };
+    const cached = Forms._invoiceTax;
+    const same = cached && cached.clientId === clientId
+      && Math.abs(cached.subtotal - subtotal) < 0.001
+      && Math.abs(cached.shipping - shipping) < 0.001;
+    paint(same ? cached.stateTax : 0, same ? cached.localTax : 0);
+    if (!window.__AURUM_LIVE__ || !window.API?.commerce?.taxQuote) return;
+    const cl = typeof clientById === "function" ? clientById(clientId) : null;
+    const state = String(cl?.state || "").trim().toUpperCase();
+    if (state.length < 2) return;
+    API.commerce.taxQuote({
+      state: state.slice(0, 2),
+      postal: String(cl?.postal || ""),
+      amount: subtotal,
+      shipping,
+    }).then((tax) => {
+      paint(Number(tax?.stateTax) || 0, Number(tax?.localTax) || 0);
+    }).catch(() => {});
   },
 
   _addInvoiceLine() {
@@ -3616,7 +3801,13 @@ const Forms = {
     if (!clientId) { showToast("Choose a client"); return null; }
     const subtotal = Math.round(lines.reduce((s, l) => s + l.qty * l.rate, 0) * 100) / 100;
     const shipping = Math.round((parseFloat(Forms.val("f_shipping")) || 0) * 100) / 100;
-    const amount = Math.round((subtotal + shipping) * 100) / 100;
+    const tax = Forms._invoiceTax;
+    const taxMatches = tax && tax.clientId === clientId
+      && Math.abs(tax.subtotal - subtotal) < 0.001
+      && Math.abs(tax.shipping - shipping) < 0.001;
+    const stateTax = taxMatches ? Math.round((Number(tax.stateTax) || 0) * 100) / 100 : 0;
+    const localTax = taxMatches ? Math.round((Number(tax.localTax) || 0) * 100) / 100 : 0;
+    const amount = Math.round((subtotal + shipping + stateTax + localTax) * 100) / 100;
     return {
       clientId,
       date: Forms.val("f_date"),
@@ -3626,6 +3817,8 @@ const Forms = {
       notes: Forms.val("f_notes") || "",
       shipping,
       subtotal,
+      stateTax,
+      localTax,
       amount,
       lines,
     };
@@ -3662,6 +3855,8 @@ const Forms = {
       poNumber: draft.po,
       notes: draft.notes,
       shipping: draft.shipping,
+      stateTax: draft.stateTax,
+      localTax: draft.localTax,
       amount: draft.amount,
       paid: 0,
       lines,
@@ -3947,12 +4142,14 @@ const Forms = {
           shipping: draft.shipping,
           poNumber: draft.po,
           termsLabel: draft.terms,
-          subtotal: draft.subtotal,
+          subtotal: Number(row.subtotal) || draft.subtotal,
+          stateTax: Number(row.state_tax) || 0,
+          localTax: Number(row.local_tax) || 0,
           lines: savedLines,
           invoicePhotoNames,
           invoicePhotoUrls
         });
-        if (client) client.outstanding += amount;
+        if (client) client.outstanding += Number(row.amount) || amount;
         closeModal();
         showToast(photoFailures.length
           ? `Invoice ${row.invoice_number} saved, but a photo was not saved: ${photoFailures.join(", ")}`

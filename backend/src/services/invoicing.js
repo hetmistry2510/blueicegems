@@ -31,6 +31,7 @@ export function shipToOf(client, override = {}) {
 
 export async function createSalesInvoice({
   clientId, cardId, items, shipState, shipPostal, discount = 0, notes, dueDate, issueDate, actorId,
+  shipping = 0, metadata = null,
 }) {
   const lines = (items || []).map(it => {
     const quantity = Number(it.quantity ?? 1);
@@ -57,14 +58,15 @@ export async function createSalesInvoice({
   const ship = shipToOf(client, { state: shipState, postal: shipPostal });
   const subtotal = round2(lines.reduce((s, it) => s + it.total, 0));
   const discounted = round2(Math.max(0, subtotal - Number(discount || 0)));
-  const tax = await quoteTax({ toState: ship.state, toZip: ship.postal, amount: discounted });
-  const total = round2(discounted + tax.stateTax + tax.localTax);
-  const invoiceNumber = await nextNumber("invoices", "invoice_number", "INV");
+  const shipAmt = round2(Number(shipping) || 0);
+  const tax = await quoteTax({ toState: ship.state, toZip: ship.postal, amount: discounted, shipping: shipAmt });
+  const total = round2(discounted + shipAmt + tax.stateTax + tax.localTax);
   const today = new Date().toISOString().slice(0, 10);
   const due = dueDate || addDays(today, 30);
+  const meta = { ...(metadata && typeof metadata === "object" ? metadata : {}) };
+  if (shipAmt) meta.shipping = shipAmt;
 
   const row = {
-    invoice_number: invoiceNumber,
     client_id: clientId,
     card_id: cardId || null,
     issue_date: issueDate || today,
@@ -85,9 +87,21 @@ export async function createSalesInvoice({
     discount: Number(discount || 0),
     notes: notes || null,
     created_by: actorId || null,
+    metadata: Object.keys(meta).length ? meta : undefined,
   };
 
-  let { data: inv, error } = await serviceClient.from("invoices").insert(row).select("*").single();
+  let inv = null;
+  let error = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    row.invoice_number = await nextNumber("invoices", "invoice_number", "INV");
+    const inserted = await serviceClient.from("invoices").insert(row).select("*").single();
+    inv = inserted.data;
+    error = inserted.error;
+    const dupNumber = error?.code === "23505"
+      && /invoice_number/i.test(`${error.message || ""} ${error.details || ""} ${error.hint || ""}`);
+    if (dupNumber) continue;
+    break;
+  }
   if (error && isUnknownColumn(error)) {
     const e = new Error("Run backend/db/us-commerce.sql in the Supabase SQL editor, then retry.");
     e.statusCode = 503;
@@ -106,7 +120,7 @@ export async function createSalesInvoice({
   if (actorId) {
     await serviceClient.from("audit_log").insert({
       actor_id: actorId, action: "invoice_created", entity_type: "invoice", entity_id: inv.id,
-      meta: { invoice_number: invoiceNumber, amount: total, tax: tax.tax, source: tax.source },
+      meta: { invoice_number: inv.invoice_number, amount: total, tax: tax.tax, source: tax.source },
     });
   }
 

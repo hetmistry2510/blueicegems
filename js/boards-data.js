@@ -360,19 +360,34 @@ function cardsForOwnerOrders(board) {
     if (!c || c.archived || !c.clientId || cardWaitsForApproval(c)) return false;
     return _isOwnerOrderSourceBoard(byId.get(c.boardId), main.id);
   });
-  const ids = new Set(candidates.map(c => c.id));
-  const unique = candidates.filter(c => {
-    if (c.sourceCardId && ids.has(c.sourceCardId)) return false;
-    if (String(c.id).endsWith("-DES")) {
-      const src = c.sourceCardId || String(c.id).slice(0, -4);
-      if (ids.has(src)) return false;
+  if (typeof ensureConfirmedOrdersOnProduction === "function") ensureConfirmedOrdersOnProduction();
+  // One card per order. Keep the copy that has gone the furthest, so an
+  // order confirmed on the design board is not hidden by an older client
+  // copy still sitting in an earlier step. When both copies are on the
+  // same step, the client card stays, which is what already shows.
+  const parent = candidates.map((_, i) => i);
+  const find = (i) => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
     }
-    const homeName = String(byId.get(c.boardId)?.name || "").trim().toLowerCase();
-    if ((homeName === "production floor" || homeName === "designer board") && c.linkedCardId && ids.has(c.linkedCardId) && c.linkedCardId !== c.id) {
-      return false;
+    return i;
+  };
+  for (let i = 0; i < candidates.length; i++) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      if (!_sameOwnerOrder(candidates[i], candidates[j])) continue;
+      const a = find(i);
+      const b = find(j);
+      if (a !== b) parent[a] = b;
     }
-    return true;
+  }
+  const groups = new Map();
+  candidates.forEach((card, i) => {
+    const root = find(i);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(card);
   });
+  const unique = [...groups.values()].map(group => group.reduce((best, card) => _preferOwnerCard(best, card)));
   return unique.map(c => {
     const status = ownerOrderDisplayColumnId(c, main);
     if (!status || c.boardId === main.id) return c;
@@ -935,6 +950,20 @@ function handOffToProductionFloor(sourceCard, designerCard) {
   };
 
   if (productionCard) {
+    // A copy that never landed on Production Floor (or points at a column
+    // this board does not have) is why a confirmed order can be missing
+    // while the others already there stay put. Cards already in a real
+    // Production Floor column, including later steps, are left alone.
+    const onThisBoard = productionCard.boardId === productionBoard.id;
+    const statusOk = onThisBoard && (productionBoard.columns || []).some(col => col.id === productionCard.status);
+    if (!statusOk) {
+      productionCard.boardId = productionBoard.id;
+      productionCard.status = targetColumn.id;
+      productionCard.archived = false;
+      productionCard.hiddenFromDesigner = true;
+      productionCard.sourceCardId = productionCard.sourceCardId || sourceCard.id;
+      productionCard.linkedCardId = sourceCard.id;
+    }
     sourceCard.linkedCardId = productionCard.id;
     return productionCard;
   }
@@ -977,6 +1006,72 @@ function handOffToProductionFloor(sourceCard, designerCard) {
 // Call after any move into "Order Confirmed", including cards that have no
 // designer/client link. syncLinkedClientCard also calls the hand-off; running
 // it twice is safe because the production copy is matched by id.
+// Orders already sitting in Order Confirmed before a hand-off ran never
+// got a Production Floor card. Create the missing one. A copy that is
+// already on Production Floor in a real column is not moved.
+function ensureConfirmedOrdersOnProduction() {
+  if (typeof getProductionFloorBoard !== "function" || typeof handOffToProductionFloor !== "function") return;
+  if (typeof isOrderConfirmedPhase !== "function" || typeof getBoardColumn !== "function") return;
+  const productionBoard = getProductionFloorBoard();
+  if (!productionBoard) return;
+  const seen = new Set();
+  (DATA.cards || []).forEach(card => {
+    if (!card || card.archived || card.boardId === productionBoard.id) return;
+    if ((card.labels || []).some(l => String(l).startsWith("handoff:"))) return;
+    const col = getBoardColumn(card.boardId, card.status);
+    if (!col || !isOrderConfirmedPhase(col.name)) return;
+    const source = card.sourceCardId
+      ? ((DATA.cards || []).find(c => c.id === card.sourceCardId) || card)
+      : card;
+    if (!source || source.boardId === productionBoard.id || seen.has(source.id)) return;
+    seen.add(source.id);
+    const marker = source.dbId ? `handoff:${source.dbId}` : null;
+    const prodId = (source.id || "") + "-PROD";
+    const existing = (DATA.cards || []).find(p =>
+      p && !p.archived && p.boardId === productionBoard.id && (
+        p.id === prodId ||
+        p.sourceCardId === source.id ||
+        (marker && (p.labels || []).includes(marker))
+      )
+    );
+    if (existing && (productionBoard.columns || []).some(column => column.id === existing.status)) return;
+    handOffToProductionFloor(source, card !== source && card.sourceCardId ? card : null);
+  });
+}
+
+function _ownerPhaseRank(card) {
+  const key = ownerOrderPhaseKey(card);
+  const order = OWNER_ORDER_PHASES.map(step => normalizeBoardColumnName(step.name));
+  const idx = order.indexOf(key);
+  if (idx < 0) return -1;
+  // On Hold / Cancelled sit at the end of the list. A stale copy there must
+  // not hide the live order that has reached Order Confirmed.
+  if (key === "on hold" || key === "cancelled") return idx - OWNER_ORDER_PHASES.length;
+  return idx;
+}
+
+function _sameOwnerOrder(a, b) {
+  if (!a || !b || a === b || a.id === b.id) return false;
+  if (a.sourceCardId && (a.sourceCardId === b.id || a.sourceCardId === b.dbId)) return true;
+  if (b.sourceCardId && (b.sourceCardId === a.id || b.sourceCardId === a.dbId)) return true;
+  const aBase = String(a.id || "").replace(/-PROD$/, "").replace(/-DES$/, "");
+  const bBase = String(b.id || "").replace(/-PROD$/, "").replace(/-DES$/, "");
+  if (aBase && aBase !== a.id && (aBase === b.id || aBase === bBase)) return true;
+  if (bBase && bBase !== b.id && bBase === a.id) return true;
+  return !!(a.dbId && a.dbId === b.dbId && (a.sourceCardId || b.sourceCardId));
+}
+
+function _preferOwnerCard(current, next) {
+  const currentRank = _ownerPhaseRank(current);
+  const nextRank = _ownerPhaseRank(next);
+  if (nextRank > currentRank) return next;
+  if (nextRank < currentRank) return current;
+  const currentClient = !!(typeof getBoard === "function" && getBoard(current.boardId)?.clientId);
+  const nextClient = !!(typeof getBoard === "function" && getBoard(next.boardId)?.clientId);
+  if (nextClient && !currentClient) return next;
+  return current;
+}
+
 function maybeHandOffConfirmedOrder(card, column) {
   if (!card || !column || !isOrderConfirmedPhase(column.name)) return null;
   const productionBoard = typeof getProductionFloorBoard === "function" ? getProductionFloorBoard() : null;

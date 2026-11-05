@@ -18,11 +18,24 @@ export default async function bootstrapRoutes(fastify) {
     // In production this endpoint requires a logged-in user and the
     // response is REDACTED based on their role (see below).
     // In development the dev-bypass user (owner) gets everything.
-    const user = config.isProd ? req.requireAuth() : (req.user || { roleId: "owner" });
-    const isOwner = user.roleId === "owner";
+    const user = config.isProd ? req.requireAuth() : (req.user || { roleId: "owner", permissions: [] });
+    const isOwner = user.roleId === "owner" || !!user.isDev;
     const isClient = user.roleId === "client";
+    const perms = new Set(user.permissions || []);
+    const allow = (key) => isOwner || perms.has(key);
+    const myClientId = isClient ? await clientIdForUser(user) : null;
+    const mine = myClientId || "00000000-0000-0000-0000-000000000000";
+    const seeWork = isOwner || allow("view_all_boards") || allow("edit_cards") || allow("create_cards");
+    const seeMoney = isOwner || allow("view_invoices") || allow("record_payment") || allow("create_invoices") || allow("edit_invoices");
+    const seeCatalog = isOwner || isClient || allow("view_catalog") || allow("manage_catalog");
+    const seeRules = isOwner || allow("manage_automations");
+    const seeDirectory = isOwner || allow("edit_members") || allow("invite_members") || allow("view_salary");
+    const seeClients = isOwner || isClient || allow("view_clients");
+    const seeSubUsers = isOwner || isClient || allow("edit_clients");
+    const seeRoles = isOwner || allow("manage_roles");
+    const blank = Promise.resolve({ data: [], error: null });
 
-    // Parallel fetch all collections
+    // Parallel fetch. Each query is limited to what this role is allowed to see.
     const [
       clients, pricingTiers,
       catalogCategories, catalogProducts,
@@ -40,36 +53,68 @@ export default async function bootstrapRoutes(fastify) {
       // list was hardcoded to [] on the frontend regardless of what was
       // actually in the database (see mapClients() in bootstrap.js).
       clientSubUsers,
+      catalogFiles,
     ] = await Promise.all([
-      serviceClient.from("clients").select("*").order("code"),
-      serviceClient.from("pricing_tiers").select("*"),
+      isClient
+        ? serviceClient.from("clients").select("*").eq("id", mine)
+        : seeClients
+          ? serviceClient.from("clients").select("*").order("code")
+          : seeWork
+            ? serviceClient.from("clients").select("id, code, tier, status").order("code")
+            : blank,
+      seeCatalog ? serviceClient.from("pricing_tiers").select("*") : blank,
       serviceClient.from("catalog_categories").select("*").order("sort_order"),
-      serviceClient.from("catalog_products").select("*"),
-      serviceClient.from("boards").select("*").eq("archived", false),
-      serviceClient.from("board_columns").select("*").order("sort_order"),
-      serviceClient.from("board_members").select("*"),
-      serviceClient.from("cards").select("*").eq("archived", false),
-      serviceClient.from("card_assignees").select("*"),
-      serviceClient.from("card_watchers").select("*"),
-      serviceClient.from("card_comments").select("*").order("created_at", { ascending: false }),
-      serviceClient.from("card_checklists").select("*"),
-      serviceClient.from("card_checklist_items").select("*"),
-      serviceClient.from("card_activity").select("*").order("created_at", { ascending: false }).limit(100),
-      serviceClient.from("card_time_logs").select("*"),
-      serviceClient.from("invoices").select("*").order("issue_date", { ascending: false }),
-      serviceClient.from("payments").select("*").order("paid_at", { ascending: false }),
+      seeCatalog ? serviceClient.from("catalog_products").select("*") : blank,
+      isClient
+        ? serviceClient.from("boards").select("*").eq("archived", false).or(`client_id.eq.${mine},client_id.is.null`)
+        : seeWork
+          ? serviceClient.from("boards").select("*").eq("archived", false)
+          : blank,
+      (isClient || seeWork) ? serviceClient.from("board_columns").select("*").order("sort_order") : blank,
+      (isClient || seeWork) ? serviceClient.from("board_members").select("*") : blank,
+      isClient
+        ? serviceClient.from("cards").select("*").eq("archived", false).eq("client_id", mine)
+        : seeWork
+          ? serviceClient.from("cards").select("*").eq("archived", false)
+          : blank,
+      (isClient || seeWork) ? serviceClient.from("card_assignees").select("*") : blank,
+      (isClient || seeWork) ? serviceClient.from("card_watchers").select("*") : blank,
+      (isClient || seeWork) ? serviceClient.from("card_comments").select("*").order("created_at", { ascending: false }) : blank,
+      (isClient || seeWork) ? serviceClient.from("card_checklists").select("*") : blank,
+      (isClient || seeWork) ? serviceClient.from("card_checklist_items").select("*") : blank,
+      (isClient || seeWork)
+        ? serviceClient.from("card_activity").select("*").order("created_at", { ascending: false }).limit(100)
+        : blank,
+      seeWork ? serviceClient.from("card_time_logs").select("*") : blank,
+      isClient
+        ? serviceClient.from("invoices").select("*").eq("client_id", mine).order("issue_date", { ascending: false })
+        : seeMoney
+          ? serviceClient.from("invoices").select("*").order("issue_date", { ascending: false })
+          : blank,
+      isClient
+        ? serviceClient.from("payments").select("*").eq("client_id", mine).order("paid_at", { ascending: false })
+        : seeMoney
+          ? serviceClient.from("payments").select("*").order("paid_at", { ascending: false })
+          : blank,
       serviceClient.from("roles").select("*"),
-      serviceClient.from("role_permissions").select("*"),
+      seeRoles ? serviceClient.from("role_permissions").select("*") : blank,
       serviceClient.from("departments").select("*"),
-      serviceClient.from("profiles").select("*"),
-      serviceClient.from("automation_rules").select("*"),
+      seeDirectory
+        ? serviceClient.from("profiles").select("*")
+        : serviceClient.from("profiles").select("id, code, name, role_id, department_id, specialty, avatar_color, initials, is_active"),
+      seeRules ? serviceClient.from("automation_rules").select("*") : blank,
       // Card photos/voice-notes/attachments - needed so cards keep their
       // media after a page refresh instead of relying only on the
       // uploading browser's localStorage (see migration 0001).
-      serviceClient.from("files").select("*").eq("owner_type", "card"),
-      serviceClient.from("invoice_items").select("*"),
-      serviceClient.from("files").select("*").eq("owner_type", "invoice"),
-      serviceClient.from("client_sub_users").select("*"),
+      (!isClient && !seeWork) ? blank : serviceClient.from("files").select("*").eq("owner_type", "card"),
+      (isClient || seeMoney) ? serviceClient.from("invoice_items").select("*") : blank,
+      (isClient || seeMoney) ? serviceClient.from("files").select("*").eq("owner_type", "invoice") : blank,
+      !seeSubUsers
+        ? blank
+        : isClient
+          ? serviceClient.from("client_sub_users").select("*").eq("client_id", mine)
+          : serviceClient.from("client_sub_users").select("*"),
+      serviceClient.from("files").select("*").eq("owner_type", "catalog"),
     ]);
 
 
@@ -83,6 +128,7 @@ export default async function bootstrapRoutes(fastify) {
       ["departments", departments.error], ["profiles", profiles.error],
       ["files", cardFiles.error], ["invoice_items", invoiceItems.error],
       ["invoice_files", invoiceFiles.error], ["client_sub_users", clientSubUsers.error],
+      ["catalog_files", catalogFiles.error],
     ].filter(([, e]) => e);
     if (errs.length) {
       reply.code(500);
@@ -103,9 +149,18 @@ export default async function bootstrapRoutes(fastify) {
       // but we also strip it at the source for defense in depth).
       outClients = outClients.map(c => isClient
         ? c // client role filtered below to their own row
-        : { ...c, name: c.code, contact: null, email: null, phone: null, city: null });
-      // Hide salary data
-      outProfiles = outProfiles.map(p => ({ ...p, hourly_cost: 0 }));
+        : { ...c, name: c.code || c.name, contact: null, email: null, phone: null, city: null, outstanding: seeMoney ? c.outstanding : 0, credit_limit: seeMoney ? c.credit_limit : 0 });
+      // Hide salary, and hide staff emails from roles that do not manage the team.
+      outProfiles = outProfiles.map(p => ({
+        ...p,
+        hourly_cost: allow("view_salary") ? p.hourly_cost : 0,
+        email: seeDirectory ? p.email : null,
+        phone: seeDirectory ? p.phone : null,
+      }));
+    }
+    if (!seeMoney && !isClient) {
+      outInvoices = [];
+      outPayments = [];
     }
 
     let outFiles = cardFiles.data ?? [];
@@ -200,12 +255,19 @@ export default async function bootstrapRoutes(fastify) {
     // Resolve each visible file's actual URL with cached 24h signatures
     outFiles = await Promise.all(outFiles.map(withUrl));
     outInvoiceFiles = await Promise.all(outInvoiceFiles.map(withUrl));
+    const visibleProductIds = new Set(outProducts.map(p => p.id));
+    const outCatalogFiles = await Promise.all(
+      (catalogFiles.data ?? [])
+        .filter(f => visibleProductIds.has(f.owner_id))
+        .map(withUrl)
+    );
 
     return {
       clients:           outClients,
       pricingTiers:      pricingTiers.data ?? [],
       catalogCategories: catalogCategories.data ?? [],
       catalogProducts:   outProducts,
+      catalogFiles:      outCatalogFiles,
       boards:            outBoards,
       boardColumns:      outBoardColumns,
       boardMembers:      outBoardMembers,

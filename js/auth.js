@@ -34,14 +34,19 @@ const Auth = {
     Auth._booting = true;
     try {
       try {
-        Auth.config = await fetch(`${window.__AURUM_API_BASE__}/api/public-config`).then(r => r.json());
+        const res = await fetch(`${window.__AURUM_API_BASE__}/api/public-config`);
+        if (!res.ok) throw new Error("public-config " + res.status);
+        Auth.config = await res.json();
+        if (!Auth.config?.supabaseUrl || !Auth.config?.supabaseAnonKey) {
+          throw new Error("public-config incomplete");
+        }
       } catch (e) {
-        // Backend unreachable. Keep a saved login on their page.
-        // With no saved login, fall back to demo so the prototype still works.
-        console.warn("[auth] public-config failed, demo mode:", e.message);
+        // Live mode must not open the owner prototype when the API is down.
+        console.warn("[auth] public-config failed:", e.message);
         if (opened) return;
-        Auth.hideLogin();
-        AppState.enterApp("owner");
+        Auth.showLogin();
+        const errEl = document.getElementById("loginError");
+        if (errEl) errEl.textContent = "Server unreachable.";
         return;
       }
 

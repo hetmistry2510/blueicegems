@@ -3,7 +3,7 @@
 // =============================================================
 import { z } from "zod";
 import { serviceClient } from "../supabase.js";
-import { notFound, badRequest, audit } from "../helpers.js";
+import { notFound, badRequest, audit, forbidden } from "../helpers.js";
 import { emailMemberInvite } from "../email.js";
 
 export default async function teamRoutes(fastify) {
@@ -39,6 +39,10 @@ export default async function teamRoutes(fastify) {
       specialty: z.array(z.string()).optional(),
       password: z.string().min(6).optional(),
     }).parse(req.body);
+
+    if (body.roleId === "owner" && user.roleId !== "owner") {
+      throw forbidden("Only the owner can assign the owner role");
+    }
 
     const initialPassword = body.password || "Aurum@2026";
     // Create a Supabase auth user with confirmed status and initial password so they can log in
@@ -97,6 +101,13 @@ export default async function teamRoutes(fastify) {
       password: z.string().min(6, "Password must be at least 6 characters").max(72).optional(),
       is_active: z.boolean().optional(),
     }).strict().parse(req.body);
+
+    if (patch.role_id === "owner" && user.roleId !== "owner") {
+      throw forbidden("Only the owner can assign the owner role");
+    }
+    if (patch.role_id && req.params.id === user.id && patch.role_id !== user.roleId) {
+      throw forbidden("You can't change your own role");
+    }
 
     const password = patch.password;
     delete patch.password;

@@ -89,7 +89,10 @@ async function execute(rule, event, context) {
   if (event === "card_approved" && card) await moveCard(card, /new design request|^new design$|^new$/i);
   else if (kinds.includes("move_progress") && card) await moveCard(card, /in progress/i);
   if (kinds.includes("move_done") && card) await moveCard(card, /design done|^done$/i);
-  if (kinds.includes("move_confirmed") && card) await moveCard(card, /confirmed/i);
+  // Match the confirm column itself. /confirmed/ also hits "Awaiting Confirmation",
+  // which sits earlier on the board, so a drop on Order Confirmed was immediately
+  // pulled back to Awaiting Confirmation.
+  if (kinds.includes("move_confirmed") && card) await moveCard(card, /order confirmed|confirmed order/i);
   if (kinds.includes("invoice") && card) {
     try { await createInvoiceForCard(card, context.actorId); }
     catch (err) { console.warn("[auto invoice]", err.message); }
@@ -114,7 +117,14 @@ async function moveCard(card, pattern) {
   const { data: cols } = await serviceClient.from("board_columns").select("id, name").eq("board_id", card.board_id);
   const col = (cols || []).find(c => pattern.test(c.name));
   if (!col || col.id === card.column_id) return;
-  await serviceClient.from("cards").update({ column_id: col.id }).eq("id", card.id);
+  const { data, error } = await serviceClient.from("cards")
+    .update({ column_id: col.id })
+    .eq("id", card.id)
+    .select("*")
+    .maybeSingle();
+  if (error || !data) return;
+  const { finishCardMove } = await import("../routes/cards.js");
+  await finishCardMove({ card: data, columnName: col.name, actorId: null, log: console });
 }
 
 async function notifyStaff(rule, context) {

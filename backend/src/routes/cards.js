@@ -3,7 +3,7 @@
 // =============================================================
 import { z } from "zod";
 import { serviceClient, userClient } from "../supabase.js";
-import { notFound, audit, logCardActivity, clientIdForUser } from "../helpers.js";
+import { notFound, audit, logCardActivity, clientIdForUser, assertCardEditor } from "../helpers.js";
 import { onCardApproved, onCardMoved } from "../services/automation.js";
 import { mirrorFromProductionMove } from "../services/product-steps.js";
 import { applyCardSpecs, insertCardRow, readCardSpecs, updateCardFields } from "../services/card-specs.js";
@@ -131,6 +131,35 @@ async function nextCardCode(prefix) {
     if (n > max) max = n;
   }
   return { prefix, number: max + 1, code: `${prefix}-${max + 1}` };
+}
+
+const columnMoves = new Set();
+
+// Dragging a card, a PATCH that sets column_id, and an automation move
+// all have to copy a confirmed order onto Production Floor and mirror
+// the client step. onCardMoved alone does not do that.
+export async function finishCardMove({ card, columnName, actorId, log }) {
+  if (!card?.id) return;
+  const key = `${card.id}:${columnName || ""}`;
+  if (columnMoves.has(key)) return;
+  columnMoves.add(key);
+  try {
+    await onCardMoved({ card, columnName: columnName || "", actorId: actorId || null });
+    if (normalizePhaseName(columnName) === "order confirmed") {
+      try {
+        await handOffConfirmedOrderToProduction(card, log);
+      } catch (err) {
+        log?.error?.({ err, cardId: card.id }, "production handoff failed");
+      }
+    }
+    try {
+      await mirrorFromProductionMove(card, columnName || "");
+    } catch (err) {
+      log?.error?.({ err, cardId: card.id }, "client product step sync failed");
+    }
+  } finally {
+    columnMoves.delete(key);
+  }
 }
 
 export default async function cardsRoutes(fastify) {
@@ -291,6 +320,7 @@ export default async function cardsRoutes(fastify) {
   // -------- UPDATE --------
   fastify.patch("/:id", async (req) => {
     const user = req.requireAuth();
+    await assertCardEditor(user, req.params.id);
     const schema = z.object({
       title: z.string().optional(),
       description: z.string().optional(),
@@ -370,7 +400,7 @@ export default async function cardsRoutes(fastify) {
     }
     if (patch.column_id) {
       const { data: col } = await serviceClient.from("board_columns").select("name").eq("id", patch.column_id).maybeSingle();
-      await onCardMoved({ card: data, columnName: col?.name || "", actorId });
+      await finishCardMove({ card: data, columnName: col?.name || "", actorId, log: req.log });
     }
     return data;
   });
@@ -414,6 +444,7 @@ export default async function cardsRoutes(fastify) {
   // -------- MOVE (board + column + position) --------
   fastify.post("/:id/move", async (req) => {
     const user = req.requireAuth();
+    await assertCardEditor(user, req.params.id);
     const schema = z.object({
       boardId:  z.string().uuid().optional(),
       columnId: z.string().uuid(),
@@ -434,19 +465,12 @@ export default async function cardsRoutes(fastify) {
     if (error) throw error;
     await logCardActivity({ cardId: data.id, actorId: user.id, action: "card_moved", meta: { columnId: body.columnId, boardId: body.boardId } });
     const { data: col } = await serviceClient.from("board_columns").select("name").eq("id", body.columnId).maybeSingle();
-    await onCardMoved({ card: data, columnName: col?.name || "", actorId: user.isDev ? null : user.id });
-    if (normalizePhaseName(col?.name) === "order confirmed") {
-      try {
-        await handOffConfirmedOrderToProduction(data, req.log);
-      } catch (err) {
-        req.log.error({ err, cardId: data.id }, "production handoff failed");
-      }
-    }
-    try {
-      await mirrorFromProductionMove(data, col?.name || "");
-    } catch (err) {
-      req.log.error({ err, cardId: data.id }, "client product step sync failed");
-    }
+    await finishCardMove({
+      card: data,
+      columnName: col?.name || "",
+      actorId: user.isDev ? null : user.id,
+      log: req.log,
+    });
     return data;
   });
 

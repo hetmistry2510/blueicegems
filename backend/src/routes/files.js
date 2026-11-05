@@ -17,6 +17,7 @@ import {
   localFileUrl,
 } from "../spaces.js";
 import { serviceClient } from "../supabase.js";
+import { assertCardEditor, clientIdForUser, forbidden, notFound } from "../helpers.js";
 
 export default async function filesRoutes(fastify) {
   /**
@@ -80,6 +81,8 @@ export default async function filesRoutes(fastify) {
         return { error: "bad_owner_type", message: `ownerType must be one of ${ALLOWED_OWNERS.join(", ")}` };
       }
     }
+
+    await assertCanAttach(user, ownerType, ownerId);
 
     const buffer = filePart.buffer;
     const key = buildObjectKey({ ownerType, ownerId, filename: filePart.filename });
@@ -206,6 +209,7 @@ export default async function filesRoutes(fastify) {
       visibility:  z.enum(["public", "private"]).default("private"),
     });
     const body = schema.parse(req.body);
+    await assertCanAttach(user, body.ownerType, body.ownerId);
     const key = buildObjectKey({ ownerType: body.ownerType, ownerId: body.ownerId, filename: body.filename });
     const uploadUrl = await getSignedUploadUrl({ key, contentType: body.contentType });
     return { key, uploadUrl, expiresIn: 600 };
@@ -227,6 +231,7 @@ export default async function filesRoutes(fastify) {
       visibility:  z.enum(["public", "private"]).default("private"),
     });
     const body = schema.parse(req.body);
+    await assertCanAttach(user, body.ownerType, body.ownerId);
     const { data: row, error } = await serviceClient
       .from("files")
       .insert({
@@ -250,7 +255,7 @@ export default async function filesRoutes(fastify) {
    * Returns a download URL (signed if private, public CDN if not).
    */
   fastify.get("/:id/url", async (req) => {
-    req.requireAuth();
+    const user = req.requireAuth();
     const { data: row, error } = await serviceClient
       .from("files")
       .select("*")
@@ -259,6 +264,11 @@ export default async function filesRoutes(fastify) {
     if (error || !row) {
       const e = new Error("File not found");
       e.statusCode = 404;
+      throw e;
+    }
+    if (!(await canReadFile(user, row))) {
+      const e = new Error("You can't download this file");
+      e.statusCode = 403;
       throw e;
     }
     const origin = `${req.protocol}://${req.headers.host}`;
@@ -330,4 +340,63 @@ async function canDeleteFile(user, row) {
     return !!card && card.client_id === link.client_id;
   }
   return false;
+}
+
+// Same ownership rules as delete, plus an invoice the caller is allowed to see.
+// Delete does not treat invoice files as job files, so a client would be
+// locked out of their own invoice photo if download used that check alone.
+async function canReadFile(user, row) {
+  if (await canDeleteFile(user, row)) return true;
+  if (!user || row.owner_type !== "invoice" || !row.owner_id) return false;
+  const { data: inv } = await serviceClient
+    .from("invoices")
+    .select("client_id")
+    .eq("id", row.owner_id)
+    .maybeSingle();
+  if (!inv) return false;
+  if (user.roleId === "client") {
+    const myClientId = await clientIdForUser(user);
+    return !!myClientId && inv.client_id === myClientId;
+  }
+  if (user.roleId === "owner" || user.isDev) return true;
+  return (user.permissions || []).includes("view_invoices");
+}
+
+async function assertCanAttach(user, ownerType, ownerId) {
+  if (ownerId == null || ownerId === "" || ownerId === "undefined") {
+    throw forbidden("Choose what this file belongs to");
+  }
+  if (user.roleId === "owner" || user.isDev) return;
+  if (ownerType === "user") {
+    if (String(ownerId) !== String(user.id)) throw forbidden("You can only attach a file to your own user");
+    return;
+  }
+  if (ownerType === "catalog") {
+    if (!(user.permissions || []).includes("manage_catalog")) throw forbidden("You can't change the catalog");
+    return;
+  }
+  if (ownerType === "client") {
+    if (user.roleId === "client") {
+      const myClientId = await clientIdForUser(user);
+      if (!myClientId || myClientId !== ownerId) throw forbidden("You can't attach a file to another client");
+      return;
+    }
+    if (!(user.permissions || []).includes("edit_clients")) throw forbidden("You can't attach a file to this client");
+    return;
+  }
+  if (ownerType === "invoice" || ownerType === "statement") {
+    const { data: inv } = await serviceClient.from("invoices").select("id, client_id").eq("id", ownerId).maybeSingle();
+    if (!inv) throw notFound("Invoice not found");
+    if (user.roleId === "client") {
+      const myClientId = await clientIdForUser(user);
+      if (!myClientId || inv.client_id !== myClientId) throw forbidden("You can't attach a file to another client's invoice");
+      return;
+    }
+    const perms = user.permissions || [];
+    if (!perms.includes("edit_invoices") && !perms.includes("create_invoices") && !perms.includes("record_payment")) {
+      throw forbidden("You can't attach a file to this invoice");
+    }
+    return;
+  }
+  await assertCardEditor(user, ownerId);
 }

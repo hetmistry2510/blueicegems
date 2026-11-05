@@ -162,6 +162,16 @@ const Catalog = {
     document.getElementById("content").innerHTML = html;
   },
 
+  coverHtml(p, kind) {
+    const src = p?.image ? String(p.image).replace(/"/g, "%22") : "";
+    if (kind === "detail") {
+      if (src) return `<div class="detail-cover has-photo"><img src="${src}" alt="${esc(p.name)}"></div>`;
+      return `<div class="detail-cover metal-${p.metal}" style="height:280px;font-size:96px;">${p.icon}</div>`;
+    }
+    if (src) return `<div class="product-cover has-photo metal-${p.metal}"><img src="${src}" alt="${esc(p.name)}"></div>`;
+    return `<div class="product-cover metal-${p.metal}">${p.icon}</div>`;
+  },
+
   renderProductCardInternal(p, role) {
     const cat = getCategory(p.categoryId);
     const statusBadge =
@@ -175,7 +185,7 @@ const Catalog = {
 
     return `
       <div class="product-card" onclick="Catalog.openDetail('${esc(p.id)}','${esc(role)}')">
-        <div class="product-cover metal-${p.metal}">${p.icon}</div>
+        ${Catalog.coverHtml(p)}
         <div class="product-badges">${featuredBadge}${statusBadge}${sharedBadge}</div>
         <div class="product-info">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
@@ -305,7 +315,7 @@ const Catalog = {
     const finalPrice = Math.round(p.basePrice * (1 - discount / 100));
     return `
       <div class="product-card" onclick="Catalog.openDetail('${esc(p.id)}','client')">
-        <div class="product-cover metal-${p.metal}">${p.icon}</div>
+        ${Catalog.coverHtml(p)}
         ${p.featured ? '<div class="product-badges"><span class="product-badge featured">⭐ FEATURED</span></div>' : ""}
         <div class="product-info">
           <div class="product-name">${esc(p.name)}</div>
@@ -365,7 +375,7 @@ const Catalog = {
       <div class="modal-body">
         <div class="modal-body-split">
           <div>
-            <div class="detail-cover metal-${p.metal}" style="height:280px;font-size:96px;">${p.icon}</div>
+            ${Catalog.coverHtml(p, "detail")}
 
             <div class="detail-section">
               <h4>Description</h4>
@@ -550,6 +560,7 @@ const Catalog = {
           basePrice: Number(row.base_price), stones: row.stones, description: row.description,
           weight: row.weight, hallmark: row.hallmark, tags: row.tags || [], inventory: row.inventory,
           status: row.status, clientVisible: row.client_visible, featured: row.featured,
+          image: p.image || "", coverFileId: row.cover_file_id || p.coverFileId || null,
           createdAt: (row.created_at || "").slice(0, 10), updatedAt: (row.updated_at || "").slice(0, 10),
         });
         showToast("✓ Duplicated as draft (saved)");

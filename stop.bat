@@ -1,23 +1,28 @@
 @echo off
 setlocal
-title Stop Aurum ERP
+cd /d "%~dp0."
 
-echo ======================================================
-echo             Stopping Aurum ERP Servers
-echo ======================================================
-echo.
+if /I not "%~1"=="quiet" echo Stopping Gateway of Diamonds...
 
-echo [INFO] Stopping processes listening on ports 8080 and 8123...
-powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8080,8123 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id `$_.OwningProcess -Force -ErrorAction SilentlyContinue }; exit 0" >nul 2>&1
+taskkill /F /T /FI "WINDOWTITLE eq Gateway Backend*" >nul 2>&1
+taskkill /F /T /FI "WINDOWTITLE eq Gateway Frontend*" >nul 2>&1
+taskkill /F /T /FI "WINDOWTITLE eq Aurum ERP - Backend*" >nul 2>&1
+taskkill /F /T /FI "WINDOWTITLE eq Aurum ERP - Frontend*" >nul 2>&1
+taskkill /F /T /FI "WINDOWTITLE eq Aurum ERP Launcher*" >nul 2>&1
 
-echo [INFO] Closing server console windows if open...
-taskkill /fi "WINDOWTITLE eq Aurum ERP - Backend (Port 8080)*" /f >nul 2>&1
-taskkill /fi "WINDOWTITLE eq Aurum ERP - Frontend (Port 8123)*" /f >nul 2>&1
+call :killport 8080
+call :killport 8123
 
-echo.
-echo ======================================================
-echo           All Aurum ERP servers stopped!
-echo ======================================================
-echo.
-ping 127.0.0.1 -n 3 >nul
+if /I not "%~1"=="quiet" (
+  echo Stopped.
+  pause
+)
+exit /b 0
+
+:killport
+for /f "tokens=5" %%P in ('netstat -ano ^| find ":%~1 " ^| find "LISTENING"') do call :killtree %%P
+exit /b 0
+
+:killtree
+powershell -NoProfile -Command "$names=@('cmd.exe','node.exe','python.exe','py.exe'); $cur=Get-CimInstance Win32_Process -Filter 'ProcessId=%~1' -ErrorAction SilentlyContinue; while ($cur) { $parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$cur.ParentProcessId) -ErrorAction SilentlyContinue; if (-not $parent -or $names -notcontains $parent.Name) { break }; $cur=$parent }; if ($cur) { taskkill /F /T /PID $cur.ProcessId | Out-Null }"
 exit /b 0

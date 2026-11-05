@@ -152,6 +152,8 @@ test("voice extraction fills metal, stone, size, and budget", () => {
 
 test("stored automation sentences map onto events", () => {
   assert.deepEqual(eventsForColumn("Confirmed Order"), ["order_confirmed"]);
+  assert.deepEqual(eventsForColumn("Order Confirmed"), ["order_confirmed"]);
+  assert.deepEqual(eventsForColumn("Awaiting Confirmation"), []);
   assert.equal(ruleMatches("Client confirms order", "order_confirmed"), true);
   assert.equal(ruleMatches("Sales approval pending > 2 days", "approval_stale_1"), false);
   assert.equal(ruleMatches("Sales approval pending > 1 day", "approval_stale_1"), true);

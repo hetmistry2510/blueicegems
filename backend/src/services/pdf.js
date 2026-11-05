@@ -199,7 +199,13 @@ export function renderInvoicePdf(inv, company = {}) {
   ].filter(Boolean);
 
   const lines = invoiceLines(inv);
-  const subtotal = round2(lines.reduce((s, it) => s + it.total, 0));
+  const lineSum = round2(lines.reduce((s, it) => s + it.total, 0));
+  const storedSubtotal = Number(inv.subtotal) > 0 ? round2(inv.subtotal) : null;
+  const explicitDiscount = round2(inv.discount || 0);
+  const discount = explicitDiscount > 0.009
+    ? explicitDiscount
+    : (storedSubtotal != null ? round2(Math.max(0, lineSum - storedSubtotal)) : 0);
+  const subtotal = storedSubtotal != null ? storedSubtotal : round2(Math.max(0, lineSum - discount));
   const shipping = round2(meta.shipping ?? inv.shipping ?? 0);
   const stateTax = round2(inv.state_tax || 0);
   const localTax = round2(inv.local_tax || 0);
@@ -341,6 +347,7 @@ export function renderInvoicePdf(inv, company = {}) {
     textRight(bold ? 11 : 9, 556, y, value, bold ? "F2" : "F1");
     y -= 15;
   };
+  if (discount > 0.009) totalRow("Discount", "-" + plainAmount(discount));
   totalRow("Sub Total", plainAmount(subtotal));
   totalRow("Shipping charge", plainAmount(shipping));
   if (stateTax) totalRow("State sales tax", plainAmount(stateTax));

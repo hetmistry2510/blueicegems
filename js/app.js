@@ -125,12 +125,15 @@ const AppState = {
       ? Session.display()
       : (() => { const u = DEFAULT_USERS[this.role]; return { name: u.name, roleLabel: u.role, initials: u.initials, color: u.color }; })();
 
+    const safeName = profileText(d.name);
+    const safeRole = profileText(d.roleLabel);
+    const safeInitials = profileText(d.initials);
     if (chip) {
       chip.innerHTML = `
-        <div class="avatar" style="background:${d.color};">${d.initials}</div>
+        <div class="avatar" style="background:${d.color};">${safeInitials}</div>
         <div>
-          <div class="user-name">${d.name}</div>
-          <div class="user-role">${d.roleLabel}</div>
+          <div class="user-name">${safeName}</div>
+          <div class="user-role">${safeRole}</div>
         </div>
         <span class="user-menu-caret" aria-hidden="true">▾</span>
       `;
@@ -139,10 +142,10 @@ const AppState = {
     if (sidebarBox) {
       sidebarBox.innerHTML = `
         <div class="sidebar-user-card">
-          <div class="sidebar-user-avatar" style="background:${d.color};">${d.initials}</div>
+          <div class="sidebar-user-avatar" style="background:${d.color};">${safeInitials}</div>
           <div class="sidebar-user-info">
-            <div class="sidebar-user-name">${d.name}</div>
-            <div class="sidebar-user-role">${d.roleLabel}</div>
+            <div class="sidebar-user-name">${safeName}</div>
+            <div class="sidebar-user-role">${safeRole}</div>
           </div>
           <button class="sidebar-logout-btn" id="sidebarLogoutBtn" title="Sign out" aria-label="Sign out" onclick="if(window.Auth && typeof Auth.signOut === 'function') { Auth.signOut(); } else { AppState.enterApp('owner'); }">
             <span class="sidebar-logout-icon">⎋</span>

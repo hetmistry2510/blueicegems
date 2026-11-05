@@ -7,7 +7,7 @@ import { emailInvoice } from "../email.js";
 import { getSignedDownloadUrl } from "../spaces.js";
 import { applyPayment } from "../services/money.js";
 import { clientIdForUser } from "../helpers.js";
-import { invoicePdfBuffer, keptLineImageIds } from "../services/invoicing.js";
+import { invoicePdfBuffer, keptLineImageIds, createSalesInvoice } from "../services/invoicing.js";
 
 async function resolveClientId(raw) {
   const s = String(raw || "").trim();
@@ -128,25 +128,12 @@ export default async function invoicesRoutes(fastify) {
       };
     }).filter((line) => line.description && line.unit_price > 0 && line.quantity > 0);
 
-    // Next invoice number: INV-YYYY-####
-    const year = new Date().getUTCFullYear();
-    const { data: last } = await serviceClient.from("invoices")
-      .select("invoice_number").like("invoice_number", `INV-${year}-%`)
-      .order("invoice_number", { ascending: false }).limit(1);
-    const lastNum = last?.[0]?.invoice_number ? parseInt(last[0].invoice_number.split("-")[2], 10) : 0;
-    const invoiceNumber = `INV-${year}-${String(lastNum + 1).padStart(4, "0")}`;
-
-    let itemRows;
-    let amount;
+    let items;
     if (productLines.length) {
-      const subtotal = Math.round(productLines.reduce((s, line) => s + line.total, 0) * 100) / 100;
-      amount = Math.round((subtotal + shipping) * 100) / 100;
-      itemRows = productLines.map((line, i) => ({
+      items = productLines.map((line) => ({
         description: line.description,
         quantity: line.quantity,
         unit_price: line.unit_price,
-        total: line.total,
-        sort_order: i,
       }));
     } else {
       if (!(body.amount > 0)) {
@@ -159,58 +146,28 @@ export default async function invoicesRoutes(fastify) {
         ? Math.round(body.rate * 100) / 100
         : Math.round((body.amount / qty) * 100) / 100;
       const description = (body.description || "").trim() || "Jewelry order";
-      itemRows = [{ description, quantity: qty, unit_price: unitPrice, total: body.amount, sort_order: 0 }];
-      amount = body.amount;
-    }
-    if (!(amount > 0)) {
-      const e = new Error("Add at least one product with a price");
-      e.statusCode = 400;
-      throw e;
+      items = [{ description, quantity: qty, unit_price: unitPrice }];
     }
 
     const lineImages = productLines.map((line) => line.image_url || "");
     const lineImageIds = productLines.length
       ? await keptLineImageIds({ id: "", client_id: body.client_id }, productLines.map((line) => line.image_file_id || ""))
       : [];
-    const { data: inv, error } = await serviceClient.from("invoices").insert({
-      invoice_number: invoiceNumber,
-      client_id: body.client_id,
-      issue_date: body.issue_date || new Date().toISOString().slice(0, 10),
-      due_date: body.due_date,
-      amount,
-      paid: 0,
-      status: "unpaid",
-      notes: body.notes || null,
+    const inv = await createSalesInvoice({
+      clientId: body.client_id,
+      items,
+      shipping,
+      notes: body.notes,
+      dueDate: body.due_date,
+      issueDate: body.issue_date,
+      actorId: user.isDev ? null : user.id,
       metadata: {
-        shipping,
         po_number: body.po_number || "",
         terms: body.terms || "",
         units: productLines.length ? productLines.map((line) => line.unit) : ["pcs"],
         ...(lineImages.some(Boolean) ? { line_images: lineImages } : {}),
         ...(lineImageIds.some(Boolean) ? { line_image_ids: lineImageIds } : {}),
       },
-      created_by: user.id,
-    }).select("*, client:clients(id, code, name)").single();
-    if (error) throw error;
-
-    const { error: itemErr } = await serviceClient.from("invoice_items").insert(
-      itemRows.map((line) => ({ ...line, invoice_id: inv.id })),
-    );
-    if (itemErr) {
-      await serviceClient.from("invoices").delete().eq("id", inv.id);
-      throw itemErr;
-    }
-    inv.items = itemRows;
-
-    // Bump client outstanding
-    const { data: cl } = await serviceClient.from("clients").select("outstanding").eq("id", body.client_id).single();
-    if (cl) {
-      await serviceClient.from("clients").update({ outstanding: Number(cl.outstanding) + amount }).eq("id", body.client_id);
-    }
-
-    await serviceClient.from("audit_log").insert({
-      actor_id: user.id, action: "invoice_created", entity_type: "invoice", entity_id: inv.id,
-      meta: { invoice_number: invoiceNumber, amount },
     });
     return inv;
   });

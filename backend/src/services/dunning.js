@@ -170,11 +170,20 @@ async function notifyOnceSafe(client, row, usd) {
 
 async function buildStatement(client, start, end) {
   const { data: invoices } = await serviceClient.from("invoices")
-    .select("invoice_number, issue_date, amount, status")
+    .select("id, invoice_number, issue_date, amount, status")
     .eq("client_id", client.id);
   const { data: payments } = await serviceClient.from("payments")
     .select("receipt_number, paid_at, amount, direction")
     .eq("client_id", client.id);
+  const memoRes = await serviceClient.from("credit_memos")
+    .select("memo_number, invoice_id, amount, cash_refund, created_at")
+    .eq("client_id", client.id);
+  const memos = memoRes.error && isMissingSchema(memoRes.error) ? [] : (memoRes.data || []);
+  const creditByInvoice = new Map();
+  for (const memo of memos) {
+    if (!memo.invoice_id) continue;
+    creditByInvoice.set(memo.invoice_id, (creditByInvoice.get(memo.invoice_id) || 0) + (Number(memo.amount) || 0));
+  }
   const lines = [];
   let charges = 0;
   let paid = 0;
@@ -182,11 +191,23 @@ async function buildStatement(client, start, end) {
   let priorPaid = 0;
   for (const inv of invoices || []) {
     const date = String(inv.issue_date || "");
-    const amount = Number(inv.amount) || 0;
-    if (date < start) priorCharges += amount;
+    // The stored amount is already net of credit memos. Show the original
+    // charge and a memo line so the two still add up to that net amount.
+    const gross = round2((Number(inv.amount) || 0) + (creditByInvoice.get(inv.id) || 0));
+    if (date < start) priorCharges += gross;
     else if (date <= end) {
-      charges += amount;
-      lines.push({ date, kind: "Invoice", ref: inv.invoice_number, amount: money(amount) });
+      charges += gross;
+      lines.push({ date, kind: "Invoice", ref: inv.invoice_number, amount: money(gross) });
+    }
+  }
+  for (const memo of memos) {
+    const date = String(memo.created_at || "").slice(0, 10);
+    const amount = Number(memo.amount) || 0;
+    if (!date || !(amount > 0)) continue;
+    if (date < start) priorCharges -= amount;
+    else if (date <= end) {
+      charges -= amount;
+      lines.push({ date, kind: "Credit memo", ref: memo.memo_number, amount: money(-amount) });
     }
   }
   for (const p of payments || []) {

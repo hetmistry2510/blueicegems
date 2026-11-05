@@ -5,7 +5,9 @@ export function eventsForColumn(columnName) {
   const n = String(columnName || "").toLowerCase();
   const events = [];
   if (/design done|\bdone\b/.test(n)) events.push("card_done");
-  if (/confirmed/.test(n)) events.push("order_confirmed");
+  // "Awaiting Confirmation" contains the word confirmed, but it is the step
+  // before the client accepts. Only the real confirm column starts this event.
+  if (/order confirmed|confirmed order/.test(n)) events.push("order_confirmed");
   if (/shipping/.test(n)) events.push("card_shipping");
   return events;
 }

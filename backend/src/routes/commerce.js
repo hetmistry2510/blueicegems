@@ -13,7 +13,8 @@ import { lookupTracking, notifyShipped, trackingUrl } from "../services/shipping
 import { extractOrderFields } from "../services/voice.js";
 import { emailQuote } from "../email.js";
 import { round2 } from "../services/ledger.js";
-import { createOrder, fetchPayment, verifyPaymentSignature } from "../services/razorpay.js";
+import { createOrder, fetchOrder, fetchPayment, verifyPaymentSignature, verifyWebhookSignature } from "../services/razorpay.js";
+import { clientIdForUser } from "../helpers.js";
 import { getSignedDownloadUrl, publicUrlFor, localFileUrl } from "../spaces.js";
 
 export default async function commerceRoutes(fastify) {
@@ -46,13 +47,14 @@ export default async function commerceRoutes(fastify) {
   });
 
   fastify.post("/api/invoices/:id/checkout", async (req) => {
-    req.requireAuth();
+    const user = req.requireAuth();
     const inv = await loadInvoice(req.params.id);
     if (!inv) {
       const e = new Error("Invoice not found");
       e.statusCode = 404;
       throw e;
     }
+    await assertInvoicePayer(user, inv);
     const due = round2(Math.max(0, Number(inv.amount) - Number(inv.paid || 0)));
     if (due <= 0) {
       const e = new Error("This invoice is already paid");
@@ -64,7 +66,7 @@ export default async function commerceRoutes(fastify) {
       amountMajor: due,
       currency: "USD",
       receipt: inv.invoice_number || inv.id,
-      notes: { invoice_id: inv.id },
+      notes: { invoice_id: String(inv.id), client_id: String(inv.client_id) },
     });
     return {
       keyId: order.keyId,
@@ -99,21 +101,47 @@ export default async function commerceRoutes(fastify) {
       throw e;
     }
     const payment = await fetchPayment(body.razorpay_payment_id);
-    if (!["captured", "authorized"].includes(payment.status)) {
-      const e = new Error(`Razorpay payment is ${payment.status || "incomplete"}`);
+    const order = await fetchOrder(payment.order_id || body.razorpay_order_id);
+    return settleRazorpay({
+      payment,
+      order,
+      invoiceId: req.params.id,
+      user,
+      log: req.log,
+    });
+  });
+
+  // Razorpay calls this after capture, even if the browser never reached /confirm.
+  fastify.post("/api/razorpay/webhook", async (req) => {
+    const { default: config } = await import("../config.js");
+    const secret = config.razorpay.webhookSecret;
+    if (!secret) {
+      const e = new Error("Set RAZORPAY_WEBHOOK_SECRET, then retry.");
+      e.statusCode = 503;
+      throw e;
+    }
+    const signature = req.headers["x-razorpay-signature"];
+    const raw = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+    if (!verifyWebhookSignature({ body: raw, signature, secret })) {
+      const e = new Error("Razorpay webhook signature does not match");
       e.statusCode = 400;
       throw e;
     }
-    const invoiceId = payment.notes?.invoice_id || req.params.id;
-    return applyPayment({
-      invoiceId,
-      amount: round2(Number(payment.amount) / 100),
-      mode: "online_gateway",
-      gatewayPaymentId: payment.id,
-      notes: `Razorpay ${payment.id}`,
-      actorId: user.isDev ? null : user.id,
-      log: req.log,
-    });
+    const event = req.body || {};
+    if (event.event !== "payment.captured") return { ok: true, ignored: true };
+    const payment = event.payload?.payment?.entity;
+    if (!payment?.id) return { ok: true, ignored: true };
+    try {
+      const order = payment.order_id ? await fetchOrder(payment.order_id) : null;
+      const invoiceId = order?.notes?.invoice_id || payment.notes?.invoice_id;
+      if (!invoiceId) return { ok: true, ignored: true };
+      await settleRazorpay({ payment, order, invoiceId, user: null, log: req.log });
+    } catch (err) {
+      req.log.error({ err }, "razorpay webhook could not record the payment");
+      if (err.statusCode === 400) return { ok: false, message: err.message };
+      throw err;
+    }
+    return { ok: true };
   });
 
   fastify.get("/api/credit-memos", async (req) => {
@@ -377,6 +405,22 @@ export default async function commerceRoutes(fastify) {
       clientId ? invoiceQ.eq("client_id", clientId) : invoiceQ,
       serviceClient.from("files").select("id, filename, owner_type, owner_id").ilike("filename", like).limit(8),
     ]);
+    let fileRows = files.data || [];
+    if (clientId) {
+      const ownerIds = [...new Set(fileRows.map(f => f.owner_id).filter(Boolean))];
+      const allowed = new Set();
+      if (ownerIds.length) {
+        const [cardHits, invoiceHits] = await Promise.all([
+          serviceClient.from("cards").select("id").eq("client_id", clientId).in("id", ownerIds),
+          serviceClient.from("invoices").select("id").eq("client_id", clientId).in("id", ownerIds),
+        ]);
+        for (const row of cardHits.data || []) allowed.add(row.id);
+        for (const row of invoiceHits.data || []) allowed.add(row.id);
+      }
+      fileRows = fileRows.filter(f =>
+        (f.owner_type === "client" && f.owner_id === clientId) || allowed.has(f.owner_id)
+      );
+    }
     const results = [];
     const seenCards = new Set();
     for (const b of boards.data || []) results.push({ type: "board", id: b.id, title: b.name });
@@ -387,7 +431,7 @@ export default async function commerceRoutes(fastify) {
     }
     for (const c of clients.data || []) results.push({ type: "client", id: c.id, title: c.name, code: c.code });
     for (const i of invoices.data || []) results.push({ type: "invoice", id: i.id, title: i.invoice_number, amount: i.amount });
-    for (const f of files.data || []) results.push({ type: "file", id: f.id, title: f.filename, ownerType: f.owner_type, ownerId: f.owner_id });
+    for (const f of fileRows) results.push({ type: "file", id: f.id, title: f.filename, ownerType: f.owner_type, ownerId: f.owner_id });
     return { q, results };
   });
 
@@ -419,6 +463,70 @@ export default async function commerceRoutes(fastify) {
     reply.header("Content-Type", "text/csv; charset=utf-8");
     reply.header("Content-Disposition", "attachment; filename=\"aurum-xero-invoices.csv\"");
     return reply.send(toXeroCsv(rows));
+  });
+}
+
+async function assertInvoicePayer(user, inv) {
+  const staff = user.roleId === "owner" || user.isDev || (user.permissions || []).includes("record_payment");
+  if (staff) return;
+  const myClientId = await clientIdForUser(user);
+  if (!myClientId || myClientId !== inv.client_id) {
+    const e = new Error("You can only pay your own invoice");
+    e.statusCode = 403;
+    throw e;
+  }
+}
+
+async function settleRazorpay({ payment, order, invoiceId, user, log }) {
+  if (payment?.status !== "captured") {
+    const e = new Error(`Razorpay payment is ${payment?.status || "incomplete"}`);
+    e.statusCode = 400;
+    throw e;
+  }
+  const inv = await loadInvoice(invoiceId);
+  if (!inv) {
+    const e = new Error("Invoice not found");
+    e.statusCode = 404;
+    throw e;
+  }
+  if (user) await assertInvoicePayer(user, inv);
+  const orderNotes = order?.notes || {};
+  const payNotes = payment.notes || {};
+  if (!order?.id || !payment.order_id || String(order.id) !== String(payment.order_id)) {
+    const e = new Error("This payment does not belong to that order");
+    e.statusCode = 400;
+    throw e;
+  }
+  if (String(orderNotes.invoice_id || "") !== String(inv.id)) {
+    const e = new Error("This order does not belong to that invoice");
+    e.statusCode = 400;
+    throw e;
+  }
+  if (payNotes.invoice_id && String(payNotes.invoice_id) !== String(inv.id)) {
+    const e = new Error("This payment does not belong to that invoice");
+    e.statusCode = 400;
+    throw e;
+  }
+  if (orderNotes.client_id && String(orderNotes.client_id) !== String(inv.client_id)) {
+    const e = new Error("This order does not belong to that client");
+    e.statusCode = 400;
+    throw e;
+  }
+  const due = round2(Math.max(0, Number(inv.amount) - Number(inv.paid || 0)));
+  const amount = round2(Number(payment.amount) / 100);
+  if (!(amount > 0) || amount - due > 0.009) {
+    const e = new Error("Payment amount is more than the balance due");
+    e.statusCode = 400;
+    throw e;
+  }
+  return applyPayment({
+    invoiceId: inv.id,
+    amount,
+    mode: "online_gateway",
+    gatewayPaymentId: payment.id,
+    notes: `Razorpay ${payment.id}`,
+    actorId: user && !user.isDev ? user.id : null,
+    log,
   });
 }
 
@@ -473,7 +581,9 @@ async function quoteToOrder(quote, user) {
     throw e;
   }
   const { data: cols } = await serviceClient.from("board_columns").select("id, name, sort_order").eq("board_id", board.id).order("sort_order");
-  const col = (cols || []).find(c => /confirmed/i.test(c.name)) || cols?.[0];
+  const col = (cols || []).find(c => /order confirmed|confirmed order/i.test(c.name))
+    || (cols || []).find(c => /confirmed/i.test(c.name) && !/awaiting/i.test(c.name))
+    || cols?.[0];
   if (!col) {
     const e = new Error("The order board has no columns");
     e.statusCode = 400;

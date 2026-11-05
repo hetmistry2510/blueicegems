@@ -212,11 +212,33 @@ const Attendance = {
     return fallback || "Staff";
   },
 
+  actor() {
+    if (typeof Session === "undefined") return null;
+    if (Session.user) return Session.user;
+    if (Session.subUser?.id) {
+      return {
+        id: Session.subUser.id,
+        roleId: "client",
+        name: Session.subUser.name,
+        email: Session.subUser.email || "",
+      };
+    }
+    return null;
+  },
+
   self() {
     const role = (typeof AppState !== "undefined" && AppState.role ? AppState.role : "owner").toLowerCase();
     if (this.isPreview()) {
       const name = Session.display ? Session.display().name : role;
       return { id: "preview-" + role, name, role, email: "" };
+    }
+    if (typeof Session !== "undefined" && Session.subUser?.id && !Session.user) {
+      return {
+        id: Session.subUser.id,
+        name: Session.subUser.name,
+        role: "client",
+        email: Session.subUser.email || "",
+      };
     }
     const teamMember = typeof Session !== "undefined" && (
       (Session.isSubUser && Session.isSubUser()) || (Session.user && Session.user.teamMember)
@@ -611,7 +633,7 @@ const Attendance = {
   },
 
   async pushDay(day, force) {
-    const live = typeof Session !== "undefined" ? Session.user : null;
+    const live = this.actor();
     if (!live || !day || !this.isUuid(day.userId)) return;
     const own = this.punchesSelf() && day.userId === live.id;
     if (!own && live.roleId === "client") return;
@@ -639,7 +661,7 @@ const Attendance = {
 
   async flushLocalDays() {
     if (this.punchesSelf()) {
-      const live = typeof Session !== "undefined" ? Session.user : null;
+      const live = this.actor();
       const mine = (live && this.store.days && this.store.days[live.id]) || {};
       for (const day of Object.values(mine)) {
         if (day && day.checkIn && day.userId === live.id) await this.pushDay(day, true);

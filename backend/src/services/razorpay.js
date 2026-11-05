@@ -8,9 +8,18 @@ import { fileURLToPath } from "node:url";
 
 export function verifyPaymentSignature({ orderId, paymentId, signature, secret }) {
   const expected = createHmac("sha256", secret).update(`${orderId}|${paymentId}`).digest("hex");
-  const a = Buffer.from(expected);
+  return safeEqual(expected, signature);
+}
+
+export function verifyWebhookSignature({ body, signature, secret }) {
+  const expected = createHmac("sha256", secret).update(body).digest("hex");
+  return safeEqual(expected, signature);
+}
+
+function safeEqual(expected, signature) {
+  const a = Buffer.from(String(expected || ""));
   const b = Buffer.from(String(signature || ""));
-  if (a.length !== b.length) return false;
+  if (a.length !== b.length || a.length === 0) return false;
   return timingSafeEqual(a, b);
 }
 
@@ -43,6 +52,20 @@ export async function createOrder({ amountMajor, currency, receipt, notes }) {
     throw e;
   }
   return { id: json.id, amount: json.amount, currency: json.currency, keyId };
+}
+
+export async function fetchOrder(orderId) {
+  const { keyId, keySecret } = await keys();
+  const res = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+    headers: { Authorization: basic(keyId, keySecret) },
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const e = new Error(json?.error?.description || `Razorpay ${res.status}`);
+    e.statusCode = 502;
+    throw e;
+  }
+  return json;
 }
 
 export async function fetchPayment(paymentId) {

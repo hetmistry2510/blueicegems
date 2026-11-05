@@ -17,6 +17,13 @@ export function badRequest(message) {
   return e;
 }
 
+export function forbidden(message = "Forbidden") {
+  const e = new Error(message);
+  e.statusCode = 403;
+  e.code = "forbidden";
+  return e;
+}
+
 /** Client id linked to a logged-in client account, or null for staff. */
 export async function clientIdForUser(user) {
   if (!user || user.roleId !== "client" || !user.id) return null;
@@ -38,6 +45,47 @@ export function normalizePortalPermissions(raw) {
   const out = {};
   for (const key of PORTAL_PERM_KEYS) out[key] = !!src[key];
   return out;
+}
+
+/**
+ * Portal "editor" is required for a client's team member.
+ * The account owner (not flagged as a team member) can edit their own orders.
+ */
+export async function clientMayEdit(user) {
+  if (!user || user.roleId !== "client") return false;
+  if (user.isDev) return true;
+  let meta = user.supabaseUser?.user_metadata || {};
+  try {
+    const { data } = await serviceClient.auth.admin.getUserById(user.id);
+    const rec = authUserRecord(data);
+    if (rec?.user_metadata) meta = rec.user_metadata;
+  } catch (err) {
+    // Token metadata is enough when the admin lookup is down.
+  }
+  if (!isTeamMemberMeta(meta)) return true;
+  return !!normalizePortalPermissions(meta.portal_permissions).editor;
+}
+
+/** Staff need edit_cards. A client must own the card and have portal editor. */
+export async function assertCardEditor(user, cardId) {
+  const { data: card, error } = await serviceClient
+    .from("cards")
+    .select("id, client_id")
+    .eq("id", cardId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!card) throw notFound("Card not found");
+  if (user.roleId === "owner" || user.isDev) return card;
+  if (user.roleId === "client") {
+    const myClientId = await clientIdForUser(user);
+    if (!myClientId || card.client_id !== myClientId) throw notFound("Card not found");
+    if (!(await clientMayEdit(user))) throw forbidden("View only. Editor access is required to change this order.");
+    return card;
+  }
+  if (!(user.permissions || []).includes("edit_cards")) {
+    throw forbidden("Missing required permission(s): edit_cards");
+  }
+  return card;
 }
 
 /** True when this Supabase user was created as a client's team member, not the account owner. */

@@ -34,6 +34,7 @@ DATA.catalog.forEach(p => {
   p.hallmark       = p.hallmark       ?? "";
   p.tags           = p.tags           ?? [];
   p.featured       = p.featured       ?? false;
+  p.image          = p.image          ?? "";
   p.inventory      = p.inventory      ?? 0;
   p.status         = p.status         ?? "active";        // active | draft | archived
   p.clientVisible  = p.clientVisible  ?? true;            // shared with clients
@@ -53,8 +54,14 @@ function clientTierDiscount() {
   // Apply the active client's tier discount when viewing as a client.
   const role = (typeof AppState !== "undefined" && AppState.role);
   if (role === "client") {
-    const cl = (typeof Session !== "undefined" && Session.client()) || clientById("c1") || DATA.clients[0];
-    const tier = DATA.pricingTiers.find(t => t.name === cl?.tier || t.id === cl?.tier);
+    const cl = (typeof Session !== "undefined" && Session.client()) || null;
+    if (!cl) {
+      if (typeof window !== "undefined" && window.__AURUM_LIVE__) return 0;
+      const demo = (typeof clientById === "function" && clientById("c1")) || (DATA.clients || [])[0];
+      const demoTier = (DATA.pricingTiers || []).find(t => t.name === demo?.tier || t.id === demo?.tier);
+      return demoTier?.discount || 0;
+    }
+    const tier = (DATA.pricingTiers || []).find(t => t.name === cl.tier || t.id === cl.tier);
     return tier?.discount || 0;
   }
   return 0;

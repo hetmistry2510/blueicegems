@@ -778,10 +778,63 @@ const ProjectsView = {
     const target = getBoardColumn(studio.id, studioColId);
     const home = getBoard(card.boardId);
     if (!target || !home) return null;
-    const match = (home.columns || []).find(col =>
-      normalizeBoardColumnName(col.name) === normalizeBoardColumnName(target.name)
-    );
-    return match ? match.id : null;
+    return BoardView._columnIdByName(home, target.name);
+  },
+  // "Order Confirmed" and "Confirmed Order" are the same step. Awaiting
+  // Confirmation is the step before it and must not count as a match.
+  _columnIdByName(board, name) {
+    if (!board || !name || typeof normalizeBoardColumnName !== "function") return null;
+    const want = normalizeBoardColumnName(name);
+    const names = [want];
+    if (want === "order confirmed") names.push("confirmed order");
+    if (want === "confirmed order") names.push("order confirmed");
+    if (typeof OWNER_PHASE_ALIASES !== "undefined") {
+      Object.entries(OWNER_PHASE_ALIASES).forEach(([from, to]) => {
+        if (to === want) names.push(from);
+        if (from === want) names.push(to);
+      });
+    }
+    for (const key of names) {
+      const hit = (board.columns || []).find(col => normalizeBoardColumnName(col.name) === key);
+      if (hit) return hit.id;
+    }
+    return null;
+  },
+  async _ensureNamedColumn(board, name, color) {
+    if (!board || !name) return null;
+    const existing = BoardView._columnIdByName(board, name);
+    if (existing && (!isLiveMode() || !isUuid(board.id) || isUuid(existing))) return existing;
+    board.columns = board.columns || [];
+    const paint = color || "#16a34a";
+    let createdId = null;
+    let createdName = name;
+    let createdColor = paint;
+    if (isLiveMode() && isUuid(board.id)) {
+      try {
+        const row = await API.boards.columns.add(board.id, { name, color: paint });
+        createdId = row.id;
+        createdName = row.name || name;
+        createdColor = row.color || paint;
+      } catch (e) {
+        showToast("Could not add that step on this order");
+        return existing || null;
+      }
+    } else {
+      createdId = "step-" + Date.now().toString(36);
+    }
+    const fake = existing ? (board.columns || []).find(col => col.id === existing) : null;
+    if (fake) {
+      const previous = fake.id;
+      fake.id = createdId;
+      fake.name = createdName;
+      fake.color = createdColor;
+      (DATA.cards || []).forEach(card => {
+        if (card && card.boardId === board.id && card.status === previous) card.status = createdId;
+      });
+      return createdId;
+    }
+    board.columns.push({ id: createdId, name: createdName, color: createdColor, wipLimit: null });
+    return createdId;
   },
 
   moveCardUp(cardId) { BoardView._nudgeCard(cardId, -1); },
@@ -827,6 +880,8 @@ const ProjectsView = {
     }
 
     const ownerHome = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(board);
+    const productionHome = typeof getProductionFloorBoard === "function" && getProductionFloorBoard()?.id === board.id;
+    if (productionHome && typeof ensureConfirmedOrdersOnProduction === "function") ensureConfirmedOrdersOnProduction();
     let cards = designerHome
       ? cardsForDesignStudio(board)
       : ownerHome && typeof cardsForOwnerOrders === "function"
@@ -996,6 +1051,7 @@ const ProjectsView = {
         if (left) body.scrollLeft = left;
       });
       if (saved.windowY) window.scrollTo(0, saved.windowY);
+      BoardView._scrollCardIntoColumn(BoardView._revealCardId);
     };
     apply();
     requestAnimationFrame(apply);
@@ -2066,6 +2122,7 @@ const ProjectsView = {
     }
     BoardView._placeCardElement(real.id, screenColId, at);
     BoardView._clearDropMarks();
+    BoardView._revealCardId = real.id;
     AppState.refresh();
     if (opts.reveal) setTimeout(() => BoardView._revealColumn(screenColId), 90);
     if (sameOrder || !isLiveMode()) return;
@@ -2255,6 +2312,19 @@ const ProjectsView = {
     const col = document.querySelector(`.kanban-col[data-col-id="${colId}"]`);
     if (col && col.scrollIntoView) col.scrollIntoView({ inline: "nearest", block: "nearest" });
   },
+  // The column count includes every card. Scroll the one that just moved
+  // into the list so it is not sitting below the fold.
+  _scrollCardIntoColumn(cardId) {
+    if (!cardId) return;
+    const safe = window.CSS && CSS.escape ? CSS.escape(String(cardId)) : String(cardId).replace(/"/g, "");
+    const el = document.querySelector(`.kcard[data-card-id="${safe}"]`);
+    const body = el && el.closest ? el.closest(".kanban-col-body") : null;
+    if (!el || !body) return;
+    const top = el.offsetTop;
+    const bottom = top + el.offsetHeight;
+    if (top < body.scrollTop + 4) body.scrollTop = Math.max(0, top - 8);
+    else if (bottom > body.scrollTop + body.clientHeight - 4) body.scrollTop = bottom - body.clientHeight + 8;
+  },
   // One move for drag and for the status menu. Both must leave the card in
   // the chosen column, save that column, and keep the saved snapshot in
   // step so a later refresh does not put the card back.
@@ -2353,12 +2423,21 @@ const ProjectsView = {
     if (!cardId) return;
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
-    const screenColumnId = colId;
+    const domColumnId = colId;
+    let screenColumnId = colId;
+    const viewBoard = typeof getBoard === "function" ? getBoard(Kanban.currentBoardId) : null;
     if (c.boardId !== Kanban.currentBoardId) {
-      const onOwnerBoard = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(getBoard(Kanban.currentBoardId));
+      const onOwnerBoard = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(viewBoard);
+      const studio = typeof getDesignerBoard === "function" ? getDesignerBoard() : null;
+      const onStudio = typeof isDesignStudioRole === "function" && isDesignStudioRole() && studio && viewBoard && viewBoard.id === studio.id;
       let homeColId = BoardView._designStudioHomeColumn(c, colId)
         || (onOwnerBoard && typeof ownerOrdersHomeColumn === "function" ? ownerOrdersHomeColumn(c, colId) : null);
-      if (onOwnerBoard && !homeColId) homeColId = await BoardView._homeColumnForOwnerMove(c, colId);
+      if (!homeColId && (onOwnerBoard || onStudio)) {
+        const screenCol = (viewBoard.columns || []).find(col => col.id === colId);
+        homeColId = onOwnerBoard
+          ? await BoardView._homeColumnForOwnerMove(c, colId)
+          : await BoardView._ensureNamedColumn(getBoard(c.boardId), screenCol?.name, screenCol?.color);
+      }
       if (!homeColId) {
         showToast(onOwnerBoard
           ? "That step could not be saved on this order."
@@ -2367,8 +2446,15 @@ const ProjectsView = {
         return;
       }
       colId = homeColId;
+    } else if (isLiveMode() && c.dbId && !isUuid(colId)) {
+      const screenCol = (viewBoard?.columns || []).find(col => col.id === colId);
+      const realColId = await BoardView._ensureNamedColumn(getBoard(c.boardId), screenCol?.name, screenCol?.color);
+      if (realColId) {
+        colId = realColId;
+        screenColumnId = realColId;
+      }
     }
-    const dropIndex = forcedIndex == null ? BoardView._dropIndex(screenColumnId, e.clientY, cardId) : forcedIndex;
+    const dropIndex = forcedIndex == null ? BoardView._dropIndex(domColumnId, e.clientY, cardId) : forcedIndex;
     await BoardView._moveCardToColumn(c, colId, dropIndex, { screenColumnId });
   },
 

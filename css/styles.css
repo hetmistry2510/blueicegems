@@ -696,6 +696,10 @@ body.client-mode .sidebar-footer { display: none; }
   box-shadow: 0 8px 25px rgba(0,0,0,.08);
   height: calc(100vh - 260px);
   max-height: calc(100vh - 260px);
+  /* Contain the cards so the column body scrolls. Without this, a third
+     card is clipped under the column and the count no longer matches
+     what is on screen. */
+  overflow: hidden;
 }
 
 /* Phone zoom (− / +). Hidden on desktop, where columns already sit
@@ -1112,6 +1116,13 @@ body.client-mode .sidebar-footer { display: none; }
   background: linear-gradient(135deg, #f5ecd7, #d4af37);
   display: grid; place-items: center;
   font-size: 48px;
+}
+.product-cover.has-photo { padding: 0; }
+.product-cover.has-photo img {
+  width: 100%;
+  height: 180px;
+  object-fit: cover;
+  display: block;
 }
 .product-info { padding: 12px 14px; }
 .product-name { font-weight: 600; font-size: 13.5px; }
@@ -4359,6 +4370,7 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
        column hug its cards, and max-height keeps the list scrolling. */
     height: auto;
     max-height: calc(100dvh - 200px);
+    overflow: hidden;
   }
   .kanban-col-new { min-width: 46%; width: 46%; max-width: 240px; }
   .kcard { flex-shrink: 0; height: auto; min-height: fit-content; width: 100%; }
@@ -4431,6 +4443,7 @@ body:not(.role-owner):not(.role-sales) .sales-only { display: none; }
     max-width: calc((100% - 12px) / 3);
     height: auto;
     max-height: calc(100dvh - 180px);
+    overflow: hidden;
   }
   .kanban.kanban-cols-3 .kanban-col-header {
     padding: 8px 6px 6px;
@@ -5824,4 +5837,3 @@ body.dark-bg .notif-footer {
   .att-section-head { flex-direction: column; }
   .att-filter, .att-filter select { width: 100%; }
 }
-

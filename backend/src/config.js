@@ -61,6 +61,7 @@ export const config = {
   razorpay: {
     keyId: optional("RAZORPAY_KEY_ID", optional("NEXT_PUBLIC_RAZORPAY_KEY_ID", "")).trim(),
     keySecret: optional("RAZORPAY_KEY_SECRET", "").trim(),
+    webhookSecret: optional("RAZORPAY_WEBHOOK_SECRET", "").trim(),
   },
 
   goldapi: {

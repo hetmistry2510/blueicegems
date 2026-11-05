@@ -325,31 +325,62 @@ async function listAuditDays(user) {
 }
 
 async function writeDay(actor, employee, meta) {
+  const { data: existing, error: readErr } = await serviceClient.from("attendance_days")
+    .select("*")
+    .eq("user_id", employee.id)
+    .eq("work_date", meta.date)
+    .maybeSingle();
+  let previous = existing;
+  if (readErr) {
+    if (!missingTable(readErr)) throw readErr;
+    const { data: audits } = await serviceClient.from("audit_log")
+      .select("meta")
+      .eq("entity_type", DAY_ENTITY)
+      .eq("entity_id", `${employee.id}|${meta.date}`)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    const prev = audits?.[0]?.meta || {};
+    previous = {
+      check_in: prev.checkIn || null,
+      lunch_in: prev.lunchIn || null,
+      lunch_out: prev.lunchOut || null,
+      check_out: prev.checkOut || null,
+      location: prev.location || null,
+    };
+  }
+  const sent = (key) => Object.prototype.hasOwnProperty.call(meta, key);
+  const checkIn = sent("checkIn") ? meta.checkIn : (previous?.check_in ?? null);
+  const lunchIn = sent("lunchIn") ? meta.lunchIn : (previous?.lunch_in ?? null);
+  const lunchOut = sent("lunchOut") ? meta.lunchOut : (previous?.lunch_out ?? null);
+  const checkOut = sent("checkOut") ? meta.checkOut : (previous?.check_out ?? null);
+  const location = sent("location") ? (meta.location || null) : (previous?.location ?? null);
+  if ((lunchIn || lunchOut || checkOut) && !checkIn) throw badRequest("Check in first");
+  if (lunchOut && !lunchIn) throw badRequest("Start lunch first");
   const stored = {
     userId: employee.id,
     userName: employee.name || "Staff",
     role: employee.role_id || "",
     date: meta.date,
-    checkIn: meta.checkIn,
-    lunchIn: meta.lunchIn,
-    lunchOut: meta.lunchOut,
-    checkOut: meta.checkOut,
-    location: meta.location || "",
+    checkIn,
+    lunchIn,
+    lunchOut,
+    checkOut,
+    location: location || "",
   };
   const { data, error } = await serviceClient.from("attendance_days").upsert({
     user_id: employee.id,
     work_date: meta.date,
-    check_in: meta.checkIn,
-    lunch_in: meta.lunchIn,
-    lunch_out: meta.lunchOut,
-    check_out: meta.checkOut,
-    location: meta.location || null,
+    check_in: checkIn,
+    lunch_in: lunchIn,
+    lunch_out: lunchOut,
+    check_out: checkOut,
+    location,
   }, { onConflict: "user_id,work_date" }).select("*").single();
   if (!error) return mapDay(data, employee, false);
   if (!missingTable(error)) throw error;
   const { data: audit, error: auditError } = await serviceClient.from("audit_log").insert({
     actor_id: actor.id,
-    action: meta.checkOut ? "check_out" : (meta.lunchIn && !meta.lunchOut ? "lunch_in" : "check_in"),
+    action: stored.checkOut ? "check_out" : (stored.lunchIn && !stored.lunchOut ? "lunch_in" : "check_in"),
     entity_type: DAY_ENTITY,
     entity_id: `${employee.id}|${meta.date}`,
     meta: stored,
@@ -456,22 +487,14 @@ export default async function attendanceRoutes(fastify) {
     const user = request.requireAuth();
     const body = request.body || {};
     const workDate = dateOnly(body.date, "Choose the work day");
-    const checkIn = timeOrNull(body.checkIn);
-    const lunchIn = timeOrNull(body.lunchIn);
-    const lunchOut = timeOrNull(body.lunchOut);
-    const checkOut = timeOrNull(body.checkOut);
-    if ((lunchIn || lunchOut || checkOut) && !checkIn) throw badRequest("Check in first");
-    if (lunchOut && !lunchIn) throw badRequest("Start lunch first");
-    const location = String(body.location || "").slice(0, 160);
+    const meta = { date: workDate };
+    if (Object.prototype.hasOwnProperty.call(body, "checkIn")) meta.checkIn = timeOrNull(body.checkIn);
+    if (Object.prototype.hasOwnProperty.call(body, "lunchIn")) meta.lunchIn = timeOrNull(body.lunchIn);
+    if (Object.prototype.hasOwnProperty.call(body, "lunchOut")) meta.lunchOut = timeOrNull(body.lunchOut);
+    if (Object.prototype.hasOwnProperty.call(body, "checkOut")) meta.checkOut = timeOrNull(body.checkOut);
+    if (Object.prototype.hasOwnProperty.call(body, "location")) meta.location = String(body.location || "").slice(0, 160);
     if (teamMember(user)) {
-      return writeDay(user, { id: user.id, name: user.name || "Team member", role_id: "client" }, {
-        date: workDate,
-        checkIn,
-        lunchIn,
-        lunchOut,
-        checkOut,
-        location,
-      });
+      return writeDay(user, { id: user.id, name: user.name || "Team member", role_id: "client" }, meta);
     }
     if (user.roleId === "client" || !canMarkFloor(user)) {
       const error = new Error("Only the owner and head of design check employees in and out.");
@@ -484,14 +507,7 @@ export default async function attendanceRoutes(fastify) {
     if (employee.role_id === "owner" || employee.role_id === "client") {
       throw badRequest("That person does not check in");
     }
-    return writeDay(user, employee, {
-      date: workDate,
-      checkIn,
-      lunchIn,
-      lunchOut,
-      checkOut,
-      location,
-    });
+    return writeDay(user, employee, meta);
   });
 
   fastify.post("/leave", async (request) => {

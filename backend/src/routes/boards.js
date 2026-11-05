@@ -93,7 +93,7 @@ export default async function boardsRoutes(fastify) {
   });
 
   fastify.patch("/:id", async (req) => {
-    const user = req.requireAuth();
+    const user = req.requirePermission("edit_boards");
     const schema = z.object({
       name: z.string().optional(),
       description: z.string().optional(),

@@ -1470,13 +1470,26 @@ const Dashboard = {
     if (!designerId) return;
     const card = DATA.cards.find(c => c.id === cardId);
     if (!card) return;
+    const previous = (card.assignees || []).filter(id => id !== designerId && /^[0-9a-f-]{36}$/i.test(String(id)));
     card.assignees = [designerId];
     card.watchers = card.watchers || [];
     if (!card.watchers.includes(designerId)) card.watchers.push(designerId);
-    if (window.__AURUM_LIVE__ && window.API) {
-      API.cards.update(cardId, { assignees: [designerId] }).catch(e => showToast("Saved locally (" + e.message + ")"));
-    }
     const d = userById(designerId);
+    if (window.__AURUM_LIVE__ && window.API) {
+      if (!card.dbId) {
+        showToast("Could not save the assignment");
+        AppState.refresh();
+        return;
+      }
+      Promise.all([
+        ...previous.map(id => API.cards.removeAssignee(card.dbId, id)),
+        API.cards.addAssignee(card.dbId, designerId),
+      ]).then(() => {
+        showToast(`✓ ${cardId} assigned to ${d?.name || designerId}`);
+      }).catch(e => showToast("Could not save the assignment (" + e.message + ")"));
+      AppState.refresh();
+      return;
+    }
     showToast(`✓ ${cardId} assigned to ${d?.name || designerId}`);
     AppState.refresh();
   },
@@ -1635,7 +1648,21 @@ const Dashboard = {
     card.actualHrs = (card.actualHrs || 0) + hours;
 
     if (window.__AURUM_LIVE__ && window.API) {
-      API.cards.addTimelog(cardId, { userId: meId, hours, date, note, billable: true }).catch(e => showToast("Saved locally (" + e.message + ")"));
+      if (!card.dbId) {
+        showToast("Could not save the hours");
+        return;
+      }
+      API.cards.timeLogs.add(card.dbId, {
+        hours,
+        billable: true,
+        note,
+        logged_at: date,
+      }).then(() => {
+        closeModal();
+        showToast(`✓ ${hours}h logged on ${cardId}`);
+        AppState.refresh();
+      }).catch(e => showToast("Could not save the hours (" + e.message + ")"));
+      return;
     }
 
     closeModal();

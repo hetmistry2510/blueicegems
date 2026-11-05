@@ -173,6 +173,8 @@
       email: c.email,
       phone: c.phone,
       city: c.city,
+      state: c.state || (c.metadata && c.metadata.state) || "",
+      postal: c.postal_code || (c.metadata && c.metadata.postal_code) || "",
       address: c.address_line || (c.metadata && c.metadata.address_line) || "",
       tier: tierName(snap, c.tier),
       creditLimit: Number(c.credit_limit),
@@ -206,8 +208,10 @@
       }));
 
     // Products
+    const catalogFilesById = new Map((snap.catalogFiles || []).map(f => [f.id, f]));
     DATA.catalog = snap.catalogProducts.map(p => {
       const cat = snap.catalogCategories.find(c => c.id === p.category_id);
+      const cover = p.cover_file_id ? catalogFilesById.get(p.cover_file_id) : null;
       return {
         id: p.id,
         sku: p.sku,
@@ -216,6 +220,8 @@
         categoryId: p.category_id,
         metal: p.metal,
         icon: p.icon,
+        image: cover?.url || "",
+        coverFileId: p.cover_file_id || null,
         basePrice: Number(p.base_price),
         stones: p.stones,
         description: p.description,

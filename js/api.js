@@ -187,11 +187,7 @@ const API = {
 
     columns: {
       add:       (boardId, data)               => post(`/api/boards/${boardId}/columns`, data),
-      update:    (boardId, colId, patch)       => fetch(`${API_BASE}/api/boards/${boardId}/columns/${colId}`, {
-                                                    method: "PATCH",
-                                                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
-                                                    body: JSON.stringify(patch),
-                                                  }).then(r => r.json()),
+      update:    (boardId, colId, patch)       => request(`/api/boards/${boardId}/columns/${colId}`, { method: "PATCH", body: patch }),
       delete:    (boardId, colId)              => del(`/api/boards/${boardId}/columns/${colId}`),
       duplicate: (boardId, colId)              => post(`/api/boards/${boardId}/columns/${colId}/duplicate`),
       reorder:   (boardId, order)              => post(`/api/boards/${boardId}/columns/reorder`, { order }),
