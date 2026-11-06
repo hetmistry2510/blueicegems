@@ -292,7 +292,7 @@ const Calendar = {
             ${dayCards.slice(0, 3).map(c => {
               const prio = (c.priority || "medium").toLowerCase();
               const prioColor = prio === "urgent" ? "#ef4444" : prio === "high" ? "#f97316" : prio === "low" ? "#10b981" : "#3b82f6";
-              const cardPrice = c.budget || c.finalPrice || c.totalPrice || c.opportunity || c.price || 0;
+              const cardPrice = cardPriceAmount(c);
                       return `
                 <div onclick="event.stopPropagation(); BoardView.openCardDetail('${escapeHtml(c.id)}', AppState.role)" 
                      style="background:#f8fafc;border:1px solid #e2e8f0;border-left:3px solid ${prioColor};
@@ -379,7 +379,7 @@ border-radius:5px;padding:4px 6px;cursor:pointer;transition:transform 0.15s, box
       const col = (typeof getBoardColumn === "function" ? getBoardColumn(c.boardId, c.status) : null);
       const colColor = col?.color || "#6b7280";
       const colName = col?.name || c.status;
-      const cardPrice = c.budget || c.finalPrice || c.totalPrice || c.opportunity || c.price || 0;
+      const cardPrice = cardPriceAmount(c);
       const hasCover = !!coverSrc(c);
 
       return `

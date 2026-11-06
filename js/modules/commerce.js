@@ -1740,10 +1740,14 @@ const SearchUI = {
   },
 
   async run(raw) {
+    const seq = (SearchUI._seq = (SearchUI._seq || 0) + 1);
     const q = String(raw || "").trim();
     const box = document.getElementById("searchResults");
     if (!box) return;
-    if (q.length < 2) { box.hidden = true; return; }
+    if (q.length < 2) {
+      if (seq === SearchUI._seq) box.hidden = true;
+      return;
+    }
     let results = [];
     try {
       if (window.API?.commerce?.search && window.__AURUM_LIVE__) {
@@ -1753,6 +1757,7 @@ const SearchUI = {
     } catch (err) {
       results = SearchUI.local(q);
     }
+    if (seq !== SearchUI._seq) return;
     if (!results.length) results = SearchUI.local(q);
     const designer = ((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase() === "designer";
     if (designer) results = results.filter(r => r.type !== "client" && r.type !== "invoice" && r.type !== "quote" && r.type !== "payment");
@@ -1791,9 +1796,25 @@ const SearchUI = {
       else showToast(hit.title || "Open the card from the board");
       return;
     }
-    if (hit.type === "client") { navigate("clients"); return; }
-    if (hit.type === "invoice") { navigate("finance.invoices"); return; }
-    if (hit.type === "board") { navigate("kanban"); return; }
+    if (hit.type === "client") {
+      const cl = typeof clientById === "function" ? clientById(hit.id) : null;
+      navigate("clients");
+      if (cl && window.Clients?.openProfile) Clients.openProfile(hit.id, AppState.role);
+      else showToast(hit.title || "Client");
+      return;
+    }
+    if (hit.type === "invoice") {
+      const inv = (DATA.invoices || []).find(i => i.id === hit.id || i.dbId === hit.id || i.id === hit.title);
+      navigate("finance.invoices");
+      if (inv && window.Finance?.viewInvoice) Finance.viewInvoice(inv.id);
+      else showToast(hit.title || "Invoice");
+      return;
+    }
+    if (hit.type === "board") {
+      AppState.navigate("kanban");
+      if (window.Kanban?.openBoard) Kanban.openBoard(hit.id);
+      return;
+    }
   },
 
   async openTag(code) {
@@ -1824,6 +1845,33 @@ const SearchUI = {
     if (tag) {
       sessionStorage.removeItem("aurum_pending_tag");
       setTimeout(() => SearchUI.openTag(tag), 400);
+    }
+    const cardId = sessionStorage.getItem("aurum_pending_card");
+    if (cardId && !SearchUI._cardWait) {
+      const openCardLink = () => {
+        const card = (DATA.cards || []).find(c => c.id === cardId || c.dbId === cardId || c.code === cardId);
+        if (!card || !window.Kanban) return false;
+        sessionStorage.removeItem("aurum_pending_card");
+        AppState.view = "kanban";
+        Kanban.view = "projects";
+        Kanban.openCard(card.id, AppState.role);
+        AppState.refresh();
+        return true;
+      };
+      if (!openCardLink()) {
+        let left = 20;
+        SearchUI._cardWait = setInterval(() => {
+          left -= 1;
+          if (openCardLink() || left <= 0) {
+            clearInterval(SearchUI._cardWait);
+            SearchUI._cardWait = null;
+            if (left <= 0 && sessionStorage.getItem("aurum_pending_card") === cardId) {
+              sessionStorage.removeItem("aurum_pending_card");
+              if (typeof showToast === "function") showToast("That card is not on this account");
+            }
+          }
+        }, 300);
+      }
     }
   },
 };

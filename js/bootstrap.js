@@ -457,7 +457,7 @@
         dbId: i.id,                    // real UUID for API calls
         clientId: i.client_id,
         clientName: cl?.name ?? "-",
-        date: ((i.issue_date && i.issue_date.slice(0, 10) !== "2026-05-15") ? i.issue_date : (i.created_at || i.issue_date))?.slice(0, 10),
+        date: (i.issue_date || i.created_at || "").slice(0, 10),
         dueDate: i.due_date,
         amount: Number(i.amount),
         paid: Number(i.paid),
@@ -502,7 +502,7 @@
       const inv = invById.get(p.invoice_id);
       return {
         id: p.receipt_number ?? p.id.slice(0, 8),
-        date: ((p.paid_at && p.paid_at.slice(0, 10) !== "2026-05-15") ? p.paid_at : (p.created_at || p.paid_at))?.slice(0, 10),
+        date: (p.paid_at || p.created_at || "").slice(0, 10),
         clientId: p.client_id,
         clientName: cl?.name ?? "-",
         amount: Number(p.amount),
@@ -579,7 +579,7 @@
     if (!DATA.computed) return;
     const b1 = (DATA.boards || []).find(b => b.name === "Custom Design Pipeline") || (DATA.boards || [])[0];
     const b1Id = b1 ? b1.id : "b1";
-    DATA.computed.totalCards = DATA.cards.filter(c => c.boardId === b1Id).length || DATA.cards.length || 1;
+    DATA.computed.totalCards = DATA.cards.filter(c => c.boardId === b1Id).length;
     // Rebuild "cardsByStatus" using the b1 columns
     if (b1) {
       DATA.computed.cardsByStatus = (b1.columns || []).map(col => ({

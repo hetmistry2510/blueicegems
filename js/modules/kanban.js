@@ -1622,7 +1622,7 @@ const ProjectsView = {
     })();
     const totalAttachments = (c.attachments || []).length + (c.coverImage ? 1 : 0);
     const isOwner = (role === "owner" || (typeof AppState !== "undefined" && (AppState.role === "owner" || AppState.role === "admin")) || (typeof Session !== "undefined" && Session.roleId && (Session.roleId() === "owner" || Session.roleId() === "admin")));
-    const priceVal = c.budget || c.finalPrice || c.totalPrice || c.opportunity || c.price || 0;
+    const priceVal = cardPriceAmount(c);
 
     const col = (typeof getBoardColumn === "function" ? getBoardColumn(c.boardId, c.status) : null);
     const colColor = col?.color || "#6b7280";
@@ -1635,11 +1635,11 @@ const ProjectsView = {
       ? `<span class="kcard-status" style="background:#ef4444;color:#fff;font-size:9.5px;" title="Not Approved">✕</span>`
       : `<span class="kcard-status" style="background:${colColor}18;color:${colColor};border:1.5px solid ${colColor};font-size:8px;" title="${esc(col?.name || c.status || "")}">●</span>`;
 
-    const isOverdue = c.dueDate && new Date(c.dueDate) < new Date().setHours(0,0,0,0);
+    const isOverdue = c.dueDate && isBeforeToday(c.dueDate);
     const dueShort = (() => {
       if (!c.dueDate) return "";
-      const dt = new Date(c.dueDate);
-      if (Number.isNaN(dt.getTime())) return fmtDate(c.dueDate);
+      const dt = parseAppDate(c.dueDate);
+      if (!dt) return fmtDate(c.dueDate);
       return dt.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
     })();
     const hasDesc = !!(c.description && c.description.trim());
@@ -1798,22 +1798,28 @@ const ProjectsView = {
         <tbody>
           ${cards.map(c => {
             const col = getBoardColumn(c.boardId, c.status);
-            return `<tr onclick="BoardView.openCardDetail('${c.id}','${role}')" style="cursor:pointer;">
+            const prio = priorityToken(c.priority);
+            const labelHtml = (c.labels || []).map(l => {
+              const cls = String(l || "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+              return `<span class="label-pill ${cls}">${esc(l)}</span>`;
+            }).join("");
+            const clientBit = (role || "").toLowerCase() === "designer" ? "" : ` · ${esc(c.clientName || "")}`;
+            return `<tr onclick="BoardView.openCardDetail('${esc(c.id)}','${esc(role)}')" style="cursor:pointer;">
               <td>
                 <div style="display:flex;align-items:center;gap:10px;">
-                  <div style="font-size:22px;">${c.icon}</div>
+                  <div style="font-size:22px;">${esc(c.icon || "")}</div>
                   <div>
-                    <strong>${c.title}</strong>
-                    <div style="font-size:11px;color:var(--color-text-muted);">${c.id}${(role || "").toLowerCase() === "designer" ? "" : ` · ${c.clientName}`}</div>
+                    <strong>${esc(c.title || "Untitled")}</strong>
+                    <div style="font-size:11px;color:var(--color-text-muted);">${esc(c.id)}${clientBit}</div>
                   </div>
                 </div>
               </td>
-              <td><span class="status-pill" style="background:${col?.color}22;color:${col?.color};">${col?.name || c.status}</span></td>
-              <td><span class="kcard-cover-prio prio-${c.priority}" style="position:static;">${c.priority.toUpperCase()}</span></td>
-              <td><div class="kcard-assignees">${(c.assignees || []).map(uid => { const u = userById(uid); return u ? `<div class="kcard-avatar" style="background:${u.color}">${u.initials}</div>` : ""; }).join("")}</div></td>
-              <td><div class="kcard-labels">${(c.labels || []).map(l => `<span class="label-pill ${l.toLowerCase()}">${l}</span>`).join("")}</div></td>
+              <td><span class="status-pill" style="background:${col?.color || "#6b7280"}22;color:${col?.color || "#6b7280"};">${esc(col?.name || c.status || "")}</span></td>
+              <td><span class="kcard-cover-prio prio-${prio}" style="position:static;">${esc(prio.toUpperCase())}</span></td>
+              <td><div class="kcard-assignees">${(c.assignees || []).map(uid => { const u = userById(uid); return u ? `<div class="kcard-avatar" style="background:${u.color}">${esc(u.initials)}</div>` : ""; }).join("")}</div></td>
+              <td><div class="kcard-labels">${labelHtml}</div></td>
               <td>${fmtDate(c.dueDate)}</td>
-              <td><button class="btn btn-sm" onclick="event.stopPropagation();BoardView.openCardDetail('${c.id}','${role}')">Open</button></td>
+              <td><button class="btn btn-sm" onclick="event.stopPropagation();BoardView.openCardDetail('${esc(c.id)}','${esc(role)}')">Open</button></td>
             </tr>`;
           }).join("")}
         </tbody>
@@ -2610,10 +2616,30 @@ const ProjectsView = {
     document.getElementById("modalBackdrop").hidden = false;
   },
 
-  archiveColumnCards(boardId, colId) {
-    const cards = cardsInColumn(boardId, colId);
-    cards.forEach(c => c.archived = true);
-    showToast(`✓ ${cards.length} cards archived`);
+  async archiveColumnCards(boardId, colId) {
+    const cards = cardsInColumn(boardId, colId).filter(c => !c.archived && !c._mirrored);
+    if (!cards.length) { showToast("No cards to archive"); return; }
+    cards.forEach(c => { c.archived = true; });
+    const failed = [];
+    if (isLiveMode()) {
+      const seen = new Set();
+      await Promise.all(cards.map(async (c) => {
+        if (!c.dbId) {
+          c.archived = false;
+          failed.push(c.id);
+          return;
+        }
+        if (seen.has(c.dbId)) return;
+        seen.add(c.dbId);
+        try { await API.cards.archive(c.dbId); }
+        catch (e) {
+          cards.filter(x => x.dbId === c.dbId).forEach(x => { x.archived = false; });
+          failed.push(c.id);
+        }
+      }));
+    }
+    if (failed.length) showToast("Could not archive " + failed.join(", "));
+    else showToast(`✓ ${cards.length} cards archived`);
     AppState.refresh();
   },
 
@@ -3616,7 +3642,7 @@ const ProjectsView = {
                     ? `<select class="card-field" onchange="BoardView.savePriority('${c.id}', this.value)">
                         ${["low","medium","high","urgent"].map(p => `<option value="${p}" ${c.priority===p?"selected":""}>${p.toUpperCase()}</option>`).join("")}
                        </select>`
-                    : `<span class="kcard-cover-prio prio-${c.priority}" style="position:static;">${c.priority.toUpperCase()}</span>`}
+                    : `<span class="kcard-cover-prio prio-${priorityToken(c.priority)}" style="position:static;">${esc(priorityToken(c.priority).toUpperCase())}</span>`}
                 </span>
               </div>
             </div>

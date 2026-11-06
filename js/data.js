@@ -73,18 +73,68 @@ const fmtCurrency = inr;
 function userById(id) { return DATA.users.find(u => u.id === id); }
 function clientById(id) { return DATA.clients.find(c => c.id === id); }
 function statusMeta(id) { return STATUS_COLUMNS.find(s => s.id === id); }
+
+// A stored YYYY-MM-DD is a calendar day, not midnight UTC. Reading it with
+// new Date() shifts that day backward in the US and forward of midnight in India.
+function calendarParts(value) {
+  if (value == null || value === "") return null;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    return { y: value.getFullYear(), m: value.getMonth() + 1, d: value.getDate() };
+  }
+  const s = String(value).trim();
+  const dateOnly = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnly) return { y: +dateOnly[1], m: +dateOnly[2], d: +dateOnly[3] };
+  const midnight = s.match(/^(\d{4})-(\d{2})-(\d{2})T00:00:00(?:\.0+)?Z?$/);
+  if (midnight) return { y: +midnight[1], m: +midnight[2], d: +midnight[3] };
+  const dt = new Date(s);
+  if (Number.isNaN(dt.getTime())) return null;
+  return { y: dt.getFullYear(), m: dt.getMonth() + 1, d: dt.getDate() };
+}
+function calendarKey(value) {
+  const p = calendarParts(value);
+  if (!p) return "";
+  return String(p.y).padStart(4, "0") + "-" + String(p.m).padStart(2, "0") + "-" + String(p.d).padStart(2, "0");
+}
+function parseAppDate(value) {
+  const p = calendarParts(value);
+  if (!p) return null;
+  return new Date(p.y, p.m - 1, p.d);
+}
+function isBeforeToday(value) {
+  const key = calendarKey(value);
+  if (!key) return false;
+  return key < calendarKey(new Date());
+}
 function fmtDate(d) {
   if (!d) return "";
-  const dt = new Date(d);
+  const dt = parseAppDate(d);
+  if (!dt) return "";
   return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 function daysFromNow(d) {
   if (!d) return 0;
-  const dt = new Date(d);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  dt.setHours(0, 0, 0, 0);
-  return Math.round((dt - today) / (1000 * 60 * 60 * 24));
+  const dt = parseAppDate(d);
+  const today = parseAppDate(new Date());
+  if (!dt || !today) return 0;
+  return Math.round((dt - today) / 86400000);
+}
+
+// Opportunity is a win-chance percent. It is not a dollar amount.
+function cardPriceAmount(c) {
+  if (!c) return 0;
+  const raw = [c.budget, c.finalPrice, c.totalPrice, c.price];
+  for (let i = 0; i < raw.length; i++) {
+    const v = raw[i];
+    if (v == null || v === "") continue;
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+function priorityToken(value) {
+  const p = String(value || "").toLowerCase();
+  return ["urgent", "high", "medium", "low"].includes(p) ? p : "medium";
 }
 
 DATA.computed = {

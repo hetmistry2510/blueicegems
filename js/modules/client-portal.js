@@ -4,10 +4,8 @@
    =========================================== */
 
 // ============================================================
-// Team-member passwords used to exist only in this browser. The
-// live API now creates a real sign-in; this copy remains so a
-// member added before that still matches on this computer, and
-// so the account owner can register that saved password.
+// Team-member list kept in this browser (name, email, permissions).
+// Passwords are not stored here. Live sign-in uses the server account.
 // ============================================================
 const CLIENT_SUBUSERS_KEY = "aurum_client_subusers_v1";
 const CLIENT_NOTIF_KEY = "aurum_client_notif_prefs_v1";
@@ -493,11 +491,18 @@ function rehydrateProductionHandoffs(productionBoard) {
 }
 
 // Save this client's current sub-user list (call after any add/edit/remove)
+function subUserWithoutPassword(su) {
+  if (!su || typeof su !== "object") return su;
+  const copy = { ...su };
+  delete copy.password;
+  return copy;
+}
+
 function persistClientSubUsers(clientId) {
   const cl = clientById(clientId);
   if (!cl) return;
   const map = _loadJSON(CLIENT_SUBUSERS_KEY, {});
-  map[clientId] = cl.subUsers || [];
+  map[clientId] = (cl.subUsers || []).map(subUserWithoutPassword);
   _saveJSON(CLIENT_SUBUSERS_KEY, map);
 }
 
@@ -554,7 +559,13 @@ async function _provisionStoredTeamLogins() {
       }
     }
   }
-  if (changed) _saveJSON(CLIENT_SUBUSERS_KEY, map);
+    if (changed) {
+      const clean = {};
+      Object.entries(map).forEach(([id, list]) => {
+        clean[id] = (list || []).map(subUserWithoutPassword);
+      });
+      _saveJSON(CLIENT_SUBUSERS_KEY, clean);
+    }
 }
 
 // Re-apply persisted sub-users onto DATA.clients. Safe to call any time -
@@ -562,8 +573,18 @@ async function _provisionStoredTeamLogins() {
 // live API (which would otherwise wipe them back to []).
 function rehydrateClientSubUsers() {
   const map = _loadJSON(CLIENT_SUBUSERS_KEY, {});
+  let dirty = false;
+  Object.keys(map).forEach(clientId => {
+    if (!Array.isArray(map[clientId])) return;
+    map[clientId] = map[clientId].map(su => {
+      if (su && su.password) dirty = true;
+      return subUserWithoutPassword(su);
+    });
+  });
+  if (dirty) _saveJSON(CLIENT_SUBUSERS_KEY, map);
   (DATA.clients || []).forEach(cl => {
-    cl.subUsers = map[cl.id] || cl.subUsers || [];
+    const list = map[cl.id] || cl.subUsers || [];
+    cl.subUsers = list.map(subUserWithoutPassword);
   });
 }
 
@@ -1365,7 +1386,7 @@ const ClientPortal = {
     const shipped = myCards.filter(c => ClientPortal._isShipping(c));
     const myInvoices = DATA.invoices.filter(i => i.clientId === cl.id);
     const unpaidAmt = myInvoices.reduce((s, i) => s + (i.amount - i.paid), 0);
-    const overdueInvs = myInvoices.filter(i => i.status === "overdue" || (i.paid < i.amount && new Date(i.dueDate) < new Date()));
+    const overdueInvs = myInvoices.filter(i => i.status === "overdue" || ((i.paid || 0) < (i.amount || 0) && isBeforeToday(i.dueDate)));
 
     const firstName = esc((cl.contact || cl.name || "there").split(/\s+/)[0]);
     const creditPct = ClientPortal._creditPct(cl);
@@ -1736,20 +1757,19 @@ const ClientPortal = {
 
     // Invoices due soon
     invoices.filter(i => {
-      if (i.paid >= i.amount) return false;
-      const due = new Date(i.dueDate);
-      const daysLeft = Math.ceil((due - new Date()) / (1000 * 60 * 60 * 24));
+      if ((i.paid || 0) >= (i.amount || 0)) return false;
+      const daysLeft = daysFromNow(i.dueDate);
       return daysLeft >= 0 && daysLeft <= 16;
     }).slice(0, 2).forEach(i => {
       notifs.push({
         icon: "💳", unread: false,
-        text: `Invoice <strong>${esc(i.id)}</strong> is due in ${Math.ceil((new Date(i.dueDate) - new Date()) / (1000*60*60*24))} days · ${inr(i.amount - i.paid)} balance`,
+        text: `Invoice <strong>${esc(i.id)}</strong> is due in ${Math.max(0, daysFromNow(i.dueDate))} days · ${inr(i.amount - i.paid)} balance`,
         time: fmtDate(i.dueDate),
       });
     });
 
     // Overdue invoices
-    invoices.filter(i => i.paid < i.amount && new Date(i.dueDate) < new Date()).forEach(i => {
+    invoices.filter(i => (i.paid || 0) < (i.amount || 0) && isBeforeToday(i.dueDate)).forEach(i => {
       notifs.push({
         icon: "⚠️", unread: true,
         text: `Invoice <strong>${esc(i.id)}</strong> is overdue · ${inr(i.amount - i.paid)} outstanding`,
@@ -1918,7 +1938,7 @@ const ClientPortal = {
 },
 
   // ── Cancel a pending design request (requires "delete" permission) ──
-  cancelRequest(cardId) {
+  async cancelRequest(cardId) {
     if (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("delete")) {
       showToast("🔒 You don't have Delete access. Contact your account owner.");
       return;
@@ -1926,7 +1946,8 @@ const ClientPortal = {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
     if (!confirm(`Cancel design request "${c.title}"? This can't be undone.`)) return;
-    c.archived = true;
+    const saved = await ClientPortal._persistArchive(c);
+    if (!saved) return;
     c.activity = c.activity || [];
     const who = (typeof Session !== "undefined" && Session.display) ? Session.display().name : "Client";
     c.activity.unshift({ time: "just now", text: `Request cancelled by ${who}` });
@@ -1941,16 +1962,37 @@ const ClientPortal = {
   },
 
   // ── Archive a completed/shipped order (requires "archive" permission) ──
-  archiveOrder(cardId) {
+  async archiveOrder(cardId) {
     if (typeof Session !== "undefined" && Session.isSubUser && Session.isSubUser() && !Session.hasClientPerm("archive")) {
       showToast("🔒 You don't have Archive access. Contact your account owner.");
       return;
     }
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
-    c.archived = true;
+    const saved = await ClientPortal._persistArchive(c);
+    if (!saved) return;
     showToast(`✓ ${cardId} archived`);
     AppState.refresh();
+  },
+
+  async _persistArchive(card) {
+    card.archived = true;
+    if (!(window.__AURUM_LIVE__ && window.API?.cards?.archive)) return true;
+    if (!card.dbId) {
+      card.archived = false;
+      showToast("Could not save that change");
+      AppState.refresh();
+      return false;
+    }
+    try {
+      await API.cards.archive(card.dbId);
+      return true;
+    } catch (e) {
+      card.archived = false;
+      showToast("Could not save that change: " + (e.message || "try again"));
+      AppState.refresh();
+      return false;
+    }
   },
 
   // ── Edit a rejected order, then resubmit it for review ──
@@ -2255,7 +2297,7 @@ const ClientPortal = {
           <tbody>
             ${myInvoices.map(i => {
               const bal = i.amount - i.paid;
-              const isOverdue = bal > 0 && new Date(i.dueDate) < new Date();
+              const isOverdue = bal > 0 && isBeforeToday(i.dueDate);
               const status = String(i.status || "unpaid").toLowerCase();
               return `<tr>
                 <td><strong>${esc(i.id)}</strong></td>
@@ -2525,10 +2567,8 @@ const ClientPortal = {
       showToast("✗ Password must be at least 6 characters");
       return;
     }
-    su.password = password;
+    delete su.password;
     delete su.provisionError;
-    persistClientSubUsers(cl.id);
-    let serverNote = "";
     if (window.__AURUM_LIVE__ && window.API?.clients?.subUsers) {
       try {
         const payload = {
@@ -2540,20 +2580,22 @@ const ClientPortal = {
         const saved = /^[0-9a-f-]{36}$/i.test(String(su.id))
           ? await API.clients.subUsers.update(cl.id, su.id, payload)
           : await API.clients.subUsers.add(cl.id, payload);
-        if (saved?.loginReady || saved?.auth_user_id) {
-          if (saved.id) su.id = saved.id;
-          su.authLinked = true;
-          delete su.password;
-          persistClientSubUsers(cl.id);
-        } else {
-          serverNote = " Saved on this browser only.";
+        if (!(saved?.loginReady || saved?.auth_user_id)) {
+          showToast("The server did not save that password. Try again.");
+          return;
         }
+        if (saved.id) su.id = saved.id;
+        su.authLinked = true;
       } catch (err) {
-        serverNote = " Saved on this browser only — " + (err.message || "the server did not accept it.");
+        showToast("Could not save that password: " + (err.message || "try again"));
+        return;
       }
+    } else if (!window.__AURUM_LIVE__) {
+      su.password = password;
     }
+    persistClientSubUsers(cl.id);
     closeModal();
-    showToast(`✓ Password ${hadPassword ? "updated" : "saved"} for ${su.name}.${serverNote}`);
+    showToast(`✓ Password ${hadPassword ? "updated" : "saved"} for ${su.name}.`);
     AppState.refresh();
   },
 

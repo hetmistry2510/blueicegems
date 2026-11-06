@@ -1,0 +1,10 @@
+{
+  "appId": "com.caivorajewelry.gateway",
+  "appName": "Gateway of Diamonds",
+  "webDir": "www",
+  "server": {
+    "url": "https://erp.caivorajewelry.com",
+    "androidScheme": "https",
+    "cleartext": false
+  }
+}

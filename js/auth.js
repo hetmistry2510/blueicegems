@@ -393,7 +393,7 @@ const Auth = {
       <div class="login-card">
         <div class="login-brand">
           <div class="login-mark">G</div>
-          <div>
+          <div class="login-brand-text">
             <div class="login-name">Gateway of Diamonds</div>
             <div class="login-sub">Jewelry Design &amp; Manufacturing</div>
           </div>
@@ -410,14 +410,14 @@ const Auth = {
           <div id="loginError" class="login-error"></div>
           <button id="loginBtn" type="submit" class="login-btn">Sign in</button>
         </form>
-        <div class="login-hint" style="margin-top:10px;text-align:center;">
-          <a href="javascript:void(0)" onclick="Auth.showMemberLogin()">👥 Sign in as a team member instead</a>
+        <div class="login-hint" style="text-align:center;">
+          <a href="javascript:void(0)" onclick="Auth.showMemberLogin()">Sign in as a team member</a>
         </div>
         <div class="login-hint">
           Clients sign in with their company name or email.
         </div>
       </div>`;
-    el.style.display = "grid";
+    el.style.display = "";
     document.getElementById("app").style.filter = "blur(2px)";
     setTimeout(() => document.getElementById("loginEmail")?.focus(), 50);
   },
@@ -434,13 +434,13 @@ const Auth = {
       <div class="login-card">
         <div class="login-brand">
           <div class="login-mark">G</div>
-          <div>
+          <div class="login-brand-text">
             <div class="login-name">Gateway of Diamonds</div>
             <div class="login-sub">Team Member Sign-in</div>
           </div>
         </div>
         <h1 class="login-title">Sign in</h1>
-        <div style="font-size:12px;color:var(--color-text-muted);margin:-4px 0 10px;">Use the email &amp; password your account owner gave you.</div>
+        <p class="login-lead">Use the email and password your account owner gave you.</p>
         <form id="memberLoginForm" onsubmit="event.preventDefault(); Auth.memberSignIn(document.getElementById('memberEmail').value.trim(), document.getElementById('memberPass').value);">
           <label class="login-label">Email</label>
           <input id="memberEmail" type="email" autocomplete="username" placeholder="you@company.com" required />
@@ -452,11 +452,11 @@ const Auth = {
           <div id="memberLoginError" class="login-error"></div>
           <button id="memberLoginBtn" type="submit" class="login-btn">Sign in</button>
         </form>
-        <div class="login-hint" style="margin-top:10px;text-align:center;">
-          <a href="javascript:void(0)" onclick="Auth.showLogin()">← Back to owner / staff sign-in</a>
+        <div class="login-hint" style="text-align:center;">
+          <a href="javascript:void(0)" onclick="Auth.showLogin()">Back to owner / staff sign-in</a>
         </div>
       </div>`;
-    el.style.display = "grid";
+    el.style.display = "";
     document.getElementById("app").style.filter = "blur(2px)";
     setTimeout(() => document.getElementById("memberEmail")?.focus(), 50);
   },
@@ -469,9 +469,10 @@ const Auth = {
     return !!Auth.supabase;
   },
 
-  // Team-member passwords used to live only in this browser, under the
-  // real client id, while the login screen still searched the demo list.
+  // Demo mode can match a team member added in this session. A live sign-in
+  // never compares the typed password with anything kept in this browser.
   _findLocalTeamMember(email, password) {
+    if (window.__AURUM_LIVE__) return null;
     const want = String(email || "").trim().toLowerCase();
     const typed = String(password || "");
     const hits = [];
@@ -483,12 +484,6 @@ const Auth = {
       if (stored !== typed && stored.trim() !== typed.trim()) return;
       hits.push({ su, clientId, disabled: su.active === false });
     };
-    try {
-      const map = JSON.parse(localStorage.getItem("aurum_client_subusers_v1") || "{}");
-      Object.entries(map).forEach(([clientId, list]) => {
-        (list || []).forEach(su => consider(su, clientId));
-      });
-    } catch (e) {}
     (typeof DATA !== "undefined" ? (DATA.clients || []) : []).forEach(cl => {
       (cl.subUsers || []).forEach(su => consider(su, cl.id));
     });
@@ -546,7 +541,11 @@ const Auth = {
             fail(error.message || "Login failed");
             return;
           }
+          fail("Invalid email or password. If this person was just added, sign in as the account owner and choose Set password on their row, then try again.");
+          return;
         }
+        fail("Sign-in is not ready. Reload the page and try again.");
+        return;
       }
 
       const hit = Auth._findLocalTeamMember(email, password);

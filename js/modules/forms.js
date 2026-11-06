@@ -3725,10 +3725,13 @@ const Forms = {
     const subtotal = Math.round(lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0) * 100) / 100;
     const shipping = Math.round((parseFloat(document.getElementById("f_shipping")?.value) || 0) * 100) / 100;
     const clientId = Forms.val("f_client");
-    const paint = (stateTax, localTax) => {
+    const cl = typeof clientById === "function" ? clientById(clientId) : null;
+    const state = String(cl?.state || "").trim().toUpperCase();
+    const needsQuote = !!(window.__AURUM_LIVE__ && window.API?.commerce?.taxQuote && state.length >= 2);
+    const paint = (stateTax, localTax, settled) => {
       if (seq !== Forms._taxSeq || !document.getElementById("invTotals")) return;
       const total = Math.round((subtotal + shipping + stateTax + localTax) * 100) / 100;
-      Forms._invoiceTax = { clientId, subtotal, shipping, stateTax, localTax };
+      Forms._invoiceTax = { clientId, subtotal, shipping, stateTax, localTax, settled: !!settled, failed: false };
       const taxRows = window.__AURUM_LIVE__
         ? `<div><span>State sales tax</span><span>${Forms._money2(stateTax)}</span></div>
            <div><span>Local sales tax</span><span>${Forms._money2(localTax)}</span></div>`
@@ -3741,22 +3744,46 @@ const Forms = {
         <div class="grand"><span>Balance Due</span><span>${Forms._money2(total)}</span></div>`;
     };
     const cached = Forms._invoiceTax;
-    const same = cached && cached.clientId === clientId
+    const same = cached && cached.settled && !cached.failed && cached.clientId === clientId
       && Math.abs(cached.subtotal - subtotal) < 0.001
       && Math.abs(cached.shipping - shipping) < 0.001;
-    paint(same ? cached.stateTax : 0, same ? cached.localTax : 0);
-    if (!window.__AURUM_LIVE__ || !window.API?.commerce?.taxQuote) return;
-    const cl = typeof clientById === "function" ? clientById(clientId) : null;
-    const state = String(cl?.state || "").trim().toUpperCase();
-    if (state.length < 2) return;
-    API.commerce.taxQuote({
+    if (same || !needsQuote) {
+      paint(same ? cached.stateTax : 0, same ? cached.localTax : 0, true);
+      Forms._taxWait = null;
+      return;
+    }
+    document.getElementById("invTotals").innerHTML = `
+      <div><span>Sub Total</span><span>${Forms._money2(subtotal)}</span></div>
+      <div><span>Shipping charge</span><span>${Forms._money2(shipping)}</span></div>
+      <div><span>State sales tax</span><span>…</span></div>
+      <div><span>Local sales tax</span><span>…</span></div>
+      <div class="grand"><span>Total</span><span>…</span></div>`;
+    Forms._invoiceTax = { clientId, subtotal, shipping, stateTax: 0, localTax: 0, settled: false, failed: false };
+    const wait = API.commerce.taxQuote({
       state: state.slice(0, 2),
       postal: String(cl?.postal || ""),
       amount: subtotal,
       shipping,
     }).then((tax) => {
-      paint(Number(tax?.stateTax) || 0, Number(tax?.localTax) || 0);
-    }).catch(() => {});
+      paint(Number(tax?.stateTax) || 0, Number(tax?.localTax) || 0, true);
+    }).catch(() => {
+      if (seq !== Forms._taxSeq) return;
+      Forms._invoiceTax = { clientId, subtotal, shipping, stateTax: 0, localTax: 0, settled: false, failed: true };
+    });
+    Forms._taxWait = wait;
+  },
+
+  async _waitForInvoiceTax() {
+    let guard = 0;
+    while (Forms._taxWait && guard < 5) {
+      const pending = Forms._taxWait;
+      try { await pending; } catch (e) {}
+      guard += 1;
+      if (Forms._taxWait === pending) {
+        Forms._taxWait = null;
+        break;
+      }
+    }
   },
 
   _addInvoiceLine() {
@@ -3791,7 +3818,7 @@ const Forms = {
     return byName?.id || s;
   },
 
-  _invoiceDraft() {
+  async _invoiceDraft() {
     const lines = Forms._readInvoiceLines().filter(l => (l.item || l.description) && l.qty > 0 && l.rate > 0);
     if (!lines.length) {
       showToast("Add at least one product with a quantity and price");
@@ -3801,10 +3828,41 @@ const Forms = {
     if (!clientId) { showToast("Choose a client"); return null; }
     const subtotal = Math.round(lines.reduce((s, l) => s + l.qty * l.rate, 0) * 100) / 100;
     const shipping = Math.round((parseFloat(Forms.val("f_shipping")) || 0) * 100) / 100;
-    const tax = Forms._invoiceTax;
-    const taxMatches = tax && tax.clientId === clientId
+    await Forms._waitForInvoiceTax();
+    const cl = typeof clientById === "function" ? clientById(clientId) : null;
+    const state = String(cl?.state || "").trim().toUpperCase();
+    const needsQuote = !!(window.__AURUM_LIVE__ && window.API?.commerce?.taxQuote && state.length >= 2);
+    const formClient = Forms.val("f_client");
+    let tax = Forms._invoiceTax;
+    let taxMatches = tax && tax.settled && !tax.failed
+      && (tax.clientId === clientId || tax.clientId === formClient)
       && Math.abs(tax.subtotal - subtotal) < 0.001
       && Math.abs(tax.shipping - shipping) < 0.001;
+    if (needsQuote && !taxMatches) {
+      try {
+        const quoted = await API.commerce.taxQuote({
+          state: state.slice(0, 2),
+          postal: String(cl?.postal || ""),
+          amount: subtotal,
+          shipping,
+        });
+        tax = {
+          clientId: formClient,
+          subtotal,
+          shipping,
+          stateTax: Number(quoted?.stateTax) || 0,
+          localTax: Number(quoted?.localTax) || 0,
+          settled: true,
+          failed: false,
+        };
+        Forms._invoiceTax = tax;
+        taxMatches = true;
+        Forms._paintInvoiceTotals();
+      } catch (e) {
+        showToast("Sales tax is not ready yet. Wait a moment, then save again.");
+        return null;
+      }
+    }
     const stateTax = taxMatches ? Math.round((Number(tax.stateTax) || 0) * 100) / 100 : 0;
     const localTax = taxMatches ? Math.round((Number(tax.localTax) || 0) * 100) / 100 : 0;
     const amount = Math.round((subtotal + shipping + stateTax + localTax) * 100) / 100;
@@ -3830,7 +3888,7 @@ const Forms = {
   },
 
   async previewInvoice() {
-    const draft = Forms._invoiceDraft();
+    const draft = await Forms._invoiceDraft();
     if (!draft) return;
     const cl = typeof clientById === "function" ? clientById(draft.clientId) : null;
     const lines = [];
@@ -4079,7 +4137,7 @@ const Forms = {
   },
 
   async submitInvoice() {
-    const draft = Forms._invoiceDraft();
+    const draft = await Forms._invoiceDraft();
     if (!draft) return;
     const client = clientById(draft.clientId);
     const clientId = draft.clientId;
@@ -4874,11 +4932,15 @@ shareInvoicePreview() {
     }
 
     const loginReady = !!(created?.loginReady || created?.auth_user_id);
+    if (window.__AURUM_LIVE__ && !loginReady) {
+      showToast("✗ " + (serverError || "Could not create that login. Try again."));
+      return;
+    }
     cl.subUsers.push({
       id: created?.id || ("su_" + Date.now()),
       name,
       email,
-      password: loginReady ? undefined : password,
+      password: window.__AURUM_LIVE__ ? undefined : password,
       permissions,
       active: true,
       authLinked: loginReady,
@@ -4886,11 +4948,7 @@ shareInvoicePreview() {
     });
     closeModal();
     if (typeof persistClientSubUsers === "function") persistClientSubUsers(cl.id);
-    if (serverError) {
-      showToast(`✗ ${serverError} Saved on this browser so they can still try from this computer.`);
-    } else {
-      showToast(`✓ ${name}'s login has been created`);
-    }
+    showToast(`✓ ${name}'s login has been created`);
     AppState.refresh();
   },
 

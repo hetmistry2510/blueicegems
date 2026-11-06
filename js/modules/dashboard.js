@@ -554,7 +554,7 @@ const Dashboard = {
     // Compute live, accurate pipeline metrics
     const designBoard = Dashboard._designBoard() || (DATA.boards || [])[0];
     const designBoardCards = (DATA.cards || []).filter(card => !card.archived && (!card.boardId || card.boardId === designBoard?.id || card.boardId === "b1"));
-    const totalPipelineCards = designBoardCards.length || 1;
+    const totalPipelineCards = designBoardCards.length;
 
     const cardsByStatus = (designBoard?.columns || STATUS_COLUMNS).map(col => {
       const matching = Dashboard._getCardsForStatus(col.id, designBoard?.id);
@@ -659,7 +659,7 @@ const Dashboard = {
                 <strong>${esc(c.title)}</strong>
                 <div style="font-size:11px;color:var(--color-text-muted);">${esc(c.id)}</div>
               </div>
-              <span class="kcard-cover-prio prio-${c.priority}" style="position:static;">${c.priority.toUpperCase()}</span>
+              <span class="kcard-cover-prio prio-${priorityToken(c.priority)}" style="position:static;">${esc(priorityToken(c.priority).toUpperCase())}</span>
             </div>`).join("")}
       </div>
     `;
@@ -725,7 +725,7 @@ const Dashboard = {
       designBoard,
       designBoardCards,
       cardsByStatus,
-      totalPipelineCards: Math.max(1, counted || designBoardCards.length),
+      totalPipelineCards: counted,
       maxStatusCount: Math.max(1, ...cardsByStatus.map(s => s.count)),
       totalPipelineValue: cardsByStatus.reduce((sum, s) => sum + s.value, 0),
     };
@@ -898,7 +898,7 @@ const Dashboard = {
           <div style="display:flex;flex-direction:column;gap:8px;">
             ${cardsByStatus.map(s => {
               const pctOfMax = Math.round((s.count / maxStatusCount) * 100);
-              const pctOfTotal = Math.round((s.count / totalPipelineCards) * 100);
+              const pctOfTotal = totalPipelineCards > 0 ? Math.round((s.count / totalPipelineCards) * 100) : 0;
               const barWidth = s.count > 0 ? Math.max(6, pctOfMax) : 0;
               const curSel = String(Dashboard._selectedStatus || "new");
               const sid = String(s.id || "");

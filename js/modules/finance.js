@@ -46,10 +46,17 @@ const Finance = {
       DATA.invoices.reduce((s, i) => s + Math.max(0, (i.amount || 0) - (i.paid || 0)), 0);
   },
 
+  _inCalendarMonth(dateValue, year, monthIndex) {
+    const key = calendarKey(dateValue);
+    if (!key) return false;
+    const parts = key.split("-").map(Number);
+    return parts[0] === year && parts[1] === monthIndex + 1;
+  },
+
   _mtdRevenue() {
     const now = new Date();
     return DATA.payments
-      .filter(p => { const d = new Date(p.date); return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth(); })
+      .filter(p => Finance._inCalendarMonth(p.date, now.getFullYear(), now.getMonth()))
       .reduce((s, p) => s + (p.amount || 0), 0);
   },
 
@@ -58,24 +65,37 @@ const Finance = {
     const lm = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
     const ly = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
     return DATA.payments
-      .filter(p => { const d = new Date(p.date); return d.getFullYear() === ly && d.getMonth() === lm; })
+      .filter(p => Finance._inCalendarMonth(p.date, ly, lm))
       .reduce((s, p) => s + (p.amount || 0), 0);
   },
 
+  // The day the balance was actually collected: the latest payment on that invoice.
+  _collectionDate(invoice) {
+    const keys = (DATA.payments || [])
+      .filter(p => p.invoice === invoice.id || p.invoice === invoice.dbId)
+      .map(p => calendarKey(p.date))
+      .filter(Boolean)
+      .sort();
+    return keys.length ? keys[keys.length - 1] : "";
+  },
+
   _avgCollectionDays() {
-    const paidInvs = DATA.invoices.filter(i => i.paid >= i.amount && i.date && i.dueDate);
-    if (paidInvs.length === 0) return "-";
-    const avgDays = paidInvs.reduce((s, i) => {
-      const issue = new Date(i.date);
-      const paid = new Date(i.updatedAt || i.dueDate);
-      return s + Math.max(0, Math.round((paid - issue) / (1000 * 60 * 60 * 24)));
-    }, 0) / paidInvs.length;
-    return Math.round(avgDays) + " days";
+    const spans = [];
+    (DATA.invoices || []).forEach(i => {
+      if (!((i.paid || 0) >= (i.amount || 0)) || !(i.amount > 0)) return;
+      const issue = calendarKey(i.date);
+      const paid = Finance._collectionDate(i);
+      if (!issue || !paid) return;
+      const days = Math.round((parseAppDate(paid) - parseAppDate(issue)) / 86400000);
+      if (Number.isFinite(days)) spans.push(Math.max(0, days));
+    });
+    if (!spans.length) return "-";
+    return Math.round(spans.reduce((s, n) => s + n, 0) / spans.length) + " days";
   },
 
   _overdueInvoices() {
     return DATA.invoices.filter(i =>
-      (i.amount || 0) > (i.paid || 0) && new Date(i.dueDate) < new Date()
+      (i.amount || 0) > (i.paid || 0) && isBeforeToday(i.dueDate)
     );
   },
 
@@ -96,13 +116,25 @@ const Finance = {
     if (Finance.fClient) list = list.filter(i => i.clientId === Finance.fClient);
     if (Finance.fPeriod) {
       const now = new Date();
-      const start = new Date(now);
-      let end = now;
-      if (Finance.fPeriod === "month")       start.setDate(1);
-      else if (Finance.fPeriod === "lastmonth") { start.setMonth(start.getMonth() - 1, 1); end = new Date(now.getFullYear(), now.getMonth(), 0); }
-      else if (Finance.fPeriod === "90d")    start.setDate(start.getDate() - 90);
-      else if (Finance.fPeriod === "year")   start.setMonth(0, 1);
-      list = list.filter(i => { const d = new Date(i.date); return d >= start && d <= end; });
+      const today = calendarKey(now);
+      let start = today;
+      let end = today;
+      if (Finance.fPeriod === "month") {
+        start = today.slice(0, 8) + "01";
+      } else if (Finance.fPeriod === "lastmonth") {
+        const lastPrev = new Date(now.getFullYear(), now.getMonth(), 0);
+        const firstPrev = new Date(lastPrev.getFullYear(), lastPrev.getMonth(), 1);
+        start = calendarKey(firstPrev);
+        end = calendarKey(lastPrev);
+      } else if (Finance.fPeriod === "90d") {
+        start = calendarKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 90));
+      } else if (Finance.fPeriod === "year") {
+        start = now.getFullYear() + "-01-01";
+      }
+      list = list.filter(i => {
+        const d = calendarKey(i.date);
+        return d && d >= start && d <= end;
+      });
     }
     // Sort
     if (Finance.fSort === "date-desc")   list.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
@@ -150,7 +182,7 @@ const Finance = {
     if (!i) return;
     const cl = clientById(i.clientId);
     const bal = Math.max(0, (i.amount || 0) - (i.paid || 0));
-    const isOverdue = bal > 0 && new Date(i.dueDate) < new Date();
+    const isOverdue = bal > 0 && isBeforeToday(i.dueDate);
 
     document.getElementById("modal").innerHTML = `
       <div class="modal-header">
@@ -339,8 +371,8 @@ const Finance = {
     const today = new Date();
     const aging = { "0-30": 0, "31-60": 0, "61-90": 0, "90+": 0 };
     DATA.invoices.filter(i => (i.paid || 0) < (i.amount || 0)).forEach(i => {
-      const due = new Date(i.dueDate);
-      const days = Math.round((today - due) / (1000 * 60 * 60 * 24));
+      const due = parseAppDate(i.dueDate);
+      const days = due ? Math.round((parseAppDate(today) - due) / 86400000) : 0;
       const owed = (i.amount || 0) - (i.paid || 0);
       if (days <= 30)       aging["0-30"] += owed;
       else if (days <= 60)  aging["31-60"] += owed;
@@ -509,7 +541,7 @@ const Finance = {
         <tbody>
           ${invs.map(i => {
             const balance = Math.max(0, (i.amount || 0) - (i.paid || 0));
-            const isOverdue = balance > 0 && new Date(i.dueDate) < new Date();
+            const isOverdue = balance > 0 && isBeforeToday(i.dueDate);
             return `<tr>
               <td><strong style="color:var(--color-primary);">${esc(i.id)}</strong></td>
               <td data-label="Client">${esc(clientLabel(i.clientId) || i.clientName || "")}</td>

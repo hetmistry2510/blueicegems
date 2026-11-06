@@ -183,10 +183,16 @@
     // Plain static dev servers (python -m http.server 8123, Live Server 5500, Vite 5173)
     // talk to the backend directly on :8080.
     var __devPorts = ["8123", "5500", "5173"];
+    // The APK WebView origin is localhost, so it must call the live server.
+    // A browser on a dev port still talks to :8080. Docker and the live site stay same-origin.
+    var __native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+    var __apkFallback = location.hostname === "localhost" && !location.port && __devPorts.indexOf(location.port) === -1;
     window.__AURUM_API_BASE__ =
-      __devPorts.indexOf(location.port) !== -1
-        ? (location.protocol + "//" + location.hostname + ":8080")
-        : location.origin;
+      (__native || __apkFallback)
+        ? "http://erp.caivorajewelry.com"
+        : (__devPorts.indexOf(location.port) !== -1
+          ? (location.protocol + "//" + location.hostname + ":8080")
+          : location.origin);
   </script>
 
   <!-- ========== Cache-busted Script & CSS Loader ========== -->
@@ -252,12 +258,11 @@
   <script>
     // Close modal on Escape key
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') {
-        var backdrops = document.querySelectorAll('.modal-backdrop:not([hidden])');
-        backdrops.forEach(function (bd) {
-          bd.hidden = true;
-        });
-      }
+      if (e.key !== 'Escape') return;
+      var open = document.querySelector('.modal-backdrop:not([hidden])');
+      if (!open) return;
+      if (typeof closeModal === 'function') closeModal();
+      else open.hidden = true;
     });
 
     // NOTE: mobile sidebar open/close (menuToggle click, backdrop click,

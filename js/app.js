@@ -45,7 +45,7 @@ const NAV_INTERNAL = [
     { id: "finance.credit", label: "Credit Limits", icon: "🔐", perm: "set_credit_limits", ownerOnly: true, hideFor: ["designer"] },
   ]},
   { section: "Jewelry Floor", items: [
-    { id: "floor", label: "Floor", icon: "⚒️", hideFor: ["designer", "production"] },
+    { id: "floor", label: "Floor", icon: "⚒️", hideFor: ["designer"] },
   ]},
   { section: "Insights", items: [
     { id: "reports", label: "Reports", icon: "📊", perm: "view_reports", hideFor: ["designer"] },
@@ -253,7 +253,7 @@ const AppState = {
     if (view === "quotes") return Commerce.renderQuotes();
     if (view === "shipping") return Commerce.renderShipping();
     if (view === "floor") {
-      if (role === "designer" || role === "production") return renderLocked("Floor is not available", "This page is hidden for Designer and Production.");
+      if (role === "designer") return renderLocked("Floor is not available", "This page is hidden for Designer.");
       return Commerce.renderFloor();
     }
     if (view === "voice-order") {
@@ -1460,14 +1460,14 @@ function renderMyTasks() {
                         <div style="display:flex;align-items:center;gap:8px;">
                           <span style="font-size:20px;">${c.icon}</span>
                           <div>
-                            <strong>${c.title}</strong>
-                            <div style="font-size:11px;color:var(--color-text-muted);">${c.id}${role === "designer" ? "" : ` · ${clientLabel(c.clientId) || c.clientName}`}</div>
+                            <strong>${esc(c.title || "")}</strong>
+                            <div style="font-size:11px;color:var(--color-text-muted);">${esc(c.id)}${role === "designer" ? "" : ` · ${esc(clientLabel(c.clientId) || c.clientName || "")}`}</div>
                           </div>
                         </div>
                       </td>
                       <td data-label="Board"><span class="label-pill">${board?.icon || ''} ${board?.name || ''}</span></td>
                       <td data-label="Status"><span class="status-pill" style="background:${col?.color}22;color:${col?.color};">${col?.name || c.status}</span></td>
-                      <td data-label="Priority"><span class="kcard-cover-prio prio-${c.priority}" style="position:static;">${c.priority.toUpperCase()}</span></td>
+                      <td data-label="Priority"><span class="kcard-cover-prio prio-${priorityToken(c.priority)}" style="position:static;">${esc(priorityToken(c.priority).toUpperCase())}</span></td>
                       <td data-label="Due">${fmtDate(c.dueDate) || "-"}</td>
                     </tr>`;
                   }).join("")}
@@ -2073,6 +2073,32 @@ const PhoneBack = {
   _listening: false,
   _silent: false,
 
+  nativeApp() {
+    try {
+      if (!window.Capacitor?.isNativePlatform?.()) return null;
+      if (!this._nativeApp) this._nativeApp = window.Capacitor.registerPlugin("App");
+      return this._nativeApp;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  // Android's hardware Back does not move WebView history on its own once we
+  // listen. Pop the in-app trap so the existing popstate handler runs. When
+  // that trap is already gone (the leave question), handle it here.
+  bindHardwareBack() {
+    const app = this.nativeApp();
+    if (!app?.addListener || this._hardwareBound) return;
+    this._hardwareBound = true;
+    app.addListener("backButton", () => {
+      if (this.depth > 0) {
+        history.back();
+        return;
+      }
+      this.onBack();
+    });
+  },
+
   install() {
     if (this._installed) return;
     this._installed = true;
@@ -2081,6 +2107,7 @@ const PhoneBack = {
     }
     this.listen();
     this.arm();
+    this.bindHardwareBack();
     window.addEventListener("pageshow", (e) => {
       if (!e.persisted && !this._leaving) return;
       this._leaving = false;
@@ -2272,6 +2299,11 @@ const PhoneBack = {
     this._leaving = true;
     this.hide();
     this.unlisten();
+    const app = this.nativeApp();
+    if (app?.exitApp) {
+      app.exitApp();
+      return;
+    }
     window.addEventListener("pagehide", () => { this._gone = true; }, { once: true });
     history.back();
     // Opened Aurum as the first page: the browser will not close the tab
@@ -2345,6 +2377,7 @@ function _initApp() {
   const params = new URLSearchParams(location.search);
   if (params.get("tag")) sessionStorage.setItem("aurum_pending_tag", params.get("tag"));
   if (params.get("pay")) sessionStorage.setItem("aurum_pending_pay", params.get("pay"));
+  if (params.get("card")) sessionStorage.setItem("aurum_pending_card", params.get("card"));
 
   PhoneBack.install();
 
@@ -2369,6 +2402,7 @@ function openModal(message) {
 }
 
 function closeModal() {
+  if (typeof Commerce !== "undefined" && Commerce.stopScan) Commerce.stopScan();
   if (typeof BoardView !== "undefined" && BoardView) BoardView._editingComment = null;
   const backdrop = document.getElementById("modalBackdrop");
   const modal = document.getElementById("modal");
