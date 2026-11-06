@@ -865,6 +865,17 @@ const Dashboard = {
         </div>
       </div>
 
+      <div class="card" style="margin-bottom:18px;">
+        <div class="card-title">Awaiting Approval</div>
+        ${pendingRequests.length === 0
+          ? '<div class="empty"><div class="empty-icon">✅</div>No design requests waiting on you</div>'
+          : `<div class="design-requests-scroll pipeline-board-scroll">
+            <div class="pipeline-board-grid">
+            ${pendingRequests.map(card => Dashboard.boardStyleCard(card, { approve: true })).join("")}
+            </div>
+            </div>`}
+      </div>
+
       <!-- ── Daily Sales Chart ── -->
       ${Dashboard.renderDailySalesChart()}
 
@@ -952,17 +963,6 @@ const Dashboard = {
                 </div>`;
             }).join("") || '<div class="empty">No credit limits set yet</div>'}
         </div>
-      </div>
-
-      <div class="card" style="margin-top:18px;">
-        <div class="card-title">Awaiting Approval</div>
-        ${pendingRequests.length === 0
-          ? '<div class="empty"><div class="empty-icon">✅</div>No design requests waiting on you</div>'
-          : `<div class="design-requests-scroll pipeline-board-scroll">
-            <div class="pipeline-board-grid">
-            ${pendingRequests.map(card => Dashboard.boardStyleCard(card, { approve: true })).join("")}
-            </div>
-            </div>`}
       </div>
 
       <div class="card" style="margin-top:18px;">
@@ -1126,19 +1126,21 @@ const Dashboard = {
         </div>
       </div>
 
-      <div class="row-2">
-        <div class="card">
-          <div class="card-title">Awaiting Your Approval</div>
-          ${pending.length === 0
-            ? '<div class="empty"><div class="empty-icon">✅</div>No pending approvals</div>'
-            : `<div class="design-requests-scroll pipeline-board-scroll">
-            <div class="pipeline-board-grid">
-            ${pending.map(c => Dashboard.boardStyleCard(c, { approve: true })).join("")}
-            </div>
-            </div>`}
-        </div>
-        <div class="card">
-          <div class="card-title">Pipeline Funnel</div>
+      <div class="card" style="margin-bottom:18px;">
+        <div class="card-title">Awaiting Your Approval</div>
+        ${pending.length === 0
+          ? '<div class="empty"><div class="empty-icon">✅</div>No pending approvals</div>'
+          : `<div class="design-requests-scroll pipeline-board-scroll">
+          <div class="pipeline-board-grid">
+          ${pending.map(c => Dashboard.boardStyleCard(c, { approve: true })).join("")}
+          </div>
+          </div>`}
+      </div>
+
+      ${Dashboard.renderDailySalesChart()}
+
+      <div class="card">
+        <div class="card-title">Pipeline Funnel</div>
           <div class="funnel">
             ${funnelStages.map(f => {
               const count = DATA.cards.filter(c => c.status === f.id).length;
@@ -1152,7 +1154,6 @@ const Dashboard = {
             }).join("")}
           </div>
           <div style="margin-top:14px;font-size:12px;color:var(--color-text-muted);">Total weighted pipeline: <strong>${inr(Math.round(DATA.computed.pipelineValue))}</strong></div>
-        </div>
       </div>
 
       <div class="card">
@@ -1171,6 +1172,7 @@ const Dashboard = {
       </div>
     `;
     document.getElementById("content").innerHTML = html;
+    Dashboard._bindSalesChart();
   },
 
   // ── Quick-approve: send an approved design request to the Designer Board ──
