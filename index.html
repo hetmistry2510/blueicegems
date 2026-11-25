@@ -187,9 +187,14 @@
     // A browser on a dev port still talks to :8080. Docker and the live site stay same-origin.
     var __native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
     var __apkFallback = location.hostname === "localhost" && !location.port && __devPorts.indexOf(location.port) === -1;
+    // The APK loads the live https site, so that page calls its own origin.
+    // An https page cannot call an http API (mixed content is blocked).
+    var __liveHost = location.protocol === "https:" && location.hostname === "erp.caivorajewelry.com";
     window.__AURUM_API_BASE__ =
-      (__native || __apkFallback)
-        ? "http://erp.caivorajewelry.com"
+      __liveHost
+        ? location.origin
+        : (__native || __apkFallback)
+        ? "https://erp.caivorajewelry.com"
         : (__devPorts.indexOf(location.port) !== -1
           ? (location.protocol + "//" + location.hostname + ":8080")
           : location.origin);

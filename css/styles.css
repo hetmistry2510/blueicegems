@@ -50,6 +50,10 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; height: 100%; }
+/* The closed phone drawer sits just past the right edge. Without this, Android
+   widens the page to include it and zooms out, pushing the login card off screen. */
+html { overflow-x: hidden; }
+body { overflow-x: clip; }
 body {
   font-family: var(--font);
   background: var(--color-bg);

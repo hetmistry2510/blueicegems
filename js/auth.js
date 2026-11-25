@@ -34,44 +34,16 @@ const Auth = {
     Auth._booting = true;
     try {
       try {
-        const res = await fetch(`${window.__AURUM_API_BASE__}/api/public-config`);
-        if (!res.ok) throw new Error("public-config " + res.status);
-        Auth.config = await res.json();
-        if (!Auth.config?.supabaseUrl || !Auth.config?.supabaseAnonKey) {
-          throw new Error("public-config incomplete");
-        }
+        await Auth._ensureClient();
       } catch (e) {
         // Live mode must not open the owner prototype when the API is down.
-        console.warn("[auth] public-config failed:", e.message);
+        console.warn("[auth] setup failed:", e.message);
         if (opened) return;
         Auth.showLogin();
         const errEl = document.getElementById("loginError");
-        if (errEl) errEl.textContent = "Server unreachable.";
+        if (errEl) errEl.textContent = "Server unreachable. Check your internet and try again.";
         return;
       }
-
-      await Auth._loadSupabaseSdk();
-      Auth.supabase = window.supabase.createClient(Auth.config.supabaseUrl, Auth.config.supabaseAnonKey, {
-        auth: {
-          persistSession: true,
-          autoRefreshToken: true,
-          detectSessionInUrl: false,
-          storage: window.localStorage,
-          storageKey: "aurum-auth",
-        },
-      });
-
-      // Keep api.js in sync whenever Supabase silently refreshes the JWT.
-      // The token lives in localStorage, so a new tab or a reopened browser
-      // is still signed in. A refresh during boot must not wipe that token.
-      Auth.supabase.auth.onAuthStateChange((event, session) => {
-        if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN" || event === "INITIAL_SESSION") {
-          if (session?.access_token) API.setToken(session.access_token);
-        }
-        if (event === "SIGNED_OUT" && !Auth._booting) {
-          API.setToken(null);
-        }
-      });
 
       const token = await Auth._savedAccessToken();
       if (token) {
@@ -92,6 +64,49 @@ const Auth = {
     } finally {
       Auth._booting = false;
     }
+  },
+
+  // Boot can give up early (offline, or a saved login opened the app first),
+  // so sign-in calls this again instead of assuming the client exists.
+  _clientSetup: null,
+  async _ensureClient() {
+    if (Auth.supabase) return Auth.supabase;
+    if (!Auth._clientSetup) {
+      Auth._clientSetup = (async () => {
+        const res = await fetch(`${window.__AURUM_API_BASE__}/api/public-config`);
+        if (!res.ok) throw new Error("public-config " + res.status);
+        const config = await res.json();
+        if (!config?.supabaseUrl || !config?.supabaseAnonKey) throw new Error("public-config incomplete");
+        Auth.config = config;
+        await Auth._loadSupabaseSdk();
+        const client = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
+          auth: {
+            persistSession: true,
+            autoRefreshToken: true,
+            detectSessionInUrl: false,
+            storage: window.localStorage,
+            storageKey: "aurum-auth",
+          },
+        });
+        // Keep api.js in sync whenever Supabase silently refreshes the JWT.
+        // The token lives in localStorage, so a new tab or a reopened browser
+        // is still signed in. A refresh during boot must not wipe that token.
+        client.auth.onAuthStateChange((event, session) => {
+          if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN" || event === "INITIAL_SESSION") {
+            if (session?.access_token) API.setToken(session.access_token);
+          }
+          if (event === "SIGNED_OUT" && !Auth._booting) {
+            API.setToken(null);
+          }
+        });
+        Auth.supabase = client;
+        return client;
+      })().catch(err => {
+        Auth._clientSetup = null;
+        throw err;
+      });
+    }
+    return Auth._clientSetup;
   },
 
   _openSavedStaff() {
@@ -340,6 +355,9 @@ const Auth = {
     errEl.textContent = "";
     btn.disabled = true; btn.textContent = "Signing in…";
     try {
+      if (!(await Auth._waitForSupabase())) {
+        throw new Error("Can't reach the server. Check your internet and try again.");
+      }
       const email = await Auth._resolveEmail(identifier);
       const { data, error } = await Auth.supabase.auth.signInWithPassword({ email, password });
       if (error) {
@@ -465,9 +483,10 @@ const Auth = {
   },
 
   async _waitForSupabase() {
-    const start = Date.now();
-    while (!Auth.supabase && Date.now() - start < 5000) {
-      await new Promise(resolve => setTimeout(resolve, 50));
+    try {
+      await Auth._ensureClient();
+    } catch (e) {
+      console.warn("[auth] setup failed:", e.message);
     }
     return !!Auth.supabase;
   },
