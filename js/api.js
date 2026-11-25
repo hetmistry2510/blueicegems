@@ -365,6 +365,18 @@ const API = {
     list: (filters)      => get("/api/activity", filters),
   },
 
+  // ----- Translation (OpenAI, via backend) -----
+  translate: {
+    status: ()                   => get("/api/translate/status"),
+    text:   (text, to = "Hindi") => post("/api/translate", { text, to }),
+    // Returns the original text unless the user picked Hindi.
+    ifHindi: async (text) => {
+      if (!text || localStorage.getItem("lang") !== "hi") return text;
+      try { return (await post("/api/translate", { text, to: "Hindi" })).text || text; }
+      catch (err) { console.warn("[translate]", err?.message || err); return text; }
+    },
+  },
+
   // ----- Files (DO Spaces) -----
   commerce: {
     status:    () => get("/api/commerce/status"),
@@ -482,3 +494,48 @@ const API = {
 };
 
 if (typeof window !== "undefined") window.API = API;
+
+// "Translate to Hindi" button. Pass the id of the element holding the text
+// (plus an optional selector inside it); clicking again restores the English.
+const Translate = {
+  button(targetId, innerSelector = "") {
+    const attr = (v) => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    return `<button type="button" class="btn btn-sm tr-btn"
+      data-tr-id="${attr(targetId)}" data-tr-inner="${attr(innerSelector)}"
+      onclick="event.stopPropagation(); Translate.toggle(this)"
+      style="padding:2px 8px;font-size:11px;line-height:1.4;">अ Hindi</button>`;
+  },
+
+  async toggle(btn) {
+    const host = document.getElementById(btn.dataset.trId);
+    const el = host && btn.dataset.trInner ? host.querySelector(btn.dataset.trInner) : host;
+    if (!el) return;
+
+    if (el.dataset.trOriginal != null) {
+      el.textContent = el.dataset.trOriginal;
+      delete el.dataset.trOriginal;
+      btn.textContent = "अ Hindi";
+      return;
+    }
+
+    const english = el.textContent.trim();
+    if (!english || english === "-") return;
+
+    btn.disabled = true;
+    btn.textContent = "Translating…";
+    try {
+      const { text } = await API.translate.text(english, "Hindi");
+      el.dataset.trOriginal = el.textContent;
+      el.textContent = text || english;
+      btn.textContent = "A English";
+    } catch (err) {
+      btn.textContent = "अ Hindi";
+      const msg = err?.message || "Translation failed";
+      if (typeof showToast === "function") showToast(msg); else alert(msg);
+    } finally {
+      btn.disabled = false;
+    }
+  },
+};
+
+if (typeof window !== "undefined") window.Translate = Translate;

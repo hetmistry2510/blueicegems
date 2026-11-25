@@ -2068,7 +2068,10 @@ const PhoneBack = {
   nativeApp() {
     try {
       if (!window.Capacitor?.isNativePlatform?.()) return null;
-      if (!this._nativeApp) this._nativeApp = window.Capacitor.registerPlugin("App");
+      if (!this._nativeApp) {
+        this._nativeApp = window.Capacitor.Plugins?.App
+          || (window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin("App") : null);
+      }
       return this._nativeApp;
     } catch (e) {
       return null;

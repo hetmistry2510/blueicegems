@@ -3511,7 +3511,10 @@ const ProjectsView = {
             </div>
 
             <div class="detail-section card-desc-section" id="descSection_${c.id}">
-              <h4>Description</h4>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <h4 style="margin:0;">Description</h4>
+                ${c.description ? Translate.button(`descView_${c.id}`, ".card-desc-text") : ""}
+              </div>
               <div id="descView_${c.id}">
                 ${canEdit ? `
                   <button type="button" class="card-desc-hit${c.description ? " has-text" : " is-empty"}" onclick="BoardView.editDescription('${c.id}')">

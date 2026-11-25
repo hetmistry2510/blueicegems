@@ -378,8 +378,11 @@ const Catalog = {
             ${Catalog.coverHtml(p, "detail")}
 
             <div class="detail-section">
-              <h4>Description</h4>
-              <p style="margin:0;">${esc(p.description || "-")}</p>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <h4 style="margin:0;">Description</h4>
+                ${p.description ? Translate.button(`catDesc_${p.id}`) : ""}
+              </div>
+              <p id="catDesc_${p.id}" style="margin:0;">${esc(p.description || "-")}</p>
             </div>
 
             <div class="detail-section">

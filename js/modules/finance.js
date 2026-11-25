@@ -222,9 +222,9 @@ const Finance = {
           <div class="detail-row"><span class="label">Issue date</span><span class="value">${fmtDate(i.date)}</span></div>
           <div class="detail-row"><span class="label">Due date</span><span class="value">${fmtDate(i.dueDate)}${isOverdue ? ' <span style="color:var(--color-danger);font-size:11px;">OVERDUE</span>' : ''}</span></div>
           ${cl ? `<div class="detail-row"><span class="label">Terms</span><span class="value">${esc(cl.terms || "-")}</span></div>` : ""}
-          ${i.description ? `<div class="detail-row"><span class="label">Description</span><span class="value">${esc(i.description)}</span></div>` : ""}
+          ${i.description ? `<div class="detail-row"><span class="label">Description ${Translate.button(`invDesc_${i.id}`)}</span><span class="value" id="invDesc_${i.id}">${esc(i.description)}</span></div>` : ""}
           ${i.items ? `<div class="detail-row"><span class="label">Items</span><span class="value">${i.items}</span></div>` : ""}
-          ${i.notes ? `<div class="detail-row"><span class="label">Notes</span><span class="value">${esc(i.notes)}</span></div>` : ""}
+          ${i.notes ? `<div class="detail-row"><span class="label">Notes ${Translate.button(`invNotes_${i.id}`)}</span><span class="value" id="invNotes_${i.id}">${esc(i.notes)}</span></div>` : ""}
         </div>
 
         ${Finance._productTable(i)}

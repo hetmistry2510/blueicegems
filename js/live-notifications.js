@@ -24,10 +24,15 @@ const LiveNotifications = {
     return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   },
 
+  // The site does not bundle @capacitor/core, so registerPlugin() is missing;
+  // the native bridge exposes each plugin on Capacitor.Plugins instead.
   plugin(name) {
     try {
-      if (!this.native() || !window.Capacitor.isPluginAvailable || !window.Capacitor.isPluginAvailable(name)) return null;
-      return window.Capacitor.registerPlugin(name);
+      if (!this.native()) return null;
+      const cap = window.Capacitor;
+      if (cap.Plugins && cap.Plugins[name]) return cap.Plugins[name];
+      if (cap.registerPlugin && cap.isPluginAvailable && cap.isPluginAvailable(name)) return cap.registerPlugin(name);
+      return null;
     } catch (e) {
       return null;
     }

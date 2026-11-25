@@ -738,6 +738,30 @@ const Forms = {
     }).catch(() => {});
     if (preview) preview.innerHTML = `<img src="${url}" alt="" />`;
     if (hint) hint.textContent = file.name;
+    const pending = Forms._pendingOrderImage;
+    Forms._ensureVisiblePreview(preview?.querySelector("img"), file, prepared, (dataUrl) => {
+      if (Forms._pendingOrderImage !== pending) return false;
+      pending.dataUrl = dataUrl;
+      return true;
+    });
+  },
+
+  // Android WebView (the APK) often cannot draw blob: URLs for gallery photos,
+  // so the app always swaps in a data URL; browsers only do so if the blob fails.
+  _ensureVisiblePreview(img, file, prepared, accept) {
+    if (!img || !file) return;
+    let done = false;
+    const swap = async () => {
+      if (done) return;
+      done = true;
+      let source = file;
+      try { source = (await prepared) || file; } catch (e) {}
+      const dataUrl = await Forms._fileToDataUrl(source);
+      if (!dataUrl || (accept && accept(dataUrl) === false)) return;
+      img.src = dataUrl;
+    };
+    if (window.Capacitor?.isNativePlatform?.()) swap();
+    else img.addEventListener("error", swap, { once: true });
   },
 
   async _fileToUpload(image) {
@@ -793,7 +817,17 @@ const Forms = {
         ? (file.size / 1048576).toFixed(1) + " MB"
         : Math.round(file.size / 1024) + " KB";
       const previewUrl = type === "image" ? URL.createObjectURL(file) : "";
-      Forms._pendingAttachments.push({ file, name: file.name, type, size: sizeStr, previewUrl });
+      const entry = { file, name: file.name, type, size: sizeStr, previewUrl };
+      Forms._pendingAttachments.push(entry);
+      if (type === "image" && window.Capacitor?.isNativePlatform?.()) {
+        const prepared = window.API?.files?.prepare ? API.files.prepare(file) : Promise.resolve(file);
+        prepared.catch(() => file).then(src => Forms._fileToDataUrl(src || file)).then(dataUrl => {
+          if (!dataUrl || !Forms._pendingAttachments.includes(entry) || !entry.previewUrl) return;
+          URL.revokeObjectURL(entry.previewUrl);
+          entry.previewUrl = dataUrl;
+          Forms._renderPendingFiles();
+        });
+      }
     });
     Forms._renderPendingFiles();
   },
@@ -3028,6 +3062,12 @@ const Forms = {
     if (preview) preview.innerHTML = `<img src="${url}" alt="">`;
     if (hint) hint.textContent = file.name;
     if (remove) remove.hidden = false;
+    const pending = Forms._pendingProductImage;
+    Forms._ensureVisiblePreview(preview?.querySelector("img"), file, prepared, (dataUrl) => {
+      if (Forms._pendingProductImage !== pending) return false;
+      pending.dataUrl = dataUrl;
+      return true;
+    });
   },
 
   _clearProductImage() {

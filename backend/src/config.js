@@ -73,6 +73,17 @@ export const config = {
     key: optional("GOLDAPI_API_KEY", "").trim(),
   },
 
+  openai: {
+    apiKey: optional("OPENAI_API_KEY", "").trim(),
+    model: optional("OPENAI_MODEL", "gpt-4o-mini").trim(),
+  },
+
+  // Google AI Studio key. Used for translation before OpenAI when both are set.
+  gemini: {
+    apiKey: optional("GEMINI_API_KEY", "").trim(),
+    model: optional("GEMINI_MODEL", "gemini-flash-latest").trim(),
+  },
+
   company: {
     name: brand(optional("COMPANY_NAME", ""), "Gateway of Diamonds"),
     address: optional("COMPANY_ADDRESS", ""),
