@@ -1233,7 +1233,8 @@ function rehydrateNotifications() {
   }
 }
 
-function notifyRoles(roles, { text, title = "", level = "info", cardId = null, clientId = null, type = "info" } = {}) {
+// share: false keeps it on this device only (the server is not told).
+function notifyRoles(roles, { text, title = "", level = "info", cardId = null, clientId = null, type = "info", share = true } = {}) {
   if (!DATA.notifications) DATA.notifications = [];
   const list = Array.isArray(roles) ? roles : [roles];
   list.forEach(role => {
@@ -1247,6 +1248,9 @@ function notifyRoles(roles, { text, title = "", level = "info", cardId = null, c
   });
   playNotificationSound();
   persistNotifications();
+  if (share && typeof LiveNotifications !== "undefined") {
+    LiveNotifications.share(list, { title, text, level, cardId, clientId });
+  }
 }
 
 // Email the client when their order/design moves - e.g. accepted, rejected,

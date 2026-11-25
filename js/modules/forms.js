@@ -1461,6 +1461,44 @@ const Forms = {
     return failed;
   },
 
+  // All Orders and Designer Board are views. The database only stores a
+  // card on a real client board, so point the save there first.
+  async _saveTarget(board, columnId, clientId) {
+    const uuid = (s) => typeof isUuid === "function" && isUuid(s);
+    if (board && uuid(board.id) && uuid(columnId)) return { board, columnId };
+    if (!clientId || !uuid(clientId)) {
+      throw new Error("Choose a client. This board saves the order on that client's board.");
+    }
+    const onOwner = typeof isOwnerOrdersBoard === "function" && isOwnerOrdersBoard(board);
+    if (onOwner && typeof BoardView !== "undefined" && BoardView._ownerOrderTarget) {
+      const target = await BoardView._ownerOrderTarget(clientId, columnId);
+      if (!target || !uuid(target.board && target.board.id) || !uuid(target.columnId)) {
+        throw new Error("Could not place this order on the client's board");
+      }
+      return { board: target.board, columnId: target.columnId };
+    }
+    let home = typeof BoardView !== "undefined" && BoardView._clientOrderBoard
+      ? BoardView._clientOrderBoard(clientId) : null;
+    if (!home && typeof BoardView !== "undefined" && BoardView._createClientOrderBoard) {
+      home = await BoardView._createClientOrderBoard(clientId);
+    }
+    if (!home || !uuid(home.id)) throw new Error("Could not place this order on the client's board");
+    let match = typeof findMatchingBoardColumn === "function"
+      ? findMatchingBoardColumn(board, home, columnId) : null;
+    let homeColId = match && match.id;
+    if (!uuid(homeColId) && window.API?.boards?.columns?.add) {
+      const sourceCol = (board && board.columns || []).find(c => c.id === columnId);
+      const name = sourceCol?.name || "New Design Request";
+      const row = await API.boards.columns.add(home.id, { name, color: sourceCol?.color || "#6b7280" });
+      const created = { id: row.id, name: row.name || name, color: row.color || sourceCol?.color, wipLimit: null };
+      home.columns = home.columns || [];
+      home.columns.push(created);
+      homeColId = created.id;
+    }
+    if (!uuid(homeColId)) throw new Error("Could not place this order on the client's board");
+    return { board: home, columnId: homeColId };
+  },
+
   async submitCard() {
     const icons = { Ring: "💍", Necklace: "📿", Earring: "👂", Pendant: "📍", Bracelet: "💎" };
     const cat = Forms.val("f_category");
@@ -1497,10 +1535,21 @@ const Forms = {
     };
 
     if (window.__AURUM_LIVE__ && window.API) {
+      const pickedDesigner = !!(board && (board.name === "Designer Board" || board.id === "b6"));
+      let saveBoardId = boardId;
+      let saveColumnId = Forms.val("f_status");
+      try {
+        const target = await Forms._saveTarget(board, saveColumnId, clientId);
+        saveBoardId = target.board.id;
+        saveColumnId = target.columnId;
+      } catch (e) {
+        showToast(e.message || "Could not place this order on the client's board");
+        return;
+      }
       try {
         const row = await API.cards.create({
-          boardId,
-          columnId:        Forms.val("f_status"),
+          boardId:         saveBoardId,
+          columnId:        saveColumnId,
           title:           common.title,
           description:     common.description,
           clientId:        clientId,
@@ -1551,6 +1600,16 @@ const Forms = {
           Forms.clearPendingFiles();
         }
         DATA.cards.push(localCard);
+        if (pickedDesigner && typeof ensureDesignerBoardCard === "function") {
+          try {
+            ensureDesignerBoardCard(localCard, {
+              approverName: (typeof Session !== "undefined" && Session.display) ? Session.display().name : "Owner",
+              activityText: "Added from the Designer Board",
+            });
+          } catch (mirrorErr) {
+            console.warn("[Forms] Designer Board link failed", mirrorErr);
+          }
+        }
         Forms._pendingOrderImage = null;
         closeModal();
         showToast(`✓ ${row.code || "Card"} created & saved${extraNote}`);

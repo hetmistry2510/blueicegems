@@ -5,12 +5,15 @@
   "scripts": {
     "copy:www": "node scripts/copy-www.mjs",
     "cap:sync": "node scripts/copy-www.mjs && cap sync android",
+    "cap:sync:ios": "node scripts/copy-www.mjs && cap sync ios && node scripts/fix-ios-package-paths.mjs",
     "apk:debug": "node scripts/copy-www.mjs && cap sync android && cd android && gradlew.bat assembleDebug"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.3",
     "@capacitor/app": "^7.1.0",
-    "@capacitor/core": "^7.4.3"
+    "@capacitor/core": "^7.4.3",
+    "@capacitor/ios": "^7.6.10",
+    "@capacitor/push-notifications": "^7.0.7"
   },
   "devDependencies": {
     "@capacitor/assets": "^3.0.5",

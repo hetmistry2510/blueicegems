@@ -1624,17 +1624,6 @@ const ProjectsView = {
     const isOwner = (role === "owner" || (typeof AppState !== "undefined" && (AppState.role === "owner" || AppState.role === "admin")) || (typeof Session !== "undefined" && Session.roleId && (Session.roleId() === "owner" || Session.roleId() === "admin")));
     const priceVal = cardPriceAmount(c);
 
-    const col = (typeof getBoardColumn === "function" ? getBoardColumn(c.boardId, c.status) : null);
-    const colColor = col?.color || "#6b7280";
-    const isCompleted = ["done", "confirmed", "shipping", "delivered", "Design Done", "Confirmed Order", "Shipping Details"].some(s => (c.status || "").toLowerCase().includes(s.toLowerCase())) || c.approvalStatus === "approved";
-    const isRejected = c.approvalStatus === "rejected";
-
-    const statusIconHtml = isCompleted
-      ? `<span class="kcard-status" style="background:#10b981;color:#fff;font-size:10px;" title="Completed / Approved">✓</span>`
-      : isRejected
-      ? `<span class="kcard-status" style="background:#ef4444;color:#fff;font-size:9.5px;" title="Not Approved">✕</span>`
-      : `<span class="kcard-status" style="background:${colColor}18;color:${colColor};border:1.5px solid ${colColor};font-size:8px;" title="${esc(col?.name || c.status || "")}">●</span>`;
-
     const isOverdue = c.dueDate && isBeforeToday(c.dueDate);
     const dueShort = (() => {
       if (!c.dueDate) return "";
@@ -1699,9 +1688,8 @@ const ProjectsView = {
 
         <!-- CARD CONTENT AREA -->
         <div class="kcard-body" style="padding:10px 12px 10px;display:flex;flex-direction:column;gap:6px;flex:1;">
-          <!-- Status icon + Title / Description -->
+          <!-- Title / Description -->
           <div class="kcard-main">
-            ${statusIconHtml}
             <div class="kcard-copy">
               <div class="kcard-numbers">
                 <span class="kcard-number" title="Card number">${esc(c.id)}</span>

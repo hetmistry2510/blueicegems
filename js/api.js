@@ -336,6 +336,10 @@ const API = {
     list:          ()                   => get("/api/notifications"),
     markRead:      (id)                 => post(`/api/notifications/${id}/read`),
     markAllRead:   ()                   => post("/api/notifications/mark-all-read"),
+    toRoles:       (data)               => post("/api/notifications/roles", data),
+    pushStatus:    ()                   => get("/api/notifications/push-status"),
+    addDevice:     (token, platform)    => post("/api/notifications/devices", { token, platform }),
+    removeDevice:  (token)              => request("/api/notifications/devices", { method: "DELETE", body: { token } }),
   },
 
   // ----- Automations -----

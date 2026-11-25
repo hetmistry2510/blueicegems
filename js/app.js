@@ -639,9 +639,33 @@ function showToast(msg) {
 
 // Short notice under the top bar. Also kept in the bell for the owner
 // and whoever is signed in, so it can be read after the banner goes away.
+// Of the other people, only the owner is told; sharing with the whole role would push every drag.
 function showActivityBanner({ title, text, type = "info", level = "info", cardId = null, clientId = null } = {}) {
+  if (!displayActivityBanner({ title, text, type, cardId, clientId })) return;
+
+  const role = (AppState.role || "owner").toLowerCase();
+  const roles = role === "owner" ? ["owner"] : ["owner", role];
+  if (typeof notifyRoles === "function") {
+    notifyRoles(roles, { title: title || "Update", text, type, level, cardId, clientId, share: false });
+  }
+  if (role !== "owner" && typeof LiveNotifications !== "undefined") {
+    LiveNotifications.share(["owner"], { title: title || "Update", text, level, cardId, clientId });
+  }
+  if (typeof Notifications !== "undefined") {
+    Notifications.updateBadge();
+    const popover = document.getElementById("notificationsPopover");
+    if (popover && popover.style.display !== "none") {
+      Notifications.renderPopover(Notifications.currentTab || "all");
+    }
+  }
+  if (AppState.view === "notifications" && typeof renderNotifications === "function") {
+    renderNotifications();
+  }
+}
+
+function displayActivityBanner({ title, text, type = "info", cardId = null, clientId = null } = {}) {
   const el = document.getElementById("activityBanner");
-  if (!el || !text) return;
+  if (!el || !text) return false;
 
   const icon = type === "client_added" ? "👤" : "📌";
   el.replaceChildren();
@@ -672,22 +696,7 @@ function showActivityBanner({ title, text, type = "info", level = "info", cardId
 
   clearTimeout(window._activityBannerT);
   window._activityBannerT = setTimeout(() => { el.hidden = true; }, 4500);
-
-  const role = (AppState.role || "owner").toLowerCase();
-  const roles = role === "owner" ? ["owner"] : ["owner", role];
-  if (typeof notifyRoles === "function") {
-    notifyRoles(roles, { title: title || "Update", text, type, level, cardId, clientId });
-  }
-  if (typeof Notifications !== "undefined") {
-    Notifications.updateBadge();
-    const popover = document.getElementById("notificationsPopover");
-    if (popover && popover.style.display !== "none") {
-      Notifications.renderPopover(Notifications.currentTab || "all");
-    }
-  }
-  if (AppState.view === "notifications" && typeof renderNotifications === "function") {
-    renderNotifications();
-  }
+  return true;
 }
 
 function announceCardMoved(card, fromBoardId, fromColId, toBoardId, toColId) {
@@ -824,6 +833,9 @@ const Notifications = {
       if (!readIds.includes(n.id)) readIds.push(n.id);
     });
     this._saveReadIds(readIds);
+    if (list.some(n => n.fromServer) && window.__AURUM_LIVE__ && window.API && API.notifications) {
+      API.notifications.markAllRead().catch(() => {});
+    }
     this.updateBadge();
     showToast("✓ All notifications marked as read");
     if (AppState.view === "notifications") {
@@ -1937,28 +1949,7 @@ const TodoList = {
   },
 
   async loadNotices() {
-    if (!window.__AURUM_LIVE__ || !window.API || !API.notifications) return;
-    try {
-      const { notifications } = await API.notifications.list();
-      const uid = getCurrentUserId();
-      const role = (typeof AppState !== "undefined" && AppState.role) || "";
-      const mapped = (notifications || []).map(n => ({
-        id: n.id,
-        fromServer: true,
-        type: /mentioned/i.test(n.body || "") ? "mention" : "assignment",
-        role,
-        userId: uid,
-        level: n.level || "info",
-        title: /mentioned/i.test(n.body || "") ? "Mention" : "Task",
-        text: n.body,
-        unread: !n.read,
-        createdAt: n.created_at,
-        task: n.link === "mytasks",
-      }));
-      DATA.notifications = (DATA.notifications || []).filter(n => !n.fromServer);
-      DATA.notifications = [...mapped, ...DATA.notifications].slice(0, 200);
-      if (window.Notifications) Notifications.updateBadge();
-    } catch (e) { /* local notices still show */ }
+    if (window.LiveNotifications) await LiveNotifications.load();
   },
 
   renderItem(t, sent) {

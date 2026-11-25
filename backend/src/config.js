@@ -64,6 +64,11 @@ export const config = {
     webhookSecret: optional("RAZORPAY_WEBHOOK_SECRET", "").trim(),
   },
 
+  // Firebase service account JSON (raw or base64) for phone push. Empty = in-app only.
+  fcm: {
+    serviceAccount: optional("FCM_SERVICE_ACCOUNT", "").trim(),
+  },
+
   goldapi: {
     key: optional("GOLDAPI_API_KEY", "").trim(),
   },

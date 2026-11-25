@@ -98,6 +98,7 @@ alter table public.payments               enable row level security;
 alter table public.files                  enable row level security;
 alter table public.personal_todos         enable row level security;
 alter table public.notifications          enable row level security;
+alter table public.push_devices           enable row level security;
 alter table public.audit_log              enable row level security;
 alter table public.automation_rules       enable row level security;
 

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "295831420328",
+    "project_id": "caivora",
+    "storage_bucket": "caivora.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:295831420328:android:b63cf4a1565cbc7dc1719d",
+        "android_client_info": {
+          "package_name": "com.caivorajewelry.gateway"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAI9TweFYnhWOiVIH36CIJOtCC6oR2M_T4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

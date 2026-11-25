@@ -313,6 +313,7 @@ const Auth = {
     if (window.TodoList && TodoList.loadFromServer) {
       TodoList.loadFromServer().then(() => { if (AppState.view === "mytasks") AppState.refresh(); });
     }
+    if (window.LiveNotifications) LiveNotifications.start();
   },
 
   // ---- Sign in ----
@@ -366,6 +367,8 @@ const Auth = {
       Attendance.openLogoutAsk();
       return;
     }
+    // Before the JWT is cleared, so the server stops pushing to this phone.
+    if (window.LiveNotifications) await LiveNotifications.stop();
     try { await Auth.supabase?.auth.signOut(); } catch {}
     Auth._clearStaff();
     Auth._clearMember();

@@ -441,12 +441,23 @@ create table if not exists public.notifications (
   id          uuid primary key default uuid_generate_v4(),
   user_id     uuid not null references public.profiles(id) on delete cascade,
   level       text check (level in ('info','success','warning','danger')) default 'info',
+  title       text,
   body        text not null,
   link        text,
   read        boolean default false,
   created_at  timestamptz default now()
 );
+alter table public.notifications add column if not exists title text;
 create index if not exists notifications_user_idx on public.notifications(user_id, read, created_at desc);
+
+create table if not exists public.push_devices (
+  token       text primary key,
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  platform    text not null default 'android' check (platform in ('android','ios','web')),
+  created_at  timestamptz default now(),
+  updated_at  timestamptz default now()
+);
+create index if not exists push_devices_user_idx on public.push_devices(user_id);
 
 -- =====================================================================
 -- 10. AUDIT LOG (immutable - no UPDATE/DELETE policy)

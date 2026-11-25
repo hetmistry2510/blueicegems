@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { serviceClient } from "../supabase.js";
 import { badRequest, notFound } from "../helpers.js";
+import { notifyUsers } from "../services/notifications.js";
 
 function forbidden(message) {
   const e = new Error(message);
@@ -73,13 +74,7 @@ function resolveTargets(actor, assignedTo, profiles, departments) {
 }
 
 async function notify(rows) {
-  if (!rows.length) return;
-  try {
-    const { error } = await serviceClient.from("notifications").insert(rows);
-    if (error) console.warn("[todos] notify failed:", error.message);
-  } catch (err) {
-    console.warn("[todos] notify failed:", err.message);
-  }
+  for (const { user_id, ...message } of rows) await notifyUsers([user_id], message);
 }
 
 export default async function todosRoutes(fastify) {
@@ -131,6 +126,7 @@ export default async function todosRoutes(fastify) {
       notes.push({
         user_id: id,
         level: "info",
+        title: "New task",
         body: `${user.name} assigned you a task: ${snippet}`,
         link: "mytasks",
       });
@@ -139,6 +135,7 @@ export default async function todosRoutes(fastify) {
       notes.push({
         user_id: id,
         level: "info",
+        title: "Mention",
         body: `${user.name} mentioned you: ${snippet}`,
         link: "mytasks",
       });

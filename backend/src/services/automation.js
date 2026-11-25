@@ -5,6 +5,7 @@ import { actionKinds, eventsForColumn, ruleMatches } from "./automation-match.js
 import { createInvoiceForCard } from "./invoicing.js";
 import { notifyOrderStatus } from "./shipping.js";
 import { sendOverdueReminders } from "./dunning.js";
+import { notifyRoles } from "./notifications.js";
 
 export { eventsForColumn, ruleMatches, actionKinds };
 
@@ -129,15 +130,13 @@ async function moveCard(card, pattern) {
 
 async function notifyStaff(rule, context) {
   const roles = /owner/i.test(rule.action) ? ["owner"] : ["owner", "sales"];
-  const { data: people } = await serviceClient.from("profiles").select("id, role_id").in("role_id", roles).eq("is_active", true);
-  if (!people?.length) return;
   const body = `${rule.trigger}: ${rule.action}` + (context.card?.code ? ` (${context.card.code})` : "");
-  await serviceClient.from("notifications").insert(people.map(p => ({
-    user_id: p.id,
+  await notifyRoles(roles, {
+    title: "Automation",
     level: /escalat|hold/i.test(rule.action) ? "warning" : "info",
     body,
     link: context.card ? `card:${context.card.id}` : null,
-  })));
+  });
 }
 
 async function loadClient(id) {

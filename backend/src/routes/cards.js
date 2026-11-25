@@ -7,6 +7,7 @@ import { notFound, audit, logCardActivity, clientIdForUser, assertCardEditor } f
 import { onCardApproved, onCardMoved } from "../services/automation.js";
 import { mirrorFromProductionMove } from "../services/product-steps.js";
 import { applyCardSpecs, insertCardRow, readCardSpecs, updateCardFields } from "../services/card-specs.js";
+import { notifyClient, notifyUsers } from "../services/notifications.js";
 
 function blankToNull(value) {
   if (value == null || value === "") return null;
@@ -135,6 +136,32 @@ async function nextCardCode(prefix) {
 
 const columnMoves = new Set();
 
+function cardLabel(card) {
+  return [card.title, card.code ? `(${card.code})` : ""].filter(Boolean).join(" ");
+}
+
+async function notifyClientOfMove(card, columnName, actorId) {
+  if (!card?.client_id || !columnName) return;
+  await notifyClient(card.client_id, {
+    title: "Order update",
+    body: `Your order ${cardLabel(card)} is now at "${columnName}".`,
+    link: `card:${card.id}`,
+  }, { exclude: actorId });
+}
+
+async function notifyClientOfApproval(card, status, actorId) {
+  if (!card?.client_id || !["approved", "rejected"].includes(status)) return;
+  const approved = status === "approved";
+  await notifyClient(card.client_id, {
+    title: approved ? "Design approved" : "Design not approved",
+    level: approved ? "success" : "warning",
+    body: approved
+      ? `Your request ${cardLabel(card)} was approved and work has started.`
+      : `Your request ${cardLabel(card)} was not approved. Open it to see the note from our team.`,
+    link: `card:${card.id}`,
+  }, { exclude: actorId });
+}
+
 // Dragging a card, a PATCH that sets column_id, and an automation move
 // all have to copy a confirmed order onto Production Floor and mirror
 // the client step. onCardMoved alone does not do that.
@@ -145,6 +172,7 @@ export async function finishCardMove({ card, columnName, actorId, log }) {
   columnMoves.add(key);
   try {
     await onCardMoved({ card, columnName: columnName || "", actorId: actorId || null });
+    await notifyClientOfMove(card, columnName, actorId);
     if (normalizePhaseName(columnName) === "order confirmed") {
       try {
         await handOffConfirmedOrderToProduction(card, log);
@@ -364,6 +392,12 @@ export default async function cardsRoutes(fastify) {
     if (coverFileId !== undefined) patch.cover_file_id = coverFileId;
     if (voice_note_file_id !== undefined) patch.voice_note_file_id = voice_note_file_id;
     if (voiceNoteFileId !== undefined) patch.voice_note_file_id = voiceNoteFileId;
+    let previousApproval = null;
+    if (patch.approval_status) {
+      const { data: before } = await serviceClient.from("cards")
+        .select("approval_status").eq("id", req.params.id).maybeSingle();
+      previousApproval = before?.approval_status ?? null;
+    }
     const { data, error } = await updateCardFields(serviceClient, req.params.id, patch);
     if (error) throw error;
     // Infer a specific, truthful label from whichever fields were actually
@@ -397,6 +431,9 @@ export default async function cardsRoutes(fastify) {
     const actorId = user.isDev ? null : user.id;
     if (patch.approval_status === "approved") {
       await onCardApproved({ card: data, actorId });
+    }
+    if (patch.approval_status && patch.approval_status !== previousApproval) {
+      await notifyClientOfApproval(data, patch.approval_status, actorId);
     }
     if (patch.column_id) {
       const { data: col } = await serviceClient.from("board_columns").select("name").eq("id", patch.column_id).maybeSingle();
@@ -555,9 +592,10 @@ export default async function cardsRoutes(fastify) {
     if (on) {
       await serviceClient.from("card_watchers")
         .upsert({ card_id: card.id, user_id: sub.auth_user_id }, { onConflict: "card_id,user_id" });
-      await serviceClient.from("notifications").insert({
-        user_id: sub.auth_user_id, level: "info",
+      await notifyUsers([sub.auth_user_id], {
+        title: "Order tracking", level: "info",
         body: `You're now tracking ${card.code} - ${card.title}.`,
+        link: `card:${card.id}`,
       });
     } else {
       await serviceClient.from("card_watchers").delete()
