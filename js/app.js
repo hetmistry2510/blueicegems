@@ -84,6 +84,7 @@ const AppState = {
   enterApp(role) {
     this.setRole(role || (typeof Session !== "undefined" ? Session.roleId() : "owner"));
     this._syncRoleSwitcher();
+    document.documentElement.classList.remove("booting");
   },
 
   setRole(role) {
