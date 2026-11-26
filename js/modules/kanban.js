@@ -268,6 +268,8 @@ function mapApiCardToLocal(row) {
     actualHrs: Number(row.actual_hours) || 0,
     archived: !!row.archived,
     position: row.position ?? 0,
+    approvalStatus: row.approval_status ?? null,
+    rejectionReason: row.rejection_reason ?? null,
     attachments: files ? files.attachments : (detail && Array.isArray(row.attachments) ? row.attachments : []),
     checklists: detail ? mapApiChecklists(row.checklists) : [],
     comments: detail ? mapApiComments(row.comments) : [],
@@ -325,6 +327,8 @@ function applyMappedCard(existing, local) {
     if (Array.isArray(existing.voiceNotes) && existing.voiceNotes.length) next.voiceNotes = existing.voiceNotes;
   }
   if (!Number(local.actualHrs) && Number(existing.actualHrs)) next.actualHrs = existing.actualHrs;
+  if (local.approvalStatus == null && existing.approvalStatus) next.approvalStatus = existing.approvalStatus;
+  if (local.rejectionReason == null && existing.rejectionReason) next.rejectionReason = existing.rejectionReason;
   delete next._listsFromApi;
   return next;
 }
@@ -1506,6 +1510,19 @@ const ProjectsView = {
           icon: targetBoard.icon || "💎",
         });
         const local = mapApiCardToLocal(row);
+        const clientSubmitted = String((typeof Session !== "undefined" && Session.role && Session.role()) || "").toLowerCase() === "client";
+        const destCol = (targetBoard.columns || []).find(c => c.id === targetCol);
+        const needsApproval = clientSubmitted || (typeof columnIsNewDesignRequest === "function" && columnIsNewDesignRequest(destCol?.name));
+        if (needsApproval) {
+          local.approvalStatus = "pending";
+          if (window.API?.cards?.update && row.id) {
+            try {
+              await API.cards.update(row.id, { approval_status: "pending", _activity: "card_submitted" });
+            } catch (e) {
+              console.warn("[Board] Could not persist initial approval_status", e);
+            }
+          }
+        }
         local.description = description;
         local.clientId = clientId;
         local.clientName = clientName;
@@ -1563,6 +1580,7 @@ const ProjectsView = {
       position: topPositionForColumn(targetBoard.id, targetCol),
       voiceNotes,
       voiceNote: voiceNotes[0]?.url || null,
+      approvalStatus: String((typeof Session !== "undefined" && Session.role && Session.role()) || "").toLowerCase() === "client" ? "pending" : null,
     };
     if (typeof Forms !== "undefined" && Forms._applyAttachments) {
       await Forms._applyAttachments(card, pendingFiles);
@@ -2358,23 +2376,24 @@ const ProjectsView = {
     c.activity = c.activity || [];
     c.activity.unshift({ time: "just now", text: `Moved to ${col.name}` });
 
-    if (typeof _persistClientOrderDecisionForCard === "function") _persistClientOrderDecisionForCard(c);
-    else if (typeof persistClientOrderDecision === "function") persistClientOrderDecision(c.id);
-    if (typeof persistProductionCardStatus === "function") persistProductionCardStatus(c);
+    try {
+      if (typeof _persistClientOrderDecisionForCard === "function") _persistClientOrderDecisionForCard(c);
+      else if (typeof persistClientOrderDecision === "function") persistClientOrderDecision(c.id);
+      if (typeof persistProductionCardStatus === "function") persistProductionCardStatus(c);
 
-    if (typeof syncLinkedClientCard === "function" && c.linkedCardId) {
-      syncLinkedClientCard(c, getBoard(c.boardId), col, {
-        activityText: `Moved to ${col.name}`,
-      });
-    }
-    if (typeof maybeHandOffConfirmedOrder === "function") {
-      maybeHandOffConfirmedOrder(c, col);
-    }
-    if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
-      notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
-    }
-    if (typeof announceCardMoved === "function") {
-      announceCardMoved(c, previousBoardId, previousStatus, c.boardId, colId);
+      if (typeof syncLinkedClientCard === "function" && c.linkedCardId) {
+        syncLinkedClientCard(c, getBoard(c.boardId), col, {
+          activityText: `Moved to ${col.name}`,
+        });
+      }
+      if (typeof maybeHandOffConfirmedOrder === "function") {
+        maybeHandOffConfirmedOrder(c, col);
+      }
+      if (typeof notifyClientOfCardPhaseChange === "function" && !c.linkedCardId) {
+        notifyClientOfCardPhaseChange(c, getBoard(c.boardId), col);
+      }
+    } catch (err) {
+      console.warn("[move] side effect failed", err);
     }
     if (opts.closeDetail && typeof closeModal === "function") closeModal();
     const designerConfirmed = viewerRole === "designer" && typeof isOrderConfirmedPhase === "function" && isOrderConfirmedPhase(col.name);
@@ -2392,6 +2411,11 @@ const ProjectsView = {
         AppState.refresh();
         return false;
       }
+    }
+    // After the board has redrawn. Showing it earlier let the redraw freeze
+    // the notice while it was still invisible.
+    if (typeof announceCardMoved === "function") {
+      announceCardMoved(c, previousBoardId, previousStatus, c.boardId, colId);
     }
     return true;
   },

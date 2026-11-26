@@ -6,8 +6,8 @@ import { serviceClient, userClient } from "../supabase.js";
 import { notFound, audit, logCardActivity, clientIdForUser, assertCardEditor } from "../helpers.js";
 import { onCardApproved, onCardMoved } from "../services/automation.js";
 import { mirrorFromProductionMove } from "../services/product-steps.js";
-import { applyCardSpecs, insertCardRow, readCardSpecs, updateCardFields } from "../services/card-specs.js";
-import { notifyClient, notifyUsers } from "../services/notifications.js";
+import { applyCardSpecs, insertCardRow, isMissingColumn, readCardSpecs, updateCardFields } from "../services/card-specs.js";
+import { clientUserIds, notifyClient, notifyUsers, userIdsWithRoles } from "../services/notifications.js";
 
 function blankToNull(value) {
   if (value == null || value === "") return null;
@@ -140,13 +140,45 @@ function cardLabel(card) {
   return [card.title, card.code ? `(${card.code})` : ""].filter(Boolean).join(" ");
 }
 
+function plainColumnName(name) {
+  return String(name || "")
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function notifyClientOfMove(card, columnName, actorId) {
-  if (!card?.client_id || !columnName) return;
-  await notifyClient(card.client_id, {
-    title: "Order update",
-    body: `Your order ${cardLabel(card)} is now at "${columnName}".`,
-    link: `card:${card.id}`,
-  }, { exclude: actorId });
+  if (!card?.id || !columnName) return;
+  const stage = plainColumnName(columnName) || columnName;
+  const label = cardLabel(card);
+  const link = `card:${card.id}`;
+  const clientIds = new Set(await clientUserIds(card.client_id));
+  if (clientIds.size) {
+    await notifyUsers([...clientIds], {
+      title: "Order update",
+      body: `Your order ${label} is now in ${stage}.`,
+      link,
+    });
+  }
+
+  // Owner, the person who moved it, assignees, and watchers all get the
+  // same short line in Notifications.
+  const ids = new Set(await userIdsWithRoles(["owner"]));
+  if (actorId) ids.add(actorId);
+  const [assignees, watchers] = await Promise.all([
+    serviceClient.from("card_assignees").select("user_id").eq("card_id", card.id),
+    serviceClient.from("card_watchers").select("user_id").eq("card_id", card.id),
+  ]);
+  for (const row of [...(assignees.data || []), ...(watchers.data || [])]) {
+    if (row?.user_id) ids.add(row.user_id);
+  }
+  const staff = [...ids].filter(id => !clientIds.has(id));
+  if (!staff.length) return;
+  await notifyUsers(staff, {
+    title: "Card moved",
+    body: `${label} is now in ${stage}.`,
+    link,
+  });
 }
 
 async function notifyClientOfApproval(card, status, actorId) {
@@ -190,7 +222,59 @@ export async function finishCardMove({ card, columnName, actorId, log }) {
   }
 }
 
+// Client orders used to be saved with a blank approval_status. The
+// approval list only shows "pending", so a new order never appeared
+// there. Voice orders are recognizable by the note appended to the
+// description. Other client orders are recognizable because a client
+// created them and they are still on New Design Request.
+export async function recoverUnmarkedClientOrders(log) {
+  try {
+    const voice = await serviceClient.from("cards")
+      .update({ approval_status: "pending" })
+      .is("approval_status", null)
+      .eq("archived", false)
+      .ilike("description", "%[Submitted via voice order]%")
+      .select("id");
+    if (voice.error) throw voice.error;
+
+    const { data: people, error: peopleErr } = await serviceClient
+      .from("profiles").select("id").eq("role_id", "client");
+    if (peopleErr) throw peopleErr;
+    const clientIds = (people || []).map(p => p.id).filter(Boolean);
+    if (!clientIds.length) return voice.data?.length || 0;
+
+    const { data: columns, error: colErr } = await serviceClient
+      .from("board_columns").select("id, name");
+    if (colErr) throw colErr;
+    const freshIds = (columns || [])
+      .filter(c => {
+        const name = normalizePhaseName(c.name);
+        return name === "new design request" || name === "new design" || name === "new";
+      })
+      .map(c => c.id);
+    if (!freshIds.length) return voice.data?.length || 0;
+
+    const held = await serviceClient.from("cards")
+      .update({ approval_status: "pending" })
+      .is("approval_status", null)
+      .eq("archived", false)
+      .in("created_by", clientIds)
+      .in("column_id", freshIds)
+      .select("id");
+    if (held.error) throw held.error;
+
+    const count = (voice.data?.length || 0) + (held.data?.length || 0);
+    if (count) log?.info?.({ count }, "marked client orders awaiting approval");
+    return count;
+  } catch (err) {
+    log?.warn?.({ err }, "could not recover unmarked client orders");
+    return 0;
+  }
+}
+
 export default async function cardsRoutes(fastify) {
+  await recoverUnmarkedClientOrders(fastify.log);
+
   // -------- LIST --------
   fastify.get("/", async (req) => {
     const user = req.requireAuth();
@@ -320,6 +404,15 @@ export default async function cardsRoutes(fastify) {
       position:        nextPos,
       created_by:      user.isDev ? null : user.id,
     };
+    // A client placing an order is a design request. So is any new card
+    // that opens in New Design Request, including one the owner adds
+    // with + New Order. Without this the card shows in the pipeline and
+    // Awaiting Approval stays empty.
+    const { data: destCol } = await serviceClient.from("board_columns").select("name").eq("id", body.columnId).maybeSingle();
+    const destName = normalizePhaseName(destCol?.name);
+    if (user.roleId === "client" || destName === "new design request" || destName === "new design") {
+      row.approval_status = "pending";
+    }
     let { data: card, error } = await insertCardRow(serviceClient, row);
     if (error?.code === "23505") {
       issued = await nextCardCode(prefix);
@@ -328,6 +421,11 @@ export default async function cardsRoutes(fastify) {
     }
     if (error?.code === "23503" && /created_by/i.test(`${error.message} ${error.details || ""}`)) {
       ({ data: card, error } = await insertCardRow(serviceClient, { ...row, code, created_by: null }));
+    }
+    if (error && isMissingColumn(error) && Object.prototype.hasOwnProperty.call(row, "approval_status")) {
+      const withoutApproval = { ...row, code };
+      delete withoutApproval.approval_status;
+      ({ data: card, error } = await insertCardRow(serviceClient, withoutApproval));
     }
     if (error) {
       req.log.error({ err: error, code }, "card insert failed");

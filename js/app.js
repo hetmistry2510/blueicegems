@@ -638,20 +638,22 @@ function showToast(msg) {
   window._toastT = setTimeout(() => { t.hidden = true; }, 2400);
 }
 
-// Short notice under the top bar. Also kept in the bell for the owner
-// and whoever is signed in, so it can be read after the banner goes away.
-// Of the other people, only the owner is told; sharing with the whole role would push every drag.
+// Short notice under the top bar. Also kept in the bell for whoever is
+// signed in, so it can be read after the banner goes away. A card move is
+// announced by the server to the owner, assignees, and the client.
 function showActivityBanner({ title, text, type = "info", level = "info", cardId = null, clientId = null } = {}) {
-  if (!displayActivityBanner({ title, text, type, cardId, clientId })) return;
-
+  // The bell keeps the line even if the top banner cannot be drawn.
+  // Card moves are saved on the server, which already tells the owner,
+  // so sharing them again from here would send the same alert twice.
   const role = (AppState.role || "owner").toLowerCase();
   const roles = role === "owner" ? ["owner"] : ["owner", role];
   if (typeof notifyRoles === "function") {
     notifyRoles(roles, { title: title || "Update", text, type, level, cardId, clientId, share: false });
   }
-  if (role !== "owner" && typeof LiveNotifications !== "undefined") {
+  if (type !== "card_moved" && role !== "owner" && typeof LiveNotifications !== "undefined") {
     LiveNotifications.share(["owner"], { title: title || "Update", text, level, cardId, clientId });
   }
+  displayActivityBanner({ title, text, type, cardId, clientId });
   if (typeof Notifications !== "undefined") {
     Notifications.updateBadge();
     const popover = document.getElementById("notificationsPopover");
@@ -667,6 +669,7 @@ function showActivityBanner({ title, text, type = "info", level = "info", cardId
 function displayActivityBanner({ title, text, type = "info", cardId = null, clientId = null } = {}) {
   const el = document.getElementById("activityBanner");
   if (!el || !text) return false;
+  if (el.parentElement !== document.body) document.body.appendChild(el);
 
   const icon = type === "client_added" ? "👤" : "📌";
   el.replaceChildren();
@@ -684,36 +687,46 @@ function displayActivityBanner({ title, text, type = "info", cardId = null, clie
   copy.append(titleEl, textEl);
   el.append(iconEl, copy);
 
+  const line = String(text || "").trim();
+  const repeat = window._lastBannerText === line && Date.now() - (window._lastBannerAt || 0) < 8000;
+  window._lastBannerText = line;
+  window._lastBannerAt = Date.now();
+  if (repeat) return true;
+
   el.hidden = false;
+  el.style.opacity = "1";
+  el.classList.add("is-on");
   el.classList.remove("is-in");
   void el.offsetWidth;
   el.classList.add("is-in");
   el.onclick = () => {
     el.hidden = true;
+    el.classList.remove("is-on", "is-in");
     const role = (AppState.role || "owner");
     if (cardId && typeof Kanban !== "undefined" && Kanban.openCard) Kanban.openCard(cardId, role);
     else if (clientId && typeof Clients !== "undefined" && Clients.openProfile) Clients.openProfile(clientId, role);
   };
 
   clearTimeout(window._activityBannerT);
-  window._activityBannerT = setTimeout(() => { el.hidden = true; }, 4500);
+  window._activityBannerT = setTimeout(() => {
+    el.hidden = true;
+    el.classList.remove("is-on", "is-in");
+  }, 4500);
   return true;
 }
 
 function announceCardMoved(card, fromBoardId, fromColId, toBoardId, toColId) {
   if (!card || (fromBoardId === toBoardId && fromColId === toColId)) return;
-  const fromCol = typeof getBoardColumn === "function" ? getBoardColumn(fromBoardId, fromColId) : null;
   const toCol = typeof getBoardColumn === "function" ? getBoardColumn(toBoardId, toColId) : null;
-  const fromBoard = typeof getBoard === "function" ? getBoard(fromBoardId) : null;
-  const toBoard = typeof getBoard === "function" ? getBoard(toBoardId) : null;
-  const fromName = fromCol?.name || "its list";
-  const toName = toCol?.name || "another list";
-  const fromLabel = fromBoardId !== toBoardId && fromBoard?.name ? `${fromBoard.name} · ${fromName}` : fromName;
-  const toLabel = fromBoardId !== toBoardId && toBoard?.name ? `${toBoard.name} · ${toName}` : toName;
+  const plain = (name) => {
+    if (typeof BoardView !== "undefined" && BoardView._plainColumnName) return BoardView._plainColumnName(name) || name || "";
+    return String(name || "").replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").replace(/\s+/g, " ").trim();
+  };
+  const toName = plain(toCol?.name) || "the next step";
   const name = card.title || card.id || "Card";
   showActivityBanner({
     title: "Card moved",
-    text: `"${name}" moved from ${fromLabel} to ${toLabel}.`,
+    text: `${name} is now in ${toName}.`,
     type: "card_moved",
     cardId: card.id,
     clientId: card.clientId || null,
@@ -1053,7 +1066,7 @@ const Notifications = {
 
     if (role === "owner" || role === "admin") {
       // Pending client design approvals
-      (DATA.cards || []).filter(c => !c.archived && c.approvalStatus === "pending").forEach(c => {
+      (DATA.cards || []).filter(c => typeof cardAwaitsApproval === "function" ? cardAwaitsApproval(c) : (!c.archived && c.approvalStatus === "pending")).forEach(c => {
         list.push({
           id: `notif-appr-${c.id}`,
           type: "approval",
@@ -1101,7 +1114,7 @@ const Notifications = {
       });
     } else if (role === "sales") {
       // Pending order requests awaiting sales review
-      (DATA.cards || []).filter(c => !c.archived && (c.approvalStatus === "pending" || c.status === "sales")).forEach(c => {
+      (DATA.cards || []).filter(c => !c.archived && ((typeof cardAwaitsApproval === "function" ? cardAwaitsApproval(c) : c.approvalStatus === "pending") || c.status === "sales")).forEach(c => {
         list.push({
           id: `notif-sales-req-${c.id}`,
           type: "approval",

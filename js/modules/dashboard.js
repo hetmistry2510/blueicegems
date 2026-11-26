@@ -2,6 +2,31 @@
    Dashboard Module  -  role-specific
    =========================================== */
 
+// Owner and Sales only review orders that are still waiting. A voice
+// order placed before this status was saved has the marker in its
+// description and a blank status; it still belongs in the queue.
+function columnIsNewDesignRequest(name) {
+  const plain = String(name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain === "new design request" || plain === "new design";
+}
+
+function cardAwaitsApproval(card) {
+  if (!card || card.archived) return false;
+  if (card.approvalStatus === "approved" || card.approvalStatus === "rejected") return false;
+  if (card.approvalStatus === "pending") return true;
+  if (String(card.description || "").includes("[Submitted via voice order]")) return true;
+  // A new order lands in New Design Request. If that step was saved
+  // without a status, the approval list used to stay empty while the
+  // pipeline still counted the card.
+  const board = typeof getBoard === "function" ? getBoard(card.boardId) : null;
+  const col = (board?.columns || []).find(c => c.id === card.status);
+  return columnIsNewDesignRequest(col?.name);
+}
+
 // ── XSS-safe HTML escape ──
 function esc(str) {
   if (str == null) return "";
@@ -167,11 +192,11 @@ const Dashboard = {
       const cStatus = String(c.status || "").toLowerCase().trim();
       const cNorm = cStatus.replace(/[s_-]+/g, "");
       if (cStatus === sLower || cNorm === sNorm) return true;
-      if ((sLower === "new" || sNorm.includes("newdesign")) && (c.approvalStatus === "pending" || cNorm.includes("newdesign") || cStatus === "new")) return true;
+      if ((sLower === "new" || sNorm.includes("newdesign")) && (cardAwaitsApproval(c) || cNorm.includes("newdesign") || cStatus === "new")) return true;
       if ((sNorm.includes("progress") || sLower === "progress") && cNorm.includes("progress")) return true;
       if ((sNorm.includes("revision") || sNorm.includes("change")) && (cNorm.includes("revision") || cNorm.includes("change"))) return true;
       if ((sNorm.includes("completed") || sLower === "done") && (cNorm.includes("completed") || cNorm.includes("done") || cStatus === "done")) return true;
-      if ((sNorm.includes("sales") || sNorm.includes("awaiting")) && (cNorm.includes("sales") || cNorm.includes("awaiting") || c.approvalStatus === "pending")) return true;
+      if ((sNorm.includes("sales") || sNorm.includes("awaiting")) && (cNorm.includes("sales") || cNorm.includes("awaiting") || cardAwaitsApproval(c))) return true;
       const col = (typeof getBoardColumn === "function" ? getBoardColumn(c.boardId, c.status) : null)
                || (typeof statusMeta === "function" ? statusMeta(c.status) : null);
       if (col) {
@@ -213,7 +238,7 @@ const Dashboard = {
 
     let statusId = Dashboard._selectedStatus;
     if (!statusId) {
-      const pendingCount = (DATA.cards || []).filter(c => !c.archived && c.approvalStatus === "pending").length;
+      const pendingCount = (DATA.cards || []).filter(c => cardAwaitsApproval(c)).length;
       if (pendingCount > 0) {
         statusId = "new";
       } else {
@@ -233,10 +258,10 @@ const Dashboard = {
 
     const cards = Dashboard._getCardsForStatus(statusId, boardId);
     const totalVal = cards.reduce((sum, c) => sum + (Number(c.budget) || Number(c.finalPrice) || 0), 0);
-    const isApprovalStage = statusId === "new" || sLower.includes("new") || cards.some(c => c.approvalStatus === "pending");
+    const isApprovalStage = statusId === "new" || sLower.includes("new") || cards.some(c => cardAwaitsApproval(c));
     const badgeText = isApprovalStage
-      ? (cards.filter(c => c.approvalStatus === "pending").length > 0
-          ? cards.filter(c => c.approvalStatus === "pending").length + " awaiting approval"
+      ? (cards.filter(c => cardAwaitsApproval(c)).length > 0
+          ? cards.filter(c => cardAwaitsApproval(c)).length + " awaiting approval"
           : cards.length + " cards")
       : cards.length + (cards.length === 1 ? " card" : " cards");
 
@@ -256,7 +281,7 @@ const Dashboard = {
         </div>
         <div class="design-requests-scroll pipeline-board-scroll">
           <div class="pipeline-board-grid">
-          ${cards.map(c => Dashboard.boardStyleCard(c, { approve: c.approvalStatus === "pending" })).join("")}
+          ${cards.map(c => Dashboard.boardStyleCard(c, { approve: cardAwaitsApproval(c) })).join("")}
           </div>
           ${cards.length === 0 ? `
             <div class="empty" style="padding:28px 0;">
@@ -745,7 +770,7 @@ const Dashboard = {
     // Only cards a client actually submitted (voice order / client portal order)
     // carry approvalStatus  -  staff-created cards never get this field, so they
     // never show up here.
-    const pendingRequests = (DATA.cards || []).filter(card => !card.archived && card.approvalStatus === "pending");
+    const pendingRequests = (DATA.cards || []).filter(card => cardAwaitsApproval(card));
 
     // ── Delay alerts ──
     const cardsWithDue = (DATA.cards || []).filter(card => card.dueDate && !card.archived);
@@ -1069,7 +1094,7 @@ const Dashboard = {
     // Only cards a client actually submitted (voice order / client portal order)
     // carry approvalStatus  -  staff-created cards never get this field, so they
     // never show up here.
-    const pending = DATA.cards.filter(c => !c.archived && c.approvalStatus === "pending");
+    const pending = DATA.cards.filter(c => cardAwaitsApproval(c));
 
     // ── Compute conversion rate ──
     const closedCards = DATA.cards.filter(c => {

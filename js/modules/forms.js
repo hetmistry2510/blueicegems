@@ -1633,6 +1633,18 @@ const Forms = {
             : ` ${pendingFiles.length} file${pendingFiles.length === 1 ? "" : "s"} attached.`;
           Forms.clearPendingFiles();
         }
+        const destCol = (typeof getBoard === "function" ? getBoard(saveBoardId) : null)?.columns?.find(c => c.id === saveColumnId);
+        const needsApproval = !pickedDesigner && typeof columnIsNewDesignRequest === "function" && columnIsNewDesignRequest(destCol?.name);
+        if (needsApproval || String((typeof Session !== "undefined" && Session.role && Session.role()) || "").toLowerCase() === "client") {
+          localCard.approvalStatus = "pending";
+          if (window.API?.cards?.update && row.id) {
+            try {
+              await API.cards.update(row.id, { approval_status: "pending", _activity: "card_submitted" });
+            } catch (e) {
+              console.warn("[Forms] Could not persist initial approval_status", e);
+            }
+          }
+        }
         DATA.cards.push(localCard);
         if (pickedDesigner && typeof ensureDesignerBoardCard === "function") {
           try {
@@ -1677,6 +1689,7 @@ const Forms = {
       coverImage: image?.dataUrl || null,
       voiceNotes,
       voiceNote: voiceNotes[0]?.url || null,
+      approvalStatus: (typeof columnIsNewDesignRequest === "function" && columnIsNewDesignRequest((board?.columns || []).find(c => c.id === Forms.val("f_status"))?.name)) ? "pending" : null,
       ...common,
     };
     await Forms._applyAttachments(created, pendingFiles);

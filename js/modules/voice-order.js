@@ -386,6 +386,16 @@ const VoiceOrder = {
           DATA.cards.push(localCard);
           bringCardToColumnTop(localCard);
         }
+        // The approval list only reads approval_status from the database.
+        // Setting it on the local card left the owner's Awaiting Approval
+        // empty after this order was uploaded.
+        if (window.API?.cards?.update && row.id) {
+          try {
+            await API.cards.update(row.id, { approval_status: "pending", _activity: "card_submitted" });
+          } catch (e) {
+            console.warn("[VoiceOrder] Could not persist initial approval_status", e);
+          }
+        }
         if (image?.file && window.API.files?.upload) {
           // Show the base64 preview immediately (in-memory only) so the UI
           // feels instant - this is never written to localStorage (see

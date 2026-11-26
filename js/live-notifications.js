@@ -99,8 +99,9 @@ const LiveNotifications = {
         const arrived = mapped.filter(n => n.unread && !this._seen.has(n.id));
         mapped.forEach(n => this._seen.add(n.id));
 
-        DATA.notifications = (DATA.notifications || []).filter(n => !n.fromServer);
-        DATA.notifications = [...mapped, ...DATA.notifications].slice(0, 200);
+        const serverTexts = new Set(mapped.map(n => String(n.text || "").trim()));
+        const local = (DATA.notifications || []).filter(n => !n.fromServer && !serverTexts.has(String(n.text || "").trim()));
+        DATA.notifications = [...mapped, ...local].slice(0, 200);
         this.redraw();
         if (!fresh && !silent && arrived.length) this.announce(arrived);
       } catch (e) {

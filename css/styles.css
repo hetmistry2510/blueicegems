@@ -3048,15 +3048,17 @@ button.card-desc-hit:focus-visible {
 }
 @keyframes slidein { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 
-/* Top-of-screen activity line, like a short incoming notice */
+/* Top-of-screen activity line, like a short incoming notice.
+   Stay fully visible the whole time. A fade-from-zero animation was
+   getting stuck at invisible when the board redrew right after a drag. */
 .activity-banner {
   position: fixed;
-  top: calc(var(--topbar-h) + 10px);
+  top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h) + 8px);
   left: 50%;
   transform: translateX(-50%);
   width: min(420px, calc(100vw - 20px));
-  z-index: 180;
-  display: flex;
+  z-index: 30000;
+  display: none;
   align-items: flex-start;
   gap: 10px;
   padding: 12px 14px;
@@ -3066,12 +3068,17 @@ button.card-desc-hit:focus-visible {
   border-radius: 16px;
   box-shadow: var(--shadow-lg);
   cursor: pointer;
+  opacity: 1;
+}
+.activity-banner.is-on {
+  display: flex !important;
+  opacity: 1 !important;
 }
 .activity-banner[hidden] { display: none !important; }
-.activity-banner.is-in { animation: activityBannerIn 0.28s ease; }
+.activity-banner.is-on.is-in { animation: activityBannerIn 0.28s ease; }
 @keyframes activityBannerIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(-12px); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+  from { transform: translateX(-50%) translateY(-12px); }
+  to { transform: translateX(-50%) translateY(0); }
 }
 .activity-banner-icon {
   width: 36px;
@@ -3103,7 +3110,7 @@ body.dark-bg .activity-banner {
 body.dark-bg .activity-banner-text { color: #d1d5db; }
 @media (max-width: 640px) {
   .activity-banner {
-    top: calc(var(--topbar-h) + 8px);
+    top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h) + 8px);
     width: calc(100vw - 16px);
   }
 }
