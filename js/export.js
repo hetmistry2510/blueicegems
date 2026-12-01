@@ -121,7 +121,7 @@ const Exporter = {
         @media print { body { margin: ${bare ? "0" : "12mm"}; } }
         ${Exporter.DESIGN_CSS}
       </style></head><body>
-      ${bare ? "" : `<div class="brand"><div class="logo">Gateway of Diamonds</div><div class="muted">${new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</div></div>`}
+      ${bare ? "" : `<div class="brand"><div class="logo">Blueice Gems</div><div class="muted">${new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</div></div>`}
       ${bodyHtml}
       ${Exporter.DESIGN_LIGHTBOX}
       <script>window.onload = () => setTimeout(() => window.print(), 250);<\/script>
@@ -132,17 +132,17 @@ const Exporter = {
   /** Letterhead used when company settings are still blank. */
   letterheadDefaults() {
     return {
-      name: "Gateway of Diamonds",
+      name: "Blueice Gems",
       address: "48 STREET, 48 WEST 600 SUITE New York 10036|U.S.A",
       phone: "646 284 1191",
       email: "gatewayofdiamonds@gmail.com",
       bankName: "Bank of America",
-      accountName: "GATEWAY OF DIAMONDS LLC",
+      accountName: "BLUEICE GEMS",
       accountNumber: "483115310451",
       zelle: "gatewayofdiamonds@gmail.com",
       achRouting: "021000322",
       wireRouting: "026009593",
-      terms: "All sales are final (no returns/exchanges except for manufacturing defects). Goods are conflict-free regarding Russia (EU 833/2014 compliant), explicitly disclosed as laboratory-grown diamonds, and remain property of Gateway of Diamonds LLC until paid in full. Late payments incur a 2.5% monthly interest charge.",
+      terms: "All sales are final (no returns/exchanges except for manufacturing defects). Goods are conflict-free regarding Russia (EU 833/2014 compliant), explicitly disclosed as laboratory-grown diamonds, and remain property of Blueice Gems LLC until paid in full. Late payments incur a 2.5% monthly interest charge.",
     };
   },
 
@@ -155,25 +155,26 @@ const Exporter = {
       if (!String(profile[key] ?? "").trim()) profile[key] = defaults[key];
     }
     const raw = String(profile.name || "").trim();
-    if (!raw || /^aurum(\s+erp)?$/i.test(raw)) profile.name = "Gateway of Diamonds";
-    if (/^aurum(\s+erp)?$/i.test(String(profile.accountName || "").trim())) profile.accountName = "GATEWAY OF DIAMONDS LLC";
+    if (!raw || /^(aurum(\s+erp)?|gateway of diamonds)$/i.test(raw)) profile.name = "Blueice Gems";
+    if (/^(aurum(\s+erp)?|gateway of diamonds( llc)?)$/i.test(String(profile.accountName || "").trim())) {
+      profile.accountName = "BLUEICE GEMS";
+    }
     return profile;
   },
 
-  /** GOD mark the user added under images/. Absolute so the print window can load it. */
+  /** Company mark under assets/. Absolute so the print window can load it. */
   logoUrl() {
-    const file = "images/Gateway of Diamond-Logo-GOD PNG.png";
+    const file = "assets/logo.png";
     if (typeof window === "undefined" || !window.location) return file;
-    const encoded = "images/" + encodeURIComponent("Gateway of Diamond-Logo-GOD PNG.png");
     const loc = window.location;
     if (loc.protocol === "file:") {
       const href = String(loc.href || "").split("#")[0];
       const base = href.slice(0, href.lastIndexOf("/") + 1);
-      return base + encoded;
+      return base + file;
     }
     const path = loc.pathname || "/";
     const dir = path.endsWith("/") ? path : path.replace(/[^/]*$/, "");
-    return loc.origin + dir + encoded;
+    return loc.origin + dir + file;
   },
 
   /** http(s) or a data-image URL that is safe to put in an img src. */
@@ -257,9 +258,9 @@ const Exporter = {
       return `${m[3]} ${months[Number(m[2]) - 1] || ""} ${m[1]}`;
     };
     const co = Exporter.companyProfile();
-    const legalName = /^gateway of diamonds$/i.test(String(co.name || "").trim())
-      ? "GATEWAY OF DIAMONDS LLC"
-      : String(co.name || "Gateway of Diamonds").toUpperCase();
+    const legalName = /^blueice gems$/i.test(String(co.name || "").trim())
+      ? "BLUEICE GEMS LLC"
+      : String(co.name || "Blueice Gems").toUpperCase();
     const address = String(co.address || "").split(/\s*\|\s*|\n/).map(s => s.trim()).filter(Boolean);
     const terms = co.terms || Exporter.letterheadDefaults().terms;
     const bank = [
@@ -332,8 +333,8 @@ const Exporter = {
       <div class="sheet">
         <div class="top">
           <div class="brand-lockup">
-            <img class="logo" src="${e(Exporter.logoUrl())}" alt="Gateway of Diamonds" />
-            <div class="wordmark">Gateway of Diamonds</div>
+            <img class="logo" src="${e(Exporter.logoUrl())}" alt="Blueice Gems" />
+            <div class="wordmark">Blueice Gems</div>
           </div>
           <div>
             <div class="doc-title">Invoice</div>

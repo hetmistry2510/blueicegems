@@ -1359,7 +1359,7 @@ const Commerce = {
       <section class="ps${heading === "COMPARISON" ? " ps-next" : ""}">
         <div class="ps-head">
           <div>
-            <div class="ps-brand">Gateway of Diamonds</div>
+            <div class="ps-brand">Blueice Gems</div>
             <div class="ps-title">${heading}</div>
           </div>
           <div class="ps-head-side">${esc(date)}</div>

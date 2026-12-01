@@ -25,7 +25,7 @@ function optional(name, defaultValue) {
 function brand(value, fallback) {
   const text = String(value ?? "").trim();
   if (!text) return fallback;
-  if (/^aurum(\s+erp)?$/i.test(text)) return "Gateway of Diamonds";
+  if (/^(aurum(\s+erp)?|gateway of diamonds)$/i.test(text)) return "Blueice Gems";
   return text;
 }
 
@@ -85,7 +85,7 @@ export const config = {
   },
 
   company: {
-    name: brand(optional("COMPANY_NAME", ""), "Gateway of Diamonds"),
+    name: brand(optional("COMPANY_NAME", ""), "Blueice Gems"),
     address: optional("COMPANY_ADDRESS", ""),
     phone: optional("COMPANY_PHONE", ""),
     email: optional("COMPANY_EMAIL", ""),

@@ -28,7 +28,7 @@ const Reports = {
     const rev = invs.reduce((s,i)=>s+i.paid,0), invd = invs.reduce((s,i)=>s+i.amount,0);
     const byClient = {};
     invs.forEach(i => { byClient[i.clientName] = (byClient[i.clientName] || 0) + i.amount; });
-    Exporter.print("Gateway of Diamonds Report", `
+    Exporter.print("Blueice Gems Report", `
       <h1>Business Report - ${Reports._periodLabel()}</h1>
       <table>
         <tr><th>Metric</th><th class="right">Value</th></tr>

@@ -26,6 +26,12 @@ create table if not exists public.roles (
   is_system   boolean default false,      -- system roles cannot be deleted
   created_at  timestamptz default now()
 );
+-- If an older/MVP roles table already existed, CREATE IF NOT EXISTS skips columns.
+alter table public.roles add column if not exists icon text default '👤';
+alter table public.roles add column if not exists color text default '#475569';
+alter table public.roles add column if not exists description text;
+alter table public.roles add column if not exists is_system boolean default false;
+alter table public.roles add column if not exists created_at timestamptz default now();
 
 -- =====================================================================
 -- 2. DEPARTMENTS (manager_id FK added after profiles below)

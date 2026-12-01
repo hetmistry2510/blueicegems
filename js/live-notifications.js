@@ -227,7 +227,7 @@ const LiveNotifications = {
     let shown = false;
     try { shown = sessionStorage.getItem("aurum_push_hint") === "1"; sessionStorage.setItem("aurum_push_hint", "1"); } catch (e) {}
     if (!shown && typeof showToast === "function") {
-      showToast("Notifications are off. Turn them on in Settings → Apps → Gateway of Diamonds → Notifications.");
+      showToast("Notifications are off. Turn them on in Settings → Apps → Blueice Gems → Notifications.");
     }
   },
 

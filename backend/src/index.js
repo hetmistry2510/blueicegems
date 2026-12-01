@@ -1,5 +1,5 @@
 // =============================================================
-// Gateway of Diamonds - backend entrypoint
+// Blueice Gems - backend entrypoint
 // Fastify HTTP server with Supabase, DO Spaces, Resend wired in.
 // Deployed to DigitalOcean App Platform.
 // =============================================================
@@ -79,7 +79,7 @@ await fastify.register(authPlugin);
 
 // ---- Routes ----
 fastify.get("/", async () => ({
-  service: "Gateway of Diamonds API",
+  service: "Blueice Gems API",
   status: "ok",
   env: config.env,
   version: "1.0.0",
@@ -143,7 +143,7 @@ fastify.setErrorHandler((err, req, reply) => {
 // ---- Start ----
 try {
   await fastify.listen({ port: config.port, host: "0.0.0.0" });
-  fastify.log.info(`✓ Gateway of Diamonds API listening on :${config.port}`);
+  fastify.log.info(`✓ Blueice Gems API listening on :${config.port}`);
   startSchedulers(fastify.log);
 } catch (err) {
   fastify.log.error(err);

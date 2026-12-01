@@ -45,11 +45,24 @@
         showBanner("🔐 Sign in to load your data", "info", 3000);
         return;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const body = await res.text();
+          try { detail = JSON.parse(body)?.error || JSON.parse(body)?.message || body; }
+          catch (_) { detail = body; }
+        } catch (_) {}
+        throw new Error(`HTTP ${res.status}${detail ? ": " + String(detail).slice(0, 120) : ""}`);
+      }
       snap = await res.json();
     } catch (err) {
       console.error("[bootstrap] failed:", err);
-      showBanner("❌ Could not reach API at " + API_BASE + " - using prototype data", "error");
+      const msg = String(err?.message || err || "");
+      if (/Failed to fetch|NetworkError|abort/i.test(msg)) {
+        showBanner("❌ Could not reach API at " + API_BASE + " - using prototype data", "error");
+      } else {
+        showBanner("❌ Database not ready (" + msg + ") - using prototype data. Run backend/db/schema.sql in Supabase.", "error");
+      }
       return;
     }
 
@@ -66,7 +79,7 @@
     // ---------- Map Supabase rows → prototype DATA shape ----------
     mapClients(snap);
     DATA.company = {
-      name: snap.company?.name || "Gateway of Diamonds",
+      name: snap.company?.name || "Blueice Gems",
       address: snap.company?.address || "",
       phone: snap.company?.phone || "",
       email: snap.company?.email || "",
@@ -392,20 +405,20 @@
         checklists,
         comments: (commentsByCard[c.id] || []).map(cm => {
           // ROOT-CAUSE FIX: this used to be `cm.author_kind === "client" ?
-          // "Client" : "Gateway of Diamonds staff"` - every Designer/Owner/HOD/Sales
-          // comment rendered under the SAME generic "Gateway of Diamonds staff" label,
+          // "Client" : "Blueice Gems staff"` - every Designer/Owner/HOD/Sales
+          // comment rendered under the SAME generic "Blueice Gems staff" label,
           // with no way to tell them apart. That's not data loss (every
           // comment really is saved - INSERT-only, never overwritten -
           // see cards.js), but it looks exactly like it: when Owner
           // comments after Designer, both show as indistinguishable
-          // "Gateway of Diamonds staff" entries, which reads as the earlier one having
+          // "Blueice Gems staff" entries, which reads as the earlier one having
           // "disappeared or not displaying correctly." author_id already
           // existed on this table and already pointed at profiles - this
           // was sitting unused.
           const authorProfile = cm.author_id ? profileById.get(cm.author_id) : null;
           const authorLabel = cm.author_kind === "client"
             ? "Client"
-            : (authorProfile ? `${authorProfile.name} (${roleLabelFor(authorProfile.role_id)})` : "Gateway of Diamonds staff");
+            : (authorProfile ? `${authorProfile.name} (${roleLabelFor(authorProfile.role_id)})` : "Blueice Gems staff");
           return {
             id: cm.id,
             authorId: cm.author_id || null,

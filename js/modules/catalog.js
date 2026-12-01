@@ -232,7 +232,7 @@ const Catalog = {
 
     const html = `
       <div class="client-hero" style="background: linear-gradient(135deg, #1e2a5e, #6d28d9);">
-        <h2>Gateway of Diamonds Collection - Just for You</h2>
+        <h2>Blueice Gems Collection - Just for You</h2>
         <p>Curated catalog with your ${esc(tier?.name || "tier")} pricing built in.</p>
         <div class="client-hero-stats">
           <div class="client-hero-stat">

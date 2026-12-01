@@ -182,7 +182,7 @@ const ReportGen = {
 
   _csvExecutive(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Gateway of Diamonds - Executive Summary"]);
+    csv += ReportGen._csvRow(["Blueice Gems - Executive Summary"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += ReportGen._csvRow(["Generated", new Date().toLocaleString()]);
     csv += "\n";
@@ -199,7 +199,7 @@ const ReportGen = {
 
   _csvFinancial(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Gateway of Diamonds - Financial Detail"]);
+    csv += ReportGen._csvRow(["Blueice Gems - Financial Detail"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Summary"]);
@@ -225,7 +225,7 @@ const ReportGen = {
 
   _csvPipeline(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Gateway of Diamonds - Pipeline & Cards"]);
+    csv += ReportGen._csvRow(["Blueice Gems - Pipeline & Cards"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Pipeline Summary"]);
@@ -251,7 +251,7 @@ const ReportGen = {
 
   _csvClients(m) {
     let csv = "";
-    csv += ReportGen._csvRow(["Gateway of Diamonds - Client Summary"]);
+    csv += ReportGen._csvRow(["Blueice Gems - Client Summary"]);
     csv += ReportGen._csvRow(["Period", m.mtd.label]);
     csv += "\n";
     csv += ReportGen._csvRow(["Client Detail"]);
@@ -282,7 +282,7 @@ const ReportGen = {
     const dline = "═".repeat(w);
     return `
 ${dline}
-  GATEWAY OF DIAMONDS - EXECUTIVE SUMMARY
+  BLUEICE GEMS - EXECUTIVE SUMMARY
 ${dline}
 
   Period:      ${m.mtd.label}
@@ -316,7 +316,7 @@ ${dline}
     const line = "─".repeat(w);
     let text = `
 ${"═".repeat(w)}
-  GATEWAY OF DIAMONDS - FINANCIAL DETAIL
+  BLUEICE GEMS - FINANCIAL DETAIL
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}
@@ -351,7 +351,7 @@ ${DATA.payments.filter(p => ReportGen._inRange(p.date, m.mtd)).map(p =>
     const line = "─".repeat(w);
     return `
 ${"═".repeat(w)}
-  GATEWAY OF DIAMONDS - PIPELINE & CARDS
+  BLUEICE GEMS - PIPELINE & CARDS
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}
@@ -381,7 +381,7 @@ ${DATA.cards.filter(c => !c.archived).map(c =>
     const line = "─".repeat(w);
     return `
 ${"═".repeat(w)}
-  GATEWAY OF DIAMONDS - CLIENT SUMMARY
+  BLUEICE GEMS - CLIENT SUMMARY
 ${"═".repeat(w)}
 
   Period: ${m.mtd.label}   |   Generated: ${new Date().toLocaleString()}

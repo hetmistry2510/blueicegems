@@ -1,7 +1,7 @@
 {
   "name": "aurum-erp-backend",
   "version": "1.0.0",
-  "description": "Gateway of Diamonds - backend API (Fastify + Supabase + DO Spaces + Resend)",
+  "description": "Blueice Gems - backend API (Fastify + Supabase + DO Spaces + Resend)",
   "type": "module",
   "main": "src/index.js",
   "scripts": {

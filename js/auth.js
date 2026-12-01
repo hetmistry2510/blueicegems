@@ -413,9 +413,9 @@ const Auth = {
     el.innerHTML = `
       <div class="login-card">
         <div class="login-brand">
-          <div class="login-mark">G</div>
+          <div class="login-mark"><img src="assets/logo.png" alt="" /></div>
           <div class="login-brand-text">
-            <div class="login-name">Gateway of Diamonds</div>
+            <div class="login-name">Blueice Gems</div>
             <div class="login-sub">Jewelry Design &amp; Manufacturing</div>
           </div>
         </div>
@@ -454,9 +454,9 @@ const Auth = {
     el.innerHTML = `
       <div class="login-card">
         <div class="login-brand">
-          <div class="login-mark">G</div>
+          <div class="login-mark"><img src="assets/logo.png" alt="" /></div>
           <div class="login-brand-text">
-            <div class="login-name">Gateway of Diamonds</div>
+            <div class="login-name">Blueice Gems</div>
             <div class="login-sub">Team Member Sign-in</div>
           </div>
         </div>

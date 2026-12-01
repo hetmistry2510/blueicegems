@@ -4990,7 +4990,7 @@ shareInvoicePreview() {
           </div>
           <div class="perm-note">
             <span aria-hidden="true">🔒</span>
-            <div>They sign in with this email and password from the <strong>Sign in as a team member</strong> link on the login page. They only ever see their own permissions — never anyone else's, and never Gateway of Diamonds' internal factory cost or margin data.</div>
+            <div>They sign in with this email and password from the <strong>Sign in as a team member</strong> link on the login page. They only ever see their own permissions — never anyone else's, and never Blueice Gems' internal factory cost or margin data.</div>
           </div>
         </div>
       `,
@@ -5280,7 +5280,7 @@ shareInvoicePreview() {
         key: order.keyId,
         amount: order.amount,
         currency: order.currency || "USD",
-        name: order.company || "Gateway of Diamonds",
+        name: order.company || "Blueice Gems",
         description: order.description || invoice.id,
         order_id: order.orderId,
         prefill: {

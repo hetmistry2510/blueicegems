@@ -1300,7 +1300,7 @@ function notifyClientOfCardPhaseChange(card, board, newColumn) {
     `  ${newColumn.name}\n\n` +
     `Board: ${boardName}\n\n` +
     `We'll keep you posted as it progresses further. You can track it anytime from your client portal.\n\n` +
-    `- Gateway of Diamonds`;
+    `- Blueice Gems`;
   notifyClientByEmail(card.clientId, { subject, body, cardId: card.id });
 
   // Also push an in-app notification scoped to this specific client so they

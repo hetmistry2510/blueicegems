@@ -334,7 +334,7 @@ const Finance = {
     if (!i) return;
     const cl = clientById(i.clientId);
     const bal = Math.max(0, (i.amount || 0) - (i.paid || 0));
-    const text = `Gateway of Diamonds Invoice: ${i.id}\nClient: ${cl?.name || i.clientName || ""}\nTotal: ${inr(i.amount)}\nBalance Due: ${inr(bal)}\nDue Date: ${fmtDate(i.dueDate)}`;
+    const text = `Blueice Gems Invoice: ${i.id}\nClient: ${cl?.name || i.clientName || ""}\nTotal: ${inr(i.amount)}\nBalance Due: ${inr(bal)}\nDue Date: ${fmtDate(i.dueDate)}`;
     if (navigator.share) {
       navigator.share({
         title: `Invoice ${i.id}`,

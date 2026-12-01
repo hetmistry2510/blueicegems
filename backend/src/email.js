@@ -58,11 +58,11 @@ function render(template, vars) {
   return template.replace(/{\s*(\w+)\s*}/g, (_, key) => String(vars[key] ?? ""));
 }
 
-const BASE = `<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;background:#f6f7fb;margin:0;padding:24px;color:#1a1f36;">
-  <table align="center" cellpadding="0" cellspacing="0" width="560" style="max-width:560px;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #e5e8ef;">
-    <tr><td style="padding:24px 28px;background:#1e2a5e;color:#c9a86c;font-family:Georgia,serif;font-size:22px;font-weight:bold;letter-spacing:0.5px;">Gateway of Diamonds</td></tr>
+const BASE = `<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;background:#f5f9ff;margin:0;padding:24px;color:#0f274f;">
+  <table align="center" cellpadding="0" cellspacing="0" width="560" style="max-width:560px;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #d7e6fb;">
+    <tr><td style="padding:24px 28px;background:#1d4ed8;color:#ffffff;font-family:Georgia,serif;font-size:22px;font-weight:bold;letter-spacing:0.5px;">Blueice Gems</td></tr>
     <tr><td style="padding:24px 28px;">{body}</td></tr>
-    <tr><td style="padding:14px 28px;background:#f9fafc;color:#8c95a8;font-size:11px;">This is an automated message from Gateway of Diamonds. Reply to this email to reach our team.</td></tr>
+    <tr><td style="padding:14px 28px;background:#eef5ff;color:#7a92b5;font-size:11px;">This is an automated message from Blueice Gems. Reply to this email to reach our team.</td></tr>
   </table>
 </body></html>`;
 
@@ -72,13 +72,13 @@ export async function emailInvoice({ to, clientName, invoiceNumber, amount, dueD
     <p>Hi {clientName},</p>
     <p>Your invoice <strong>{invoiceNumber}</strong> for <strong>{amount}</strong> is ready.</p>
     <p>Payment is due by <strong>{dueDate}</strong>.</p>
-    <p><a href="{payUrl}" style="display:inline-block;padding:12px 22px;background:#1e2a5e;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Pay invoice</a></p>
+    <p><a href="{payUrl}" style="display:inline-block;padding:12px 22px;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Pay invoice</a></p>
     <p style="color:#5a647a;font-size:12px;">If you have already paid, please ignore this email.</p>
   `, { clientName, invoiceNumber, amount, dueDate, payUrl });
 
   return sendEmail({
     to,
-    subject: `Invoice ${invoiceNumber} from Gateway of Diamonds - ${amount}`,
+    subject: `Invoice ${invoiceNumber} from Blueice Gems - ${amount}`,
     html: render(BASE, { body }),
     attachments: pdf ? [{ filename: `${invoiceNumber}.pdf`, content: pdf, contentType: "application/pdf" }] : undefined,
     tags: { type: "invoice", invoice: invoiceNumber },
@@ -219,13 +219,13 @@ export async function emailQuote({ to, clientName, quoteNumber, total, validUnti
 export async function emailMemberInvite({ to, inviteeName, inviterName, role, magicLink }) {
   const body = render(`
     <p>Hi {inviteeName},</p>
-    <p>{inviterName} has invited you to join Gateway of Diamonds as <strong>{role}</strong>.</p>
+    <p>{inviterName} has invited you to join Blueice Gems as <strong>{role}</strong>.</p>
     <p><a href="{magicLink}" style="display:inline-block;padding:12px 22px;background:#1e2a5e;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Accept invitation</a></p>
     <p style="color:#5a647a;font-size:12px;">This link expires in 24 hours.</p>
   `, { inviteeName, inviterName, role, magicLink });
   return sendEmail({
     to,
-    subject: `You're invited to Gateway of Diamonds`,
+    subject: `You're invited to Blueice Gems`,
     html: render(BASE, { body }),
     tags: { type: "invite" },
   });

@@ -211,7 +211,15 @@ create policy boards_internal_read on public.boards for select
 
 drop policy if exists boards_client_read on public.boards;
 create policy boards_client_read on public.boards for select
-  using (public.is_client_user() and client_id = public.my_client_id());
+  using (
+    public.is_client_user()
+    and exists (
+      select 1
+      from public.cards c
+      where c.board_id = boards.id
+        and c.client_id = public.my_client_id()
+    )
+  );
 
 drop policy if exists boards_member_write on public.boards;
 create policy boards_member_write on public.boards for all

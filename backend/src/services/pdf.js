@@ -11,12 +11,12 @@ const LETTERHEAD = {
   phone: "646 284 1191",
   email: "gatewayofdiamonds@gmail.com",
   bankName: "Bank of America",
-  accountName: "GATEWAY OF DIAMONDS LLC",
+  accountName: "BLUEICE GEMS",
   accountNumber: "483115310451",
   zelle: "gatewayofdiamonds@gmail.com",
   achRouting: "021000322",
   wireRouting: "026009593",
-  terms: "All sales are final (no returns/exchanges except for manufacturing defects). Goods are conflict-free regarding Russia (EU 833/2014 compliant), explicitly disclosed as laboratory-grown diamonds, and remain property of Gateway of Diamonds LLC until paid in full. Late payments incur a 2.5% monthly interest charge.",
+  terms: "All sales are final (no returns/exchanges except for manufacturing defects). Goods are conflict-free regarding Russia (EU 833/2014 compliant), explicitly disclosed as laboratory-grown diamonds, and remain property of Blueice Gems LLC until paid in full. Late payments incur a 2.5% monthly interest charge.",
 };
 
 function filled(value, fallback) {
@@ -167,13 +167,13 @@ function invoiceLines(inv) {
  */
 function billName(value) {
   const text = String(value || "").trim();
-  if (!text || /^aurum(\s+erp)?$/i.test(text)) return "Gateway of Diamonds";
+  if (!text || /^(aurum(\s+erp)?|gateway of diamonds)$/i.test(text)) return "Blueice Gems";
   return text;
 }
 
 export function renderInvoicePdf(inv, company = {}) {
   const name = billName(company.name);
-  const legalName = /^gateway of diamonds$/i.test(name) ? "GATEWAY OF DIAMONDS LLC" : name.toUpperCase();
+  const legalName = /^blueice gems$/i.test(name) ? "BLUEICE GEMS LLC" : name.toUpperCase();
   if (/^aurum(\s+erp)?$/i.test(String(company.accountName || "").trim())) {
     company = { ...company, accountName: "" };
   }
@@ -252,7 +252,7 @@ export function renderInvoicePdf(inv, company = {}) {
       pageImages.push({ name: "Logo", jpeg: logoJpeg, w: logoInfo.w, h: logoInfo.h });
       cmds.push(`q ${drawW.toFixed(2)} 0 0 ${drawH.toFixed(2)} 48 ${bottom.toFixed(2)} cm /Logo Do Q`);
       leftY = bottom - 14;
-      text(9, 62, leftY, "Gateway of Diamonds", "F1", "0.09 0.36 0.34");
+      text(9, 62, leftY, "Blueice Gems", "F1", "0.09 0.36 0.34");
       leftY -= 20;
     }
     text(11, 48, leftY, legalName, "F2");
