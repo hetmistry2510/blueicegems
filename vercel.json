@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm install --prefix backend",
-  "buildCommand": "echo ok",
+  "buildCommand": "node scripts/prepare-vercel.mjs",
+  "outputDirectory": "public",
   "rewrites": [
     { "source": "/health", "destination": "/api/health" },
     { "source": "/uploads/:path*", "destination": "/api/uploads/:path*" }

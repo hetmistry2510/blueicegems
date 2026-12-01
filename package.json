@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "copy:www": "node scripts/copy-www.mjs",
+    "build": "node scripts/prepare-vercel.mjs",
     "cap:sync": "node scripts/copy-www.mjs && cap sync android",
     "cap:sync:ios": "node scripts/copy-www.mjs && cap sync ios && node scripts/fix-ios-package-paths.mjs",
     "apk:debug": "node scripts/copy-www.mjs && cap sync android && cd android && gradlew.bat assembleDebug"
