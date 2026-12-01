@@ -1,63 +1,25 @@
 // =============================================================
-// DigitalOcean Spaces - S3-compatible object storage
-// Used for: catalog images, card cover art, attachments, voice notes, invoice PDFs
+// Supabase Storage - file uploads for catalog, cards, voice, PDFs
+// (Replaces DigitalOcean Spaces. Same helpers so routes stay unchanged.)
 // =============================================================
-import {
-  S3Client,
-  PutObjectCommand,
-  GetObjectCommand,
-  DeleteObjectCommand,
-  HeadObjectCommand,
-} from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { NodeHttpHandler } from "@smithy/node-http-handler";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import config from "./config.js";
+import { serviceClient } from "./supabase.js";
 
-// S3 client pointed at DO Spaces. forcePathStyle stays false because
-// Spaces uses virtual-hosted-style URLs (bucket.endpoint), like AWS S3.
-// No timeouts here used to leave a dead or slow Spaces host sitting on
-// the OS TCP timeout (about two minutes on Windows) before the photo
-// could be saved. Fail that connection in a few seconds instead.
-export const spaces = new S3Client({
-  region: config.spaces.region,
-  endpoint: config.spaces.endpoint,
-  credentials: {
-    accessKeyId: config.spaces.accessKey,
-    secretAccessKey: config.spaces.secretKey,
-  },
-  forcePathStyle: false,
-  maxAttempts: 2,
-  requestHandler: new NodeHttpHandler({
-    connectionTimeout: 2500,
-    requestTimeout: 12000,
-    throwOnRequestTimeout: true,
-  }),
-});
+const bucket = () => config.storage.bucket;
 
-// Mime-types we allow. Reject anything else.
 const ALLOWED_MIME = new Set([
-  // Images
   "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif",
-  // Documents
   "application/pdf",
-  // CAD / 3D
-  "application/octet-stream", // .stl, .obj, etc. - also covers many CAD exports
+  "application/octet-stream",
   "model/stl",
-  // Audio (voice notes)
   "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/webm", "audio/m4a", "audio/x-m4a",
-  // Office / spreadsheets (Excel, Word) for invoices/exports
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 ]);
 
-/**
- * Generate a unique object key for a file.
- * Layout: {ownerType}/{ownerId}/{yyyy}/{mm}/{uuid}{ext}
- * e.g.  card/DES-101/2026/05/4a8c.../voice-note.m4a
- */
 export function buildObjectKey({ ownerType, ownerId, filename }) {
   const now = new Date();
   const yyyy = now.getUTCFullYear();
@@ -70,68 +32,54 @@ export function buildObjectKey({ ownerType, ownerId, filename }) {
   return `${ownerType}/${ownerId}/${yyyy}/${mm}/${id}-${safeName}${ext}`;
 }
 
-/**
- * Upload a buffer/stream to DO Spaces.
- *
- * @param {object} opts
- * @param {string} opts.key       Object key (use buildObjectKey)
- * @param {Buffer|Uint8Array|ReadableStream} opts.body
- * @param {string} opts.contentType
- * @param {"public-read"|"private"} [opts.acl="private"]  Public files use CDN URL, private use signed URLs.
- * @param {object} [opts.metadata] Optional user-defined metadata
- */
-// After Spaces fails to connect, don't make every later photo pay that
-// wait again. Local dev falls back to disk; this only skips the dead host.
-let spacesUnusableUntil = 0;
+let storageUnusableUntil = 0;
 
-export async function uploadObject({ key, body, contentType, acl = "private", metadata }) {
+export async function uploadObject({ key, body, contentType, acl = "private" }) {
   if (!ALLOWED_MIME.has(contentType)) {
     const e = new Error(`File type not allowed: ${contentType}`);
     e.statusCode = 415;
     e.code = "unsupported_media_type";
     throw e;
   }
-  if (!config.isProd && Date.now() < spacesUnusableUntil) {
-    const e = new Error("Spaces skipped after a recent timeout");
+  if (!config.isProd && Date.now() < storageUnusableUntil) {
+    const e = new Error("Storage skipped after a recent failure");
     e.code = "spaces_unavailable";
     throw e;
   }
-  try {
-    await spaces.send(new PutObjectCommand({
-      Bucket: config.spaces.bucket,
-      Key: key,
-      Body: body,
-      ContentType: contentType,
-      ACL: acl,
-      Metadata: metadata,
-      // Cache hint for images served via CDN
-      CacheControl: acl === "public-read" ? "public, max-age=2592000, immutable" : "private, max-age=0",
-    }));
-  } catch (err) {
-    const detail = `${err?.name || ""} ${err?.code || ""} ${err?.message || ""}`;
-    if (!config.isProd && /timeout|aborted|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|spaces_unavailable/i.test(detail)) {
-      spacesUnusableUntil = Date.now() + 10 * 60 * 1000;
+
+  const payload = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const { error } = await serviceClient.storage.from(bucket()).upload(key, payload, {
+    contentType,
+    upsert: true,
+    cacheControl: acl === "public-read" ? "2592000" : "0",
+  });
+
+  if (error) {
+    const detail = `${error.message || ""} ${error.name || ""}`;
+    if (!config.isProd && /timeout|fetch failed|ECONN|ENOTFOUND|Bucket not found|not found/i.test(detail)) {
+      storageUnusableUntil = Date.now() + 10 * 60 * 1000;
     }
+    const err = new Error(error.message || "Storage upload failed");
+    err.code = error.name || "storage_error";
     throw err;
   }
+
   return {
-    bucket: config.spaces.bucket,
+    bucket: bucket(),
     key,
     acl,
     publicUrl: acl === "public-read" ? publicUrlFor(key) : null,
   };
 }
 
-/** Build the CDN URL for a public object. */
+/** Public object URL (works when the Supabase bucket is public). */
 export function publicUrlFor(key) {
-  if (config.spaces.cdnUrl) return `${config.spaces.cdnUrl}/${key}`;
-  const host = config.spaces.endpoint.replace(/^https?:\/\//, "");
-  return `https://${config.spaces.bucket}.${host}/${key}`;
+  const { data } = serviceClient.storage.from(bucket()).getPublicUrl(key);
+  return data?.publicUrl || null;
 }
 
 const LOCAL_KEY_PREFIX = "local:";
 
-/** Object key for a file kept on this server when Spaces is unavailable. */
 export function localObjectKey(relativePath) {
   return LOCAL_KEY_PREFIX + String(relativePath || "").replace(/^\/+/, "");
 }
@@ -140,7 +88,6 @@ export function isLocalObjectKey(key) {
   return typeof key === "string" && key.startsWith(LOCAL_KEY_PREFIX);
 }
 
-/** Bytes for a stored object. Local uploads are read from disk; Spaces objects are read with our own key. */
 export async function readObjectBuffer(key) {
   if (!key) return null;
   if (isLocalObjectKey(key)) {
@@ -155,12 +102,12 @@ export async function readObjectBuffer(key) {
       return null;
     }
   }
-  const res = await spaces.send(new GetObjectCommand({ Bucket: config.spaces.bucket, Key: key }));
-  const bytes = await res.Body.transformToByteArray();
+  const { data, error } = await serviceClient.storage.from(bucket()).download(key);
+  if (error || !data) return null;
+  const bytes = await data.arrayBuffer();
   return Buffer.from(bytes);
 }
 
-/** Absolute URL for a locally stored file. Null when the key lives in Spaces. */
 export function localFileUrl(key, origin) {
   if (!isLocalObjectKey(key)) return null;
   const rel = key.slice(LOCAL_KEY_PREFIX.length).replace(/^\/+/, "");
@@ -168,51 +115,51 @@ export function localFileUrl(key, origin) {
   return `${base}/uploads/${rel}`;
 }
 
-// Cache signed URLs in memory so repeated requests don't regenerate HMAC signatures
 const SIGNED_URL_CACHE = new Map();
 
-/** Get a time-limited signed URL for downloading a private object (defaults to 24h validity). */
 export async function getSignedDownloadUrl(key, { expiresInSeconds = 86400 } = {}) {
   const now = Date.now();
   const cached = SIGNED_URL_CACHE.get(key);
   if (cached && cached.expiresAt > now + 3600000) {
     return cached.url;
   }
-  const cmd = new GetObjectCommand({ Bucket: config.spaces.bucket, Key: key });
-  const url = await getSignedUrl(spaces, cmd, { expiresIn: expiresInSeconds });
+  const { data, error } = await serviceClient.storage
+    .from(bucket())
+    .createSignedUrl(key, expiresInSeconds);
+  if (error) throw error;
+  const url = data.signedUrl;
   SIGNED_URL_CACHE.set(key, { url, expiresAt: now + expiresInSeconds * 1000 });
   return url;
 }
 
-/** Get a time-limited signed URL for direct browser uploads (bypasses backend). */
 export async function getSignedUploadUrl({ key, contentType, expiresInSeconds = 600 }) {
   if (!ALLOWED_MIME.has(contentType)) {
     const e = new Error(`File type not allowed: ${contentType}`);
     e.statusCode = 415;
     throw e;
   }
-  const cmd = new PutObjectCommand({
-    Bucket: config.spaces.bucket,
-    Key: key,
-    ContentType: contentType,
-    ACL: "private",
-  });
-  return getSignedUrl(spaces, cmd, { expiresIn: expiresInSeconds });
+  const { data, error } = await serviceClient.storage
+    .from(bucket())
+    .createSignedUploadUrl(key);
+  if (error) throw error;
+  return data.signedUrl;
 }
 
 export async function deleteObject(key) {
-  await spaces.send(new DeleteObjectCommand({
-    Bucket: config.spaces.bucket,
-    Key: key,
-  }));
+  const { error } = await serviceClient.storage.from(bucket()).remove([key]);
+  if (error) throw error;
 }
 
 export async function objectExists(key) {
-  try {
-    await spaces.send(new HeadObjectCommand({ Bucket: config.spaces.bucket, Key: key }));
-    return true;
-  } catch (err) {
-    if (err?.$metadata?.httpStatusCode === 404) return false;
-    throw err;
-  }
+  const dir = key.includes("/") ? key.slice(0, key.lastIndexOf("/")) : "";
+  const name = key.includes("/") ? key.slice(key.lastIndexOf("/") + 1) : key;
+  const { data, error } = await serviceClient.storage.from(bucket()).list(dir, {
+    search: name,
+    limit: 100,
+  });
+  if (error) throw error;
+  return (data || []).some((f) => f.name === name);
 }
+
+// Kept for older imports that expected an S3 client export.
+export const spaces = null;

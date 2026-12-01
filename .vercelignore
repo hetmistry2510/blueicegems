@@ -1,0 +1,15 @@
+android
+ios
+www
+dist
+uploads
+backend/uploads
+backend/node_modules
+node_modules
+.git
+*.apk
+bash.exe.stackdump
+docs
+agent-transcripts
+.cursor
+**/*.stackdump

@@ -1,6 +1,6 @@
 // =============================================================
 // File routes: upload, signed URLs, delete
-// All file content goes to DO Spaces; metadata goes to Supabase.
+// File bytes → Supabase Storage; metadata → Supabase `files` table.
 // =============================================================
 import { z } from "zod";
 import fs from "fs";
@@ -28,7 +28,7 @@ export default async function filesRoutes(fastify) {
    *   - ownerId:   target entity id
    *   - visibility: "public" | "private"  (catalog images = public, design files = private)
    *
-   * Stores binary in DO Spaces, metadata in Supabase `files` table,
+   * Stores binary in Supabase Storage, metadata in `files` table,
    * returns the file id + URL (or signed URL if private).
    */
   fastify.post("/upload", async (req, reply) => {
@@ -88,9 +88,8 @@ export default async function filesRoutes(fastify) {
     const key = buildObjectKey({ ownerType, ownerId, filename: filePart.filename });
     const acl = visibility === "public" ? "public-read" : "private";
 
-    // Try uploading to Spaces; if the configured bucket doesn't exist
-    // (common in local dev), fall back to storing the file locally under
-    // ./uploads/<ownerType>/<ownerId>/ and return a local URL.
+    // Try Supabase Storage; if the bucket is missing (common in local
+    // dev), fall back to ./uploads/<ownerType>/<ownerId>/.
     let storedKey = null;
     let url = null;
     try {
@@ -137,12 +136,11 @@ export default async function filesRoutes(fastify) {
         url,
       };
     } catch (uploadErr) {
-      // Spaces is optional in local dev. Persist the bytes on disk AND a files
-      // row, or the photo only exists in the browser that just uploaded it.
+      // Storage is optional in local dev. Persist bytes on disk AND a files row.
       const msg = String(uploadErr?.message || uploadErr);
       const code = String(uploadErr?.code || "");
       const isDbError = /^(23|22|PGRST)/.test(code);
-      const bucketMissing = msg.includes("The specified bucket does not exist") || msg.includes("NoSuchBucket");
+      const bucketMissing = /bucket does not exist|NoSuchBucket|Bucket not found|not found/i.test(msg);
       if (!isDbError && (bucketMissing || config.env !== "production")) {
         const uploadsRoot = path.join(process.cwd(), "uploads");
         const ownerDir = path.join(uploadsRoot, ownerType || "unknown", String(ownerId || "_"));
@@ -193,8 +191,8 @@ export default async function filesRoutes(fastify) {
 
   /**
    * POST /api/files/presign
-   * Get a presigned PUT URL so the browser uploads DIRECTLY to DO Spaces
-   * (bypasses our server - best for large files like CAD/voice notes).
+   * Get a signed upload URL so the browser uploads DIRECTLY to Supabase
+   * Storage (bypasses our server — best for large CAD/voice files).
    *
    * After the browser uploads, it must call POST /api/files/confirm to
    * persist the metadata row.

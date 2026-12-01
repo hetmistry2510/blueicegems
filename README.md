@@ -2,29 +2,26 @@
 
 A jewelry-industry ERP: Trello-style boards, a custom design pipeline, voice-driven client orders, dynamic role permissions, finance + GST workflow, and a mobile-first client portal.
 
-The whole stack runs in Docker — one command starts it. Production hosting on DigitalOcean is covered step by step in [DEPLOY.md](DEPLOY.md).
+Local Docker: `docker compose up -d --build`. **Production: deploy on Vercel** — see [DEPLOY.md](DEPLOY.md).
 
 ## Architecture
 
 ```
-            ┌────────────────────────────── docker compose ──────────────────────────────┐
- Browser ─► │  web  (nginx:alpine, port 80 → host WEB_PORT)                               │
-            │    ├─ /            static frontend (index.html, css/, js/, images/)         │
-            │    └─ /api /health /uploads ───► api (Node 22 + Fastify, port 8080)         │
-            └──────────────────────────────────────────────┬──────────────────────────────┘
-                                                           │
-                                  Supabase (Postgres + Auth + RLS)  ·  DO Spaces (files)  ·  Resend (email)
+ Browser ─► Vercel (static UI + serverless Fastify /api)
+               ├─ Supabase  Postgres + Auth + Storage (files)
+               └─ Resend    email
+
+ Local Docker (optional):
+ Browser ─► nginx web ─► api (Fastify :8080) ─► same Supabase + Resend
 ```
 
-| Service | Image / Tech | Purpose |
+| Service | Tech | Purpose |
 |---|---|---|
-| `web` | nginx 1.27 (alpine) | Serves the frontend, reverse-proxies `/api`, `/health`, `/uploads` to `api` |
-| `api` | Node 22 (alpine) + Fastify 4 | REST API, auth, permissions, business logic |
-| Database + Auth | Supabase (hosted) | Postgres with Row-Level Security; email/password login |
-| File storage | DigitalOcean Spaces (hosted) | S3-compatible; images, CAD files, voice notes, PDFs |
-| Email | Resend (hosted) | Invoices, receipts, invitations |
-
-There is no database container — all data lives in Supabase and Spaces. The two containers are stateless apart from the `uploads` volume (a local fallback used only if the Spaces bucket does not exist).
+| Frontend | Static HTML/JS on Vercel (or nginx in Docker) | UI |
+| API | Fastify on Vercel serverless (or Docker) | REST, auth, business logic |
+| Database + Auth | Supabase | Postgres + RLS + login |
+| File storage | Supabase Storage (`aurum-files` bucket) | Images, CAD, voice, PDFs |
+| Email | Resend | Invoices, receipts, invitations |
 
 ## Repo layout
 
@@ -43,7 +40,9 @@ ERPAI/
 │   ├── seed-users.js                Creates test logins (demo only)
 │   ├── load-demo.js                 Loads demo clients/boards/cards (demo only)
 │   └── README.md                    API reference
-├── DEPLOY.md                        DigitalOcean production deployment guide
+├── DEPLOY.md                        Vercel production deployment guide
+├── api/[[...path]].js               Vercel serverless Fastify wrapper
+├── vercel.json                      Vercel routes + cron
 └── AURUM_ERP_MASTER_SPEC.md         Full product specification
 ```
 
@@ -51,10 +50,10 @@ ERPAI/
 
 - [Docker](https://docs.docker.com/get-docker/) 24+ with Compose v2 (`docker compose version`)
 - A [Supabase](https://supabase.com) project
-- A [DigitalOcean Space](https://www.digitalocean.com/products/spaces) and a Spaces access key
 - A [Resend](https://resend.com) API key
+- Supabase Storage bucket `aurum-files` (run `backend/db/storage.sql`)
 
-The API refuses to start unless the Supabase, Spaces and Resend variables are all set, so you need all three even for local work.
+The API needs Supabase + Resend env vars (see `.env.example`).
 
 ## Quick start (Docker)
 
@@ -133,12 +132,10 @@ All settings live in `.env` in the project folder (never commit it). When runnin
 | `SUPABASE_URL` | yes | Project URL |
 | `SUPABASE_ANON_KEY` | yes | Public key; sent to the browser via `/api/public-config` |
 | `SUPABASE_SERVICE_KEY` | yes | Service-role key; bypasses RLS. Backend only |
-| `DO_SPACES_ENDPOINT` | yes | e.g. `https://blr1.digitaloceanspaces.com` |
-| `DO_SPACES_REGION` | yes | e.g. `blr1` |
-| `DO_SPACES_BUCKET` | yes | Space name |
-| `DO_SPACES_ACCESS_KEY`, `DO_SPACES_SECRET_KEY` | yes | Spaces access key pair |
-| `DO_SPACES_CDN_URL` | – | CDN URL of the Space, used for public files |
-| `MAX_UPLOAD_BYTES` | – | Upload limit, default 26214400 (25 MB). nginx allows 30 MB |
+| `SUPABASE_STORAGE_BUCKET` | – | Storage bucket name (default `aurum-files`) |
+| `MAX_UPLOAD_BYTES` | – | Upload limit, default 26214400 (25 MB) |
+| `PUBLIC_APP_URL` | – | Public site URL (Vercel URL in production) |
+| `CRON_SECRET` | – | Protects `/api/cron/tick` on Vercel |
 | `RESEND_API_KEY` | yes | Resend key |
 | `EMAIL_FROM` | yes | e.g. `Aurum ERP <noreply@yourdomain.com>` |
 | `EMAIL_REPLY_TO` | – | Reply-to address |

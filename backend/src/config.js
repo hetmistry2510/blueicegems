@@ -12,6 +12,11 @@ dotenv.config({ path: path.join(srcDir, "../../.env") });
 function required(name) {
   const v = process.env[name];
   if (!v) {
+    // Vercel may import this file at build time before env is wired.
+    if (process.env.VERCEL) {
+      console.warn(`[config] Missing ${name} (ok during build)`);
+      return "";
+    }
     console.error(`[config] Missing required env var: ${name}`);
     process.exit(1);
   }
@@ -40,13 +45,15 @@ export const config = {
     serviceKey: required("SUPABASE_SERVICE_KEY"),
   },
 
+  // Supabase Storage bucket (create in dashboard — see backend/db/storage.sql)
+  storage: {
+    bucket: optional("SUPABASE_STORAGE_BUCKET", "aurum-files"),
+    maxUploadBytes: parseInt(optional("MAX_UPLOAD_BYTES", "26214400"), 10),
+  },
+
+  // Back-compat alias used by older code paths
   spaces: {
-    endpoint: required("DO_SPACES_ENDPOINT"),
-    region: required("DO_SPACES_REGION"),
-    bucket: required("DO_SPACES_BUCKET"),
-    accessKey: required("DO_SPACES_ACCESS_KEY"),
-    secretKey: required("DO_SPACES_SECRET_KEY"),
-    cdnUrl: optional("DO_SPACES_CDN_URL", ""),
+    get bucket() { return optional("SUPABASE_STORAGE_BUCKET", "aurum-files"); },
     maxUploadBytes: parseInt(optional("MAX_UPLOAD_BYTES", "26214400"), 10),
   },
 
@@ -64,7 +71,6 @@ export const config = {
     webhookSecret: optional("RAZORPAY_WEBHOOK_SECRET", "").trim(),
   },
 
-  // Firebase service account JSON (raw or base64) for phone push. Empty = in-app only.
   fcm: {
     serviceAccount: optional("FCM_SERVICE_ACCOUNT", "").trim(),
   },
@@ -78,7 +84,6 @@ export const config = {
     model: optional("OPENAI_MODEL", "gpt-4o-mini").trim(),
   },
 
-  // Google AI Studio key. Used for translation before OpenAI when both are set.
   gemini: {
     apiKey: optional("GEMINI_API_KEY", "").trim(),
     model: optional("GEMINI_MODEL", "gemini-flash-latest").trim(),
