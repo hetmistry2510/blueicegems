@@ -75,6 +75,6 @@ Or keep using Docker Compose for local full stack (`docker compose up -d --build
 
 ## 5. Notes
 
-- Cron hits `/api/cron/tick` hourly (Vercel Hobby is limited; Pro allows the schedule in `vercel.json`).
+- Cron hits `/api/cron/tick` once daily at 06:00 UTC (Hobby limit). Pro can run more often.
 - Large uploads go through the serverless function (limit ~4.5 MB on Hobby; higher on Pro). Prefer the `/api/files/presign` direct-to-Storage flow for big CAD/voice files.
 - Docker / DigitalOcean guides are obsolete for production; this file is the production path.
