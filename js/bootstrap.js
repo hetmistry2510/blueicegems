@@ -63,6 +63,11 @@
       } else {
         showBanner("❌ Database not ready (" + msg + ") - using prototype data. Run backend/db/schema.sql in Supabase.", "error");
       }
+      if (typeof CoverCache !== "undefined" && CoverCache.rehydrateAll) {
+        CoverCache.rehydrateAll().then(() => {
+          if (typeof AppState !== "undefined" && AppState.render) AppState.render();
+        }).catch(() => {});
+      }
       return;
     }
 
@@ -102,6 +107,9 @@
     mapPricingTiers(snap);
     mapCatalog(snap);
     mapBoards(snap);
+    // Expand Designer Board to the full design pipeline (10 stages) even
+    // when the live DB still has the short 4-column seed.
+    if (typeof _ensureDesignerBoardExists === "function") _ensureDesignerBoardExists();
     // boards.client_id is now a real column returned by the backend (see
     // migration 0002) and mapBoards() reads it directly. This rehydrate
     // call stays only as a safety net for any board linked before the
@@ -113,7 +121,6 @@
     // This rehydrate call stays only as a safety net for any decision made
     // before the migration ran - no-ops harmlessly otherwise.
     if (typeof rehydrateClientOrderDecisions === "function") rehydrateClientOrderDecisions();
-    if (typeof rehydrateClientCardMedia === "function") rehydrateClientCardMedia();
     // Backend may not persist/return voice_note_url on every card yet - re-apply
     // whatever was uploaded locally so a client's voice instructions survive a
     // live-data refresh (same pattern as subUsers/tasks/boardLinks/orderDecisions above).
@@ -125,6 +132,16 @@
     // Designer Board on every refresh.
     if (typeof rehydrateDesignerBoardLinks === "function") rehydrateDesignerBoardLinks();
     if (typeof rehydrateProductionHandoffs === "function") rehydrateProductionHandoffs();
+    // Restore each card to the column where the user left it (by name + id).
+    if (typeof rehydrateCardPlacements === "function") rehydrateCardPlacements();
+    // Apply cached cover/voice URLs AFTER -DES/-PROD mirrors exist. Running
+    // this earlier left Production Floor covers blank after every refresh.
+    if (typeof rehydrateClientCardMedia === "function") rehydrateClientCardMedia();
+    // IndexedDB cover backup — survives refresh even when the card is not
+    // in Supabase yet (local -PROD copies / failed cover_file_id link).
+    if (typeof CoverCache !== "undefined" && CoverCache.rehydrateAll) {
+      try { await CoverCache.rehydrateAll(); } catch (e) { console.warn("[bootstrap] cover cache", e); }
+    }
     // Prune stale card-media entries only now, after both the client's own
     // card AND the reconstructed Designer Board copy exist in DATA.cards -
     // pruning any earlier (e.g. inside rehydrateClientCardMedia) deletes the
@@ -737,6 +754,19 @@
       if (!jwt) return;
       hydrate();
     }, 100);
+    // Restore covers + column placements after local -PROD mirrors rebuild.
+    setTimeout(() => {
+      if (typeof rehydrateCardPlacements === "function") {
+        try { rehydrateCardPlacements(); } catch (e) {}
+      }
+      if (typeof CoverCache === "undefined" || !CoverCache.rehydrateAll) {
+        if (typeof AppState !== "undefined" && AppState.render) AppState.render();
+        return;
+      }
+      CoverCache.rehydrateAll().then(() => {
+        if (typeof AppState !== "undefined" && AppState.render) AppState.render();
+      }).catch(() => {});
+    }, 800);
   }
   if (document.readyState === "loading") {
     window.addEventListener("DOMContentLoaded", schedule);

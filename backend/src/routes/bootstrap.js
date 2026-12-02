@@ -12,6 +12,7 @@ import { clientIdForUser } from "../helpers.js";
 import { syncClientProductBoards } from "../services/product-steps.js";
 import { applyCardSpecs } from "../services/card-specs.js";
 import { getSignedDownloadUrl, publicUrlFor, localFileUrl } from "../spaces.js";
+import { ensureSystemBoards } from "../services/system-boards.js";
 
 export default async function bootstrapRoutes(fastify) {
   fastify.get("/", async (req, reply) => {
@@ -19,6 +20,10 @@ export default async function bootstrapRoutes(fastify) {
     // response is REDACTED based on their role (see below).
     // In development the dev-bypass user (owner) gets everything.
     const user = config.isProd ? req.requireAuth() : (req.user || { roleId: "owner", permissions: [] });
+    // Demo board ids (b1/b2) cannot store covers. Create real shared boards first.
+    if (user.roleId === "owner" || user.isDev) {
+      await ensureSystemBoards(req.log, user.id || null);
+    }
     const isOwner = user.roleId === "owner" || !!user.isDev;
     const isClient = user.roleId === "client";
     const perms = new Set(user.permissions || []);

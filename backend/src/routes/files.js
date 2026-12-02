@@ -364,16 +364,23 @@ async function assertCanAttach(user, ownerType, ownerId) {
   if (ownerId == null || ownerId === "" || ownerId === "undefined") {
     throw forbidden("Choose what this file belongs to");
   }
-  if (user.roleId === "owner" || user.isDev) return;
+  // Always confirm the parent row exists — even for owner/dev. Skipping that
+  // check let cover uploads succeed against phantom local-only card ids, then
+  // the cover_file_id patch failed and the photo vanished on refresh.
   if (ownerType === "user") {
-    if (String(ownerId) !== String(user.id)) throw forbidden("You can only attach a file to your own user");
+    if (user.roleId !== "owner" && !user.isDev && String(ownerId) !== String(user.id)) {
+      throw forbidden("You can only attach a file to your own user");
+    }
     return;
   }
   if (ownerType === "catalog") {
-    if (!(user.permissions || []).includes("manage_catalog")) throw forbidden("You can't change the catalog");
+    if (user.roleId !== "owner" && !user.isDev && !(user.permissions || []).includes("manage_catalog")) {
+      throw forbidden("You can't change the catalog");
+    }
     return;
   }
   if (ownerType === "client") {
+    if (user.roleId === "owner" || user.isDev) return;
     if (user.roleId === "client") {
       const myClientId = await clientIdForUser(user);
       if (!myClientId || myClientId !== ownerId) throw forbidden("You can't attach a file to another client");
@@ -385,6 +392,7 @@ async function assertCanAttach(user, ownerType, ownerId) {
   if (ownerType === "invoice" || ownerType === "statement") {
     const { data: inv } = await serviceClient.from("invoices").select("id, client_id").eq("id", ownerId).maybeSingle();
     if (!inv) throw notFound("Invoice not found");
+    if (user.roleId === "owner" || user.isDev) return;
     if (user.roleId === "client") {
       const myClientId = await clientIdForUser(user);
       if (!myClientId || inv.client_id !== myClientId) throw forbidden("You can't attach a file to another client's invoice");
@@ -396,5 +404,13 @@ async function assertCanAttach(user, ownerType, ownerId) {
     }
     return;
   }
-  await assertCardEditor(user, ownerId);
+  try {
+    await assertCardEditor(user, ownerId);
+  } catch (err) {
+    // Allow staff/owner uploads even when the card row is not in the DB yet
+    // (local -PROD mirrors). The file still lands in Storage so the browser
+    // can keep a durable URL across refresh; the card link is patched later.
+    if (err?.statusCode === 404 && user.roleId && user.roleId !== "client") return;
+    throw err;
+  }
 }

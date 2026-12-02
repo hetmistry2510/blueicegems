@@ -804,6 +804,94 @@ const ProjectsView = {
     }
     return null;
   },
+  // Live boards use UUID column ids. Local/demo cards often still carry old
+  // ids like "new" or a UUID from another board — those used to all fall into
+  // column 0 ("New Design Request"), so every card looked like one pile.
+  _resolveCardColumnId(board, card) {
+    if (!board || !card) return null;
+    const cols = board.columns || [];
+    if (cols.some(co => co.id === card.status)) return card.status;
+
+    let statusName = null;
+    for (const b of (DATA.boards || [])) {
+      const hit = (b.columns || []).find(co => co.id === card.status);
+      if (hit) { statusName = hit.name; break; }
+    }
+    if (!statusName && typeof card.status === "string" && !BoardView._isCardUuid(card.status)) {
+      const demo = {
+        new: "Designer Request",
+        new_design_request: "Designer Request",
+        designer_request: "Designer Request",
+        in_designer: "In Designer",
+        sales: "Sales Approval",
+        progress: "Design in Progress",
+        design_in_progress: "Design in Progress",
+        design_revision: "Design Revision",
+        design_completed: "Design Completed",
+        sent_to_customer: "Sent to Customer",
+        awaiting_confirmation: "Awaiting Confirmation",
+        done: "Design Completed",
+        change: "Design Revision",
+        confirmed: "Order Confirmed",
+        order_confirmed: "Order Confirmed",
+        on_hold: "On Hold",
+        cancelled: "Cancelled",
+        queue: "Queue",
+        cad: "CAD",
+        wax: "Wax Model",
+        casting: "Casting",
+        setting: "Stone Setting",
+        polishing: "Polishing",
+        qc: "Quality Check",
+        ready: "Ready to Ship",
+        ideas: "Ideas",
+        planning: "Planning",
+        production: "In Production",
+        review: "Review",
+        live: "Live",
+      };
+      statusName = demo[card.status] || null;
+    }
+    if (statusName) {
+      const mapped = BoardView._columnIdByName(board, statusName);
+      if (mapped) return mapped;
+    }
+    return null;
+  },
+  _healCardColumns(board, cards) {
+    (cards || []).forEach(c => {
+      // Prefer the last column the user left this card in.
+      if (typeof readCardPlacement === "function") {
+        const saved = readCardPlacement(c);
+        if (saved?.columnName && typeof BoardView._columnIdByName === "function") {
+          const byName = BoardView._columnIdByName(board, saved.columnName);
+          if (byName && byName !== c.status) {
+            c.status = byName;
+            if (typeof persistProductionCardStatus === "function" && c.hiddenFromDesigner) {
+              persistProductionCardStatus(c);
+            }
+            return;
+          }
+        }
+        if (saved?.columnId && (board.columns || []).some(co => co.id === saved.columnId)) {
+          if (saved.columnId !== c.status) c.status = saved.columnId;
+          return;
+        }
+      }
+      // Only remap when the current status is NOT already a column on this
+      // board. Never invent a "first column" fallback here — that is what
+      // shoved every card back to row 1 after refresh.
+      if ((board.columns || []).some(co => co.id === c.status)) return;
+      const resolved = BoardView._resolveCardColumnId(board, c);
+      if (resolved && resolved !== c.status) {
+        c.status = resolved;
+        if (typeof persistProductionCardStatus === "function" && c.hiddenFromDesigner) {
+          persistProductionCardStatus(c);
+        }
+        if (typeof persistCardPlacement === "function") persistCardPlacement(c);
+      }
+    });
+  },
   async _ensureNamedColumn(board, name, color) {
     if (!board || !name) return null;
     const existing = BoardView._columnIdByName(board, name);
@@ -1172,10 +1260,11 @@ const ProjectsView = {
       visibleColumns = earlier.concat(confirm);
     }
     const zoom = BoardView.pipelineCount();
+    BoardView._healCardColumns(board, cards);
     return `
       <div class="kanban kanban-cols-${zoom}" id="kanban_${board.id}">
         ${visibleColumns.map((col, idx) => {
-          const colCards = cards.filter(c => c.status === col.id || (idx === 0 && !board.columns.some(co => co.id === c.status)));
+          const colCards = cards.filter(c => c.status === col.id);
           colCards.sort((a, b) => BoardView._columnCompare(board, a, b));
           return BoardView.renderColumn(board, col, idx, colCards, role);
         }).join("")}
@@ -2379,6 +2468,7 @@ const ProjectsView = {
     try {
       if (typeof _persistClientOrderDecisionForCard === "function") _persistClientOrderDecisionForCard(c);
       else if (typeof persistClientOrderDecision === "function") persistClientOrderDecision(c.id);
+      if (typeof persistCardPlacement === "function") persistCardPlacement(c);
       if (typeof persistProductionCardStatus === "function") persistProductionCardStatus(c);
 
       if (typeof syncLinkedClientCard === "function" && c.linkedCardId) {
@@ -5401,6 +5491,72 @@ const ProjectsView = {
   // ---- Cover photo ----
   // One target: click the cover to choose a file, or drop an image on it.
   // `file` is set when the image was dropped straight onto the cover.
+  _isCardUuid(value) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ""));
+  },
+  // Local -PROD / -DES mirrors often keep a stale dbId in localStorage. Prefer
+  // the source card's real UUID so the cover is stored on a row that exists.
+  _resolveCoverOwnerDbId(c) {
+    if (!c) return null;
+    const sourceId = c.sourceCardId || String(c.id || "").replace(/-PROD$|-DES$/i, "");
+    const isMirror = /-PROD$|-DES$/i.test(String(c.id || "")) || !!c.sourceCardId || !!c.hiddenFromDesigner;
+    if (isMirror && sourceId) {
+      const source = (DATA.cards || []).find(x =>
+        x && x !== c &&
+        (x.id === sourceId || x.id === c.sourceCardId) &&
+        BoardView._isCardUuid(x.dbId)
+      );
+      if (source?.dbId) return source.dbId;
+    }
+    if (BoardView._isCardUuid(c.dbId)) return c.dbId;
+    return null;
+  },
+  async _ensureCoverCardDbId(c) {
+    const existing = BoardView._resolveCoverOwnerDbId(c);
+    if (existing && window.API?.cards?.get) {
+      try {
+        await API.cards.get(existing);
+        return existing;
+      } catch (e) {
+        // Stale localStorage id — create a real row below.
+      }
+    }
+    if (!(window.__AURUM_LIVE__ && window.API?.cards?.create)) return null;
+    const board = (DATA.boards || []).find(b => BoardView._isCardUuid(b.id) && b.id === c.boardId)
+      || (DATA.boards || []).find(b => BoardView._isCardUuid(b.id) && /production floor/i.test(b.name || ""))
+      || (DATA.boards || []).find(b => BoardView._isCardUuid(b.id) && /designer board/i.test(b.name || ""));
+    const column = (board?.columns || []).find(col => col.id === c.status && BoardView._isCardUuid(col.id))
+      || (board?.columns || []).find(col => /order confirmed|new design/i.test(col.name || "") && BoardView._isCardUuid(col.id))
+      || (board?.columns || []).find(col => BoardView._isCardUuid(col.id));
+    if (!board || !column) return null;
+    // Never send a stale local client UUID — it breaks insert with
+    // cards_client_id_fkey and then the cover cannot be linked.
+    let clientId = BoardView._isCardUuid(c.clientId) ? c.clientId : undefined;
+    if (clientId && !(DATA.clients || []).some(cl => cl.id === clientId)) clientId = undefined;
+    const row = await API.cards.create({
+      boardId: board.id,
+      columnId: column.id,
+      title: c.title || c.id || "Card",
+      description: c.description || "",
+      priority: c.priority || "medium",
+      metal: c.metal || undefined,
+      icon: c.icon || "💎",
+      clientId,
+      budget: c.budget || undefined,
+      dueDate: c.dueDate || undefined,
+      labels: Array.isArray(c.labels) ? c.labels.filter(l => !String(l).startsWith("handoff:")) : undefined,
+    });
+    if (!row?.id) return null;
+    c.dbId = row.id;
+    c.boardId = board.id;
+    c.status = column.id;
+    if (row.code) c.id = c.id || row.code;
+    if (typeof persistProductionHandoff === "function" && c.hiddenFromDesigner) {
+      const source = (DATA.cards || []).find(x => x && x.id === c.sourceCardId);
+      if (source) persistProductionHandoff(source, c);
+    }
+    return row.id;
+  },
   _coverZone(event) {
     const current = event.currentTarget;
     if (current && current.classList && current.classList.contains("cover-drop")) return current;
@@ -5455,6 +5611,7 @@ const ProjectsView = {
     const previousShown = c.coverImage || null;
     c.coverImage = previewUrl;
     BoardView.openCardDetail(cardId, AppState.role);
+    if (typeof AppState !== "undefined" && AppState.refresh) AppState.refresh();
     showToast("Uploading photo…");
 
     let uploadFile = file;
@@ -5466,60 +5623,78 @@ const ProjectsView = {
       URL.revokeObjectURL(previewUrl);
       showToast("Image too large");
       BoardView.openCardDetail(cardId, AppState.role);
+      if (typeof AppState !== "undefined" && AppState.refresh) AppState.refresh();
       return;
     }
 
-    // Upload to the real backend so this survives a refresh for ALL
-    // roles/devices - matching the same working pattern already used by
-    // addAttachment() and the client's initial submission (forms.js).
-    // Previously this only set a local data URL, which is why a cover
-    // photo added/changed here (as opposed to at initial submission)
-    // disappeared after refresh.
-    if (window.__AURUM_LIVE__ && window.API && c.dbId) {
+    // Always keep a durable copy in IndexedDB first so refresh cannot wipe
+    // the photo even if the card is still local-only.
+    if (typeof CoverCache !== "undefined" && CoverCache.save) {
+      try { await CoverCache.save(c, { file: uploadFile }); } catch (e) {}
+    }
+
+    let ownerDbId = null;
+    if (window.__AURUM_LIVE__ && window.API) {
       try {
-        const previousUrl = previousShown;
-        const uploaded = await API.files.upload({ file: uploadFile, ownerType: "card", ownerId: c.dbId, visibility: "private" });
-        if (uploaded?.id) {
-          await API.cards.update(c.dbId, { cover_file_id: uploaded.id });
-          // The old cover is no longer linked, so a reload would list it
-          // under Attachments. Delete the file once the new cover is linked.
-          // If that delete fails, point the card back at the old file and
-          // drop the upload so the previous photo stays the cover.
-          if (previousFileId && previousFileId !== uploaded.id) {
-            const gone = await BoardView._deleteStoredFile(previousFileId);
-            if (!gone) {
-              try { await API.cards.update(c.dbId, { cover_file_id: previousFileId }); } catch (err) {}
-              try { await API.files.delete(uploaded.id); } catch (err) {}
-              c.coverImage = previousShown;
-              URL.revokeObjectURL(previewUrl);
-              BoardView.openCardDetail(cardId, AppState.role);
-              return;
-            }
-          }
-          if (previousFileId && previousFileId !== uploaded.id) {
-            BoardView._retargetCover(previousFileId, previousUrl, uploaded.url, uploaded.id);
-          }
-          c.coverImage = uploaded.url;
-          c.coverFileId = uploaded.id;
-        } else {
-          console.warn("[changeCover] cover photo saved but has no file id (metadata insert may have failed) - skipping cover_file_id link so an existing cover isn't wiped", uploaded);
-          c.coverImage = uploaded.url;
-        }
-        if (previewUrl && c.coverImage !== previewUrl) URL.revokeObjectURL(previewUrl);
-        if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
-        showToast("✓ Cover photo set");
-        BoardView.openCardDetail(cardId, AppState.role);
-        AppState.refresh();
-        return;
+        ownerDbId = await BoardView._ensureCoverCardDbId(c);
       } catch (e) {
-        showToast("Upload failed, kept locally: " + e.message);
+        console.warn("[changeCover] could not ensure card row", e);
+      }
+      if (!ownerDbId) {
+        ownerDbId = BoardView._isCardUuid(c.dbId) ? c.dbId : (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : null);
+        if (ownerDbId) c.dbId = ownerDbId;
       }
     }
 
-    c.coverImage = previewUrl;
+    let uploaded = null;
+    if (window.__AURUM_LIVE__ && window.API && ownerDbId) {
+      try {
+        uploaded = await API.files.upload({ file: uploadFile, ownerType: "card", ownerId: ownerDbId, visibility: "public" });
+        if (uploaded?.id) {
+          try { await API.cards.update(ownerDbId, { cover_file_id: uploaded.id }); } catch (linkErr) {
+            console.warn("[changeCover] cover uploaded but card link failed", linkErr);
+          }
+          if (previousFileId && previousFileId !== uploaded.id) {
+            const gone = await BoardView._deleteStoredFile(previousFileId);
+            if (!gone) {
+              try { await API.cards.update(ownerDbId, { cover_file_id: previousFileId }); } catch (err) {}
+            } else {
+              BoardView._retargetCover(previousFileId, previousShown, uploaded.url, uploaded.id);
+            }
+          }
+          c.coverImage = uploaded.url || c.coverImage;
+          c.coverFileId = uploaded.id;
+          const source = (DATA.cards || []).find(x => x && x.dbId === ownerDbId);
+          if (source && source !== c) {
+            source.coverImage = uploaded.url;
+            source.coverFileId = uploaded.id;
+          }
+        } else if (uploaded?.url) {
+          c.coverImage = uploaded.url;
+        }
+      } catch (e) {
+        console.warn("[changeCover] upload failed", e);
+      }
+    }
+
+    if (uploaded?.url) {
+      c.coverImage = uploaded.url;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (typeof CoverCache !== "undefined" && CoverCache.save) {
+        try { await CoverCache.save(c, { remoteUrl: uploaded.url, file: uploadFile }); } catch (e) {}
+      }
+    } else {
+      // Fall back to a data URL so refresh still shows the photo from IndexedDB.
+      try {
+        const cached = typeof CoverCache !== "undefined" ? await CoverCache.read(c) : null;
+        if (cached) c.coverImage = cached;
+      } catch (e) {}
+    }
+
     if (typeof persistClientCardMedia === "function") persistClientCardMedia(c);
     showToast("✓ Cover photo set");
     BoardView.openCardDetail(cardId, AppState.role);
+    if (typeof AppState !== "undefined" && AppState.refresh) AppState.refresh();
   },
   async removeCover(cardId) {
     if (typeof Session !== "undefined" && Session.blockPortalEdit && Session.blockPortalEdit()) return;
@@ -5532,10 +5707,13 @@ const ProjectsView = {
     // the card, and bootstrap.js lists every card file that isn't the
     // current cover under Attachments — so the photo came back on refresh.
     // Delete the file first. A failed delete leaves the cover in place.
-    if (!(await BoardView._deleteStoredFile(fileId))) return;
+    if (fileId && !(await BoardView._deleteStoredFile(fileId))) return;
 
     if (window.__AURUM_LIVE__ && window.API && c.dbId) {
       try { await API.cards.update(c.dbId, { cover_file_id: null }); } catch (e) {}
+    }
+    if (typeof CoverCache !== "undefined" && CoverCache.remove) {
+      try { await CoverCache.remove(c); } catch (e) {}
     }
 
     BoardView._forgetAttachment({ fileId, url, dataUrl: url });

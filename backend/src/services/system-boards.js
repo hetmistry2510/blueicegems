@@ -1,0 +1,141 @@
+// Ensure the shared internal boards exist in Supabase.
+// Without these, the UI falls back to demo board ids (b1/b2) and cover
+// photos cannot be linked to a real card row — so they vanish on refresh.
+import { serviceClient } from "../supabase.js";
+
+export const DESIGNER_BOARD_COLUMNS = [
+  { name: "In Designer", color: "#64748b" },
+  { name: "Designer Request", color: "#6b7280" },
+  { name: "Design Revision", color: "#a855f7" },
+  { name: "Design in Progress", color: "#1a5fb4" },
+  { name: "Design Completed", color: "#117a4d" },
+  { name: "Sent to Customer", color: "#0ea5e9" },
+  { name: "Awaiting Confirmation", color: "#eab308" },
+  { name: "On Hold", color: "#b46b00" },
+  { name: "Cancelled", color: "#b3261e" },
+  { name: "Order Confirmed", color: "#16a34a" },
+];
+
+const SYSTEM_BOARDS = [
+  {
+    name: "Production Floor",
+    description: "Manufacturing tracking - CAD, wax, casting, polishing, QC",
+    icon: "🏭",
+    background: "amber",
+    color: "#b46b00",
+    columns: [
+      { name: "Order Confirmed", color: "#16a34a" },
+      { name: "Queue", color: "#6b7280" },
+      { name: "CAD", color: "#1a5fb4" },
+      { name: "Wax Model", color: "#a87a1e" },
+      { name: "Casting", color: "#b3261e" },
+      { name: "Stone Setting", color: "#6d28d9" },
+      { name: "Polishing", color: "#0f766e" },
+      { name: "Quality Check", color: "#1e2a5e" },
+      { name: "Ready to Ship", color: "#117a4d" },
+    ],
+  },
+  {
+    name: "Designer Board",
+    description: "Design studio pipeline from request through order confirm",
+    icon: "🎨",
+    background: "emerald",
+    color: "#117a4d",
+    columns: DESIGNER_BOARD_COLUMNS,
+  },
+];
+
+function norm(name) {
+  return String(name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+async function ensureBoard(def, createdBy) {
+  const { data: existing, error } = await serviceClient
+    .from("boards")
+    .select("id, name")
+    .eq("archived", false)
+    .ilike("name", def.name);
+  if (error) throw error;
+  let board = (existing || []).find(b => norm(b.name) === norm(def.name));
+  if (!board) {
+    const row = {
+      name: def.name,
+      description: def.description,
+      icon: def.icon,
+      background: def.background,
+      color: def.color,
+      visibility: "internal",
+      created_by: createdBy || null,
+    };
+    const inserted = await serviceClient.from("boards").insert(row).select("id, name").single();
+    if (inserted.error) throw inserted.error;
+    board = inserted.data;
+  }
+
+  const { data: columns, error: colErr } = await serviceClient
+    .from("board_columns")
+    .select("id, name, sort_order, color")
+    .eq("board_id", board.id);
+  if (colErr) throw colErr;
+
+  const byName = new Map((columns || []).map(c => [norm(c.name), c]));
+  // Alias old names onto the new designer pipeline so existing cards keep a home.
+  const aliases = {
+    "new design request": "designer request",
+    "in progress": "design in progress",
+    "changes requested": "design revision",
+  };
+
+  for (let i = 0; i < def.columns.length; i++) {
+    const wanted = def.columns[i];
+    const key = norm(wanted.name);
+    let col = byName.get(key);
+    if (!col) {
+      // Reuse an old column that maps to this stage.
+      for (const [from, to] of Object.entries(aliases)) {
+        if (to === key && byName.has(from)) {
+          col = byName.get(from);
+          await serviceClient.from("board_columns")
+            .update({ name: wanted.name, color: wanted.color, sort_order: i })
+            .eq("id", col.id);
+          byName.delete(from);
+          byName.set(key, { ...col, name: wanted.name, color: wanted.color, sort_order: i });
+          break;
+        }
+      }
+    }
+    if (!col) {
+      const inserted = await serviceClient.from("board_columns").insert({
+        board_id: board.id,
+        name: wanted.name,
+        color: wanted.color,
+        sort_order: i,
+      }).select("id, name, sort_order, color").single();
+      if (inserted.error) throw inserted.error;
+      byName.set(key, inserted.data);
+      continue;
+    }
+    if ((col.sort_order ?? -1) !== i || col.name !== wanted.name || col.color !== wanted.color) {
+      await serviceClient.from("board_columns")
+        .update({ name: wanted.name, color: wanted.color, sort_order: i })
+        .eq("id", col.id);
+      byName.set(key, { ...col, name: wanted.name, color: wanted.color, sort_order: i });
+    }
+  }
+  return board;
+}
+
+export async function ensureSystemBoards(log, createdBy = null) {
+  for (const def of SYSTEM_BOARDS) {
+    try {
+      const board = await ensureBoard(def, createdBy);
+      log?.info?.({ boardId: board.id, name: board.name }, "system board ready");
+    } catch (err) {
+      log?.warn?.({ err: err.message, name: def.name }, "system board ensure failed");
+    }
+  }
+}

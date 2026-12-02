@@ -422,6 +422,10 @@ export default async function cardsRoutes(fastify) {
     if (error?.code === "23503" && /created_by/i.test(`${error.message} ${error.details || ""}`)) {
       ({ data: card, error } = await insertCardRow(serviceClient, { ...row, code, created_by: null }));
     }
+    // Stale browser client ids (demo/local) are not in clients — drop and retry.
+    if (error?.code === "23503" && /client_id/i.test(`${error.message} ${error.details || ""}`)) {
+      ({ data: card, error } = await insertCardRow(serviceClient, { ...row, code, client_id: null }));
+    }
     if (error && isMissingColumn(error) && Object.prototype.hasOwnProperty.call(row, "approval_status")) {
       const withoutApproval = { ...row, code };
       delete withoutApproval.approval_status;

@@ -130,20 +130,16 @@ DATA.boards = [
     createdAt: "2025-02-01",
     members: [], // HOD + designers
     columns: [
-      { id: "new_design_request",   name: "🆕 New Design Request",   color: "#6b7280", wipLimit: null },
-      { id: "design_revision",      name: "🔄 Design Revision",      color: "#a855f7", wipLimit: null },
-      { id: "design_in_progress",   name: "🎨 Design in Progress",   color: "#1a5fb4", wipLimit: 6 },
-      { id: "design_completed",     name: "✔️ Design Completed",     color: "#117a4d", wipLimit: null },
-      { id: "sent_to_customer",     name: "📤 Sent to Customer",     color: "#b46b00", wipLimit: null },
-      { id: "awaiting_confirmation",name: "💳 Awaiting Confirmation",color: "#d97706", wipLimit: null },
-      { id: "order_confirmed",      name: "🎉 Order Confirmed",      color: "#16a34a", wipLimit: null },
-      { id: "production",           name: "🏭 Production",           color: "#a87a1e", wipLimit: null },
-      { id: "quality_check",        name: "🔍 Quality Check",        color: "#0f766e", wipLimit: null },
-      { id: "ready_to_ship",        name: "📦 Ready to Ship",        color: "#1a5fb4", wipLimit: null },
-      { id: "shipped",              name: "🚚 Shipped",              color: "#6d28d9", wipLimit: null },
-      { id: "delivered",            name: "✅ Delivered",            color: "#117a4d", wipLimit: null },
-      { id: "on_hold",              name: "⏸️ On Hold",              color: "#eab308", wipLimit: null },
-      { id: "cancelled",            name: "❌ Cancelled",            color: "#b3261e", wipLimit: null },
+      { id: "in_designer",           name: "In Designer",            color: "#64748b", wipLimit: null },
+      { id: "designer_request",      name: "Designer Request",       color: "#6b7280", wipLimit: null },
+      { id: "design_revision",       name: "Design Revision",        color: "#a855f7", wipLimit: null },
+      { id: "design_in_progress",    name: "Design in Progress",     color: "#1a5fb4", wipLimit: 6 },
+      { id: "design_completed",      name: "Design Completed",       color: "#117a4d", wipLimit: null },
+      { id: "sent_to_customer",      name: "Sent to Customer",       color: "#0ea5e9", wipLimit: null },
+      { id: "awaiting_confirmation", name: "Awaiting Confirmation",  color: "#eab308", wipLimit: null },
+      { id: "on_hold",               name: "On Hold",                color: "#b46b00", wipLimit: null },
+      { id: "cancelled",             name: "Cancelled",              color: "#b3261e", wipLimit: null },
+      { id: "order_confirmed",       name: "Order Confirmed",        color: "#16a34a", wipLimit: null },
     ],
   },
 ];
@@ -164,23 +160,58 @@ function _ensureDesignerBoardExists() {
     createdAt: "2025-02-01",
       members: [],
       columns: [
-        { id: "new_design_request",    name: "🆕 New Design Request",    color: "#6b7280", wipLimit: null },
-        { id: "design_revision",       name: "🔄 Design Revision",       color: "#a855f7", wipLimit: null },
-        { id: "design_in_progress",    name: "🎨 Design in Progress",    color: "#1a5fb4", wipLimit: 6 },
-        { id: "design_completed",      name: "✔️ Design Completed",      color: "#117a4d", wipLimit: null },
-        { id: "sent_to_customer",      name: "📤 Sent to Customer",      color: "#b46b00", wipLimit: null },
-        { id: "awaiting_confirmation", name: "💳 Awaiting Confirmation", color: "#d97706", wipLimit: null },
-        { id: "order_confirmed",       name: "🎉 Order Confirmed",       color: "#16a34a", wipLimit: null },
-        { id: "production",            name: "🏭 Production",            color: "#a87a1e", wipLimit: null },
-        { id: "quality_check",         name: "🔍 Quality Check",         color: "#0f766e", wipLimit: null },
-        { id: "ready_to_ship",         name: "📦 Ready to Ship",         color: "#1a5fb4", wipLimit: null },
-        { id: "shipped",               name: "🚚 Shipped",               color: "#6d28d9", wipLimit: null },
-        { id: "delivered",             name: "✅ Delivered",             color: "#117a4d", wipLimit: null },
-        { id: "on_hold",               name: "⏸️ On Hold",               color: "#eab308", wipLimit: null },
-        { id: "cancelled",             name: "❌ Cancelled",             color: "#b3261e", wipLimit: null },
+        { id: "in_designer",           name: "In Designer",            color: "#64748b", wipLimit: null },
+        { id: "designer_request",      name: "Designer Request",       color: "#6b7280", wipLimit: null },
+        { id: "design_revision",       name: "Design Revision",        color: "#a855f7", wipLimit: null },
+        { id: "design_in_progress",    name: "Design in Progress",     color: "#1a5fb4", wipLimit: 6 },
+        { id: "design_completed",      name: "Design Completed",       color: "#117a4d", wipLimit: null },
+        { id: "sent_to_customer",      name: "Sent to Customer",       color: "#0ea5e9", wipLimit: null },
+        { id: "awaiting_confirmation", name: "Awaiting Confirmation",  color: "#eab308", wipLimit: null },
+        { id: "on_hold",               name: "On Hold",                color: "#b46b00", wipLimit: null },
+        { id: "cancelled",             name: "Cancelled",              color: "#b3261e", wipLimit: null },
+        { id: "order_confirmed",       name: "Order Confirmed",        color: "#16a34a", wipLimit: null },
       ],
     };
     DATA.boards.push(board);
+  } else {
+    // Live board may still have the short 4-column list. Expand it locally
+    // so the designer pipeline is complete even before the next API sync.
+    const wanted = [
+      { name: "In Designer", color: "#64748b" },
+      { name: "Designer Request", color: "#6b7280" },
+      { name: "Design Revision", color: "#a855f7" },
+      { name: "Design in Progress", color: "#1a5fb4" },
+      { name: "Design Completed", color: "#117a4d" },
+      { name: "Sent to Customer", color: "#0ea5e9" },
+      { name: "Awaiting Confirmation", color: "#eab308" },
+      { name: "On Hold", color: "#b46b00" },
+      { name: "Cancelled", color: "#b3261e" },
+      { name: "Order Confirmed", color: "#16a34a" },
+    ];
+    const norm = (n) => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+    const aliases = {
+      "new design request": "designer request",
+      "in progress": "design in progress",
+      "changes requested": "design revision",
+    };
+    const have = new Map((board.columns || []).map(c => [norm(c.name), c]));
+    const next = [];
+    wanted.forEach((w, i) => {
+      let col = have.get(norm(w.name));
+      if (!col) {
+        for (const [from, to] of Object.entries(aliases)) {
+          if (to === norm(w.name) && have.has(from)) { col = have.get(from); break; }
+        }
+      }
+      if (col) {
+        col.name = w.name;
+        col.color = w.color;
+        next.push(col);
+      } else {
+        next.push({ id: "des_" + i + "_" + Date.now().toString(36), name: w.name, color: w.color, wipLimit: null });
+      }
+    });
+    board.columns = next;
   }
   return board;
 }
@@ -471,16 +502,17 @@ function findMatchingBoardColumn(sourceBoard, targetBoard, sourceColumnId) {
   const exactMatch = targetBoard.columns?.find(col => normalizeBoardColumnName(col.name) === normalizedTarget);
   if (exactMatch) return exactMatch;
 
-  // "New Design" and "New Design Request" are the same first step. Never
-  // substitute Design in Progress when that step is what was asked for.
+  // First intake steps share aliases across old and new Designer Board names.
   const aliases = {
-    "new design request": ["new design", "new"],
-    "new design": ["new design request", "new"],
-    "new": ["new design request", "new design"],
+    "new design request": ["new design", "new", "designer request", "in designer"],
+    "new design": ["new design request", "new", "designer request", "in designer"],
+    "new": ["new design request", "new design", "designer request", "in designer"],
+    "designer request": ["new design request", "new design", "new", "in designer"],
+    "in designer": ["designer request", "new design request", "new design", "new"],
   }[normalizedTarget] || [];
   const aliasMatch = targetBoard.columns?.find(col => aliases.includes(normalizeBoardColumnName(col.name)));
   if (aliasMatch) return aliasMatch;
-  if (normalizedTarget === "new design request" || normalizedTarget === "new design" || normalizedTarget === "new") {
+  if (["new design request", "new design", "new", "designer request", "in designer"].includes(normalizedTarget)) {
     return null;
   }
 
@@ -490,7 +522,7 @@ function findMatchingBoardColumn(sourceBoard, targetBoard, sourceColumnId) {
 
 function findNewDesignRequestColumn(board) {
   if (!board) return null;
-  const names = ["new design request", "new design", "new"];
+  const names = ["designer request", "in designer", "new design request", "new design", "new"];
   return (board.columns || []).find(col => names.includes(normalizeBoardColumnName(col.name))) || null;
 }
 
@@ -512,10 +544,17 @@ function findLinkedCard(card) {
 // Designer phase is safe-by-default: it simply won't sync until explicitly
 // added here, rather than syncing unexpectedly.
 const CLIENT_SYNC_ALLOWED_PHASES = [
+  "in designer",
+  "designer request",
   "new design request",
   "design revision",
   "design in progress",
   "design completed",
+  "sent to customer",
+  "awaiting confirmation",
+  "on hold",
+  "cancelled",
+  "canceled",
   "order confirmed",
 ].map(normalizeBoardColumnName);
 

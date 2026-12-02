@@ -165,18 +165,13 @@ function persistClientCardMedia(card) {
     attachments: _persistableAttachments(card.attachments),
     comments: _persistableComments(card.comments),
   };
-  // One write per card, not two - prefer the stable backend id so the
-  // same real card (e.g. client card + its Designer Board mirror, which
-  // share a dbId) converges on a single cache entry instead of drifting.
-  const id = card.dbId || card.id;
-  if (id) _saveCardMediaEntry(id, entry);
-  // The display code (DES-101) used to keep its own copy. A delete writes
-  // the updated list under dbId, but a refresh used to read the code key
-  // first and put the removed image back. Drop that extra copy on every save.
-  const otherId = card.dbId && card.id && card.dbId !== card.id ? card.id : null;
-  if (otherId) {
-    try { localStorage.removeItem(_cardMediaKey(otherId)); } catch (e) {}
-  }
+  // Write under BOTH keys. Production/Designer mirrors are rebuilt from
+  // localStorage on refresh and often look up media by display id
+  // (001-5-PROD) before dbId is reliable. Keeping only dbId made covers
+  // disappear after refresh on those copies.
+  if (card.dbId) _saveCardMediaEntry(card.dbId, entry);
+  if (card.id && card.id !== card.dbId) _saveCardMediaEntry(card.id, entry);
+  if (!card.dbId && card.id) _saveCardMediaEntry(card.id, entry);
 }
 
 // Try to save; if it still doesn't fit (huge recording + image together),
@@ -339,16 +334,158 @@ function persistProductionHandoff(sourceCard, productionCard) {
 // other, unrelated card being moved), so it's safe to call unconditionally.
 function persistProductionCardStatus(productionCard) {
   if (!productionCard) return;
-  const candidateIds = [productionCard.sourceCardId, productionCard.linkedCardId, productionCard.dbId].filter(Boolean);
+  const col = typeof getBoardColumn === "function"
+    ? getBoardColumn(productionCard.boardId, productionCard.status)
+    : ((DATA.boards || []).find(b => b.id === productionCard.boardId)?.columns || [])
+      .find(c => c.id === productionCard.status);
+  const statusName = col?.name || null;
+  const candidateIds = [
+    productionCard.id,
+    productionCard.sourceCardId,
+    productionCard.linkedCardId,
+    productionCard.dbId,
+  ].filter(Boolean);
+  let touched = false;
   candidateIds.forEach(id => {
     const key = _productionLinkKey(id);
     const existing = _loadJSON(key, null);
     if (!existing) return;
     existing.productionStatus = productionCard.status;
+    existing.productionStatusName = statusName;
     existing.productionBoardId = productionCard.boardId;
     if (productionCard.dbId) existing.productionDbId = productionCard.dbId;
+    if (productionCard.id) existing.productionCardId = productionCard.id;
     _saveJSON(key, existing);
+    touched = true;
   });
+  // Always keep a placement record keyed by the visible card id too.
+  if (productionCard.id) {
+    const key = _productionLinkKey(productionCard.id);
+    const existing = _loadJSON(key, null) || {
+      sourceCardId: productionCard.sourceCardId || null,
+      productionCardId: productionCard.id,
+    };
+    existing.productionStatus = productionCard.status;
+    existing.productionStatusName = statusName;
+    existing.productionBoardId = productionCard.boardId;
+    if (productionCard.dbId) existing.productionDbId = productionCard.dbId;
+    existing.productionCardId = productionCard.id;
+    _saveJSON(key, existing);
+    touched = true;
+  }
+  if (typeof persistCardPlacement === "function") persistCardPlacement(productionCard);
+  return touched;
+}
+
+// Universal last-known column for any card (live or local). Saved as both
+// id and name so a board UUID change cannot shove the card back to column 1.
+const CARD_PLACEMENT_PREFIX = "aurum_card_placement_v1:";
+
+function persistCardPlacement(card) {
+  if (!card || (!card.id && !card.dbId)) return;
+  const board = (DATA.boards || []).find(b => b.id === card.boardId);
+  const col = (board?.columns || []).find(c => c.id === card.status);
+  const entry = {
+    boardId: card.boardId || null,
+    boardName: board?.name || null,
+    columnId: card.status || null,
+    columnName: col?.name || null,
+    updatedAt: Date.now(),
+  };
+  if (card.id) _saveJSON(CARD_PLACEMENT_PREFIX + card.id, entry);
+  if (card.dbId && card.dbId !== card.id) _saveJSON(CARD_PLACEMENT_PREFIX + card.dbId, entry);
+}
+
+function readCardPlacement(card) {
+  if (!card) return null;
+  return (card.id && _loadJSON(CARD_PLACEMENT_PREFIX + card.id, null))
+    || (card.dbId && _loadJSON(CARD_PLACEMENT_PREFIX + card.dbId, null))
+    || null;
+}
+
+function rehydrateCardPlacements() {
+  (DATA.cards || []).forEach(card => {
+    const saved = readCardPlacement(card);
+    if (!saved) return;
+    const board = (saved.boardId && (DATA.boards || []).find(b => b.id === saved.boardId))
+      || (saved.boardName && (DATA.boards || []).find(b => b.name === saved.boardName))
+      || (DATA.boards || []).find(b => b.id === card.boardId);
+    if (!board) return;
+    if (saved.boardId && (DATA.boards || []).some(b => b.id === saved.boardId)) {
+      card.boardId = saved.boardId;
+    } else if (saved.boardName) {
+      const byName = (DATA.boards || []).find(b => b.name === saved.boardName);
+      if (byName) card.boardId = byName.id;
+    }
+    const home = (DATA.boards || []).find(b => b.id === card.boardId) || board;
+    let next = _statusOnBoard(home, saved.columnId, saved.columnName);
+    if (!next && saved.columnName) {
+      if (typeof BoardView !== "undefined" && BoardView._columnIdByName) {
+        next = BoardView._columnIdByName(home, saved.columnName);
+      } else if (typeof normalizeBoardColumnName === "function") {
+        const want = normalizeBoardColumnName(saved.columnName);
+        next = (home.columns || []).find(c => normalizeBoardColumnName(c.name) === want)?.id || null;
+      }
+    }
+    if (next) card.status = next;
+  });
+}
+
+// Map a saved column id onto the current board. After live boards replace
+// demo ids (b2 / "cad"), old productionStatus values no longer match — and
+// the card was dumped into column 0 on every refresh.
+function _statusOnBoard(board, statusId, statusNameHint) {
+  if (!board) return statusId || null;
+  const cols = board.columns || [];
+  if (statusId && cols.some(c => c.id === statusId)) return statusId;
+
+  let name = statusNameHint || null;
+  if (!name) {
+    for (const b of (DATA.boards || [])) {
+      const hit = (b.columns || []).find(c => c.id === statusId);
+      if (hit) { name = hit.name; break; }
+    }
+  }
+  if (!name && typeof statusId === "string") {
+    const demo = {
+      new: "Designer Request",
+      new_design_request: "Designer Request",
+      designer_request: "Designer Request",
+      in_designer: "In Designer",
+      progress: "Design in Progress",
+      design_in_progress: "Design in Progress",
+      design_revision: "Design Revision",
+      design_completed: "Design Completed",
+      sent_to_customer: "Sent to Customer",
+      awaiting_confirmation: "Awaiting Confirmation",
+      change: "Design Revision",
+      confirmed: "Order Confirmed",
+      order_confirmed: "Order Confirmed",
+      on_hold: "On Hold",
+      cancelled: "Cancelled",
+      queue: "Queue",
+      cad: "CAD",
+      wax: "Wax Model",
+      casting: "Casting",
+      setting: "Stone Setting",
+      polishing: "Polishing",
+      qc: "Quality Check",
+      ready: "Ready to Ship",
+    };
+    name = demo[statusId] || null;
+  }
+  if (name && typeof BoardView !== "undefined" && BoardView._columnIdByName) {
+    const mapped = BoardView._columnIdByName(board, name);
+    if (mapped) return mapped;
+  }
+  if (name && typeof normalizeBoardColumnName === "function") {
+    const want = normalizeBoardColumnName(name);
+    const hit = cols.find(c => normalizeBoardColumnName(c.name) === want
+      || (want === "order confirmed" && normalizeBoardColumnName(c.name) === "confirmed order")
+      || (want === "confirmed order" && normalizeBoardColumnName(c.name) === "order confirmed"));
+    if (hit) return hit.id;
+  }
+  return null;
 }
 
 // Rebuild every Production Floor hand-off card from the saved links. Must
@@ -405,11 +542,13 @@ function rehydrateProductionHandoffs(productionBoard) {
       serverCopy.hiddenFromDesigner = true;
       serverCopy.sourceCardId = sourceCard?.id || sourceCardId || serverCopy.sourceCardId || null;
       serverCopy.linkedCardId = sourceCard?.id || sourceCardId || serverCopy.linkedCardId || null;
-      const savedStatus = record.productionStatus;
-      if (savedStatus && typeof isUuid === "function" && isUuid(savedStatus)) {
-        const home = (DATA.boards || []).find(b => b.id === serverCopy.boardId);
-        if (home && (home.columns || []).some(col => col.id === savedStatus)) serverCopy.status = savedStatus;
+      const home = (DATA.boards || []).find(b => b.id === serverCopy.boardId) || board;
+      let mappedStatus = null;
+      if (record.productionStatusName && typeof BoardView !== "undefined" && BoardView._columnIdByName) {
+        mappedStatus = BoardView._columnIdByName(home, record.productionStatusName);
       }
+      if (!mappedStatus) mappedStatus = _statusOnBoard(home, record.productionStatus || serverCopy.status, record.productionStatusName);
+      if (mappedStatus) serverCopy.status = mappedStatus;
       if (sourceCard) {
         sourceCard.linkedCardId = serverCopy.id;
         if (!serverCopy.coverImage && sourceCard.coverImage) serverCopy.coverImage = sourceCard.coverImage;
@@ -447,11 +586,29 @@ function rehydrateProductionHandoffs(productionBoard) {
       sourceCard.linkedCardId = productionCardId;
     }
 
+    const targetBoard = (DATA.boards || []).find(b => b.id === productionBoardId) || board;
+    // Prefer the saved column NAME so we do not fall back to Order Confirmed
+    // when the column UUID changed after a live board recreate.
+    let resolvedStatus = null;
+    if (record.productionStatusName && typeof BoardView !== "undefined" && BoardView._columnIdByName) {
+      resolvedStatus = BoardView._columnIdByName(targetBoard, record.productionStatusName);
+    }
+    if (!resolvedStatus) resolvedStatus = _statusOnBoard(targetBoard, record.productionStatus);
+    if (!resolvedStatus && existingProduction) resolvedStatus = _statusOnBoard(targetBoard, existingProduction.status);
+    const placement = typeof readCardPlacement === "function"
+      ? readCardPlacement({ id: productionCardId, dbId: record.productionDbId })
+      : null;
+    if (!resolvedStatus && placement?.columnName && typeof BoardView !== "undefined" && BoardView._columnIdByName) {
+      resolvedStatus = BoardView._columnIdByName(targetBoard, placement.columnName);
+    }
+    if (!resolvedStatus && placement?.columnId) resolvedStatus = _statusOnBoard(targetBoard, placement.columnId);
+    // Last resort only — never preferred over a real saved stage.
+    if (!resolvedStatus) resolvedStatus = targetBoard?.columns?.[0]?.id || null;
     const productionData = {
       id: productionCardId,
       dbId: record.productionDbId || null,
       boardId: productionBoardId,
-      status: record.productionStatus || (board?.columns?.[0]?.id || null),
+      status: resolvedStatus,
       sourceCardId: sourceCard?.id || sourceCardId || null,
       linkedCardId: sourceCard?.id || sourceCardId || null,
       clientBoardId: sourceCard?.boardId || null,
@@ -793,11 +950,15 @@ function rehydrateDesignerBoardLinks(designerBoard) {
       sourceCard.clientBoardId = sourceCard.clientBoardId || record.sourceBoardId || sourceCard.boardId;
     }
 
+    const designerTarget = (DATA.boards || []).find(b => b.id === designerBoardId) || board;
+    const designerStatus = _statusOnBoard(designerTarget, record.designerStatus)
+      || (existingDesigner && _statusOnBoard(designerTarget, existingDesigner.status))
+      || (designerTarget?.columns?.[0]?.id || null);
     const designerData = {
       id: designerCardId,
       dbId: record.designerDbId || null,
       boardId: designerBoardId,
-      status: record.designerStatus || (board?.columns?.[0]?.id || null),
+      status: designerStatus,
       sourceCardId: sourceCard?.id || sourceCardId || null,
       linkedCardId: sourceCard?.id || sourceCardId || null,
       clientBoardId: sourceCard?.boardId || record.sourceBoardId || null,
