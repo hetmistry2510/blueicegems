@@ -500,7 +500,7 @@ export default async function cardsRoutes(fastify) {
         .select("approval_status").eq("id", req.params.id).maybeSingle();
       previousApproval = before?.approval_status ?? null;
     }
-    const { data, error } = await updateCardFields(serviceClient, req.params.id, patch);
+    let { data, error } = await updateCardFields(serviceClient, req.params.id, patch);
     if (error) throw error;
     // Infer a specific, truthful label from whichever fields were actually
     // patched when the caller didn't supply one - covers cases like
@@ -532,6 +532,13 @@ export default async function cardsRoutes(fastify) {
     });
     const actorId = user.isDev ? null : user.id;
     if (patch.approval_status === "approved") {
+      try {
+        const { placeApprovedCardOnDesignerBoard } = await import("../services/system-boards.js");
+        const placed = await placeApprovedCardOnDesignerBoard(data, req.log);
+        if (placed) data = placed;
+      } catch (err) {
+        req.log?.warn?.({ err: err.message, cardId: data.id }, "place on Designer Board failed");
+      }
       await onCardApproved({ card: data, actorId });
     }
     if (patch.approval_status && patch.approval_status !== previousApproval) {

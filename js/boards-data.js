@@ -1136,80 +1136,64 @@ function ensureDesignerBoardCard(card, options = {}) {
   if (!targetColumnId) return null;
 
   const fromBoard = (typeof getBoard === "function") ? getBoard(card.boardId) : null;
+  const fromBoardId = card.boardId;
+  const fromStatus = card.status;
   const approverName = options.approverName || "System";
   const activityText = options.activityText || `Approved by ${approverName} - moved to ${designerBoard.name}`;
 
-  let designerCard = DATA.cards.find(c => c.sourceCardId === card.id && c.boardId === designerBoard.id)
-    || DATA.cards.find(c => c.id === card.linkedCardId && c.boardId === designerBoard.id)
-    || DATA.cards.find(c => c.linkedCardId === card.id && c.boardId === designerBoard.id)
-    || DATA.cards.find(c => c.id === `${card.id}-DES`);
-
-  if (!designerCard) {
-    designerCard = {
-      ...card,
-      id: `${card.id}-DES`,
-      boardId: designerBoard.id,
-      status: targetColumnId,
-      sourceCardId: card.id,
-      linkedCardId: card.id,
-      clientBoardId: card.boardId,
-      activity: [{ time: "just now", text: activityText }],
-      archived: false,
-    };
-    DATA.cards.push(designerCard);
-    bringCardToColumnTop(designerCard);
-  }
-
-  designerCard.boardId = designerBoard.id;
-  designerCard.status = targetColumnId;
-  designerCard.sourceCardId = card.id;
-  designerCard.linkedCardId = card.id;
-  designerCard.clientBoardId = card.boardId;
-  designerCard.approvalStatus = "approved";
-  designerCard.accepted = true;
-  designerCard.coverImage = card.coverImage || designerCard.coverImage || null;
-  designerCard.voiceNote = card.voiceNote || designerCard.voiceNote || null;
-  designerCard.voiceFileId = card.voiceFileId || designerCard.voiceFileId || null;
-  if (Array.isArray(card.voiceNotes) && card.voiceNotes.length) {
-    designerCard.voiceNotes = card.voiceNotes.map(v => ({ ...v }));
-  }
-  designerCard.attachments = Array.isArray(card.attachments) && card.attachments.length
-    ? [...card.attachments]
-    : (Array.isArray(designerCard.attachments) ? designerCard.attachments : []);
-  designerCard.activity = designerCard.activity || [];
-  designerCard.activity.unshift({ time: "just now", text: activityText });
-
-  card.clientBoardId = card.clientBoardId || card.boardId;
-  card.linkedCardId = designerCard.id;
+  // Put the REAL card on the Designer Board. Client boards still see it via
+  // mirroring. A browser-only "-DES" twin left designers with an empty board
+  // after login on another device.
+  card.clientBoardId = card.clientBoardId || fromBoardId;
+  card.boardId = designerBoard.id;
+  card.status = targetColumnId;
   card.approvalStatus = "approved";
   card.accepted = true;
-  const homeColumn = findNewDesignRequestColumn(fromBoard);
-  if (homeColumn) card.status = homeColumn.id;
   card.activity = card.activity || [];
-  card.activity.unshift({ time: "just now", text: `Approved - remains visible on ${fromBoard?.name || "your order board"}` });
+  card.activity.unshift({ time: "just now", text: activityText });
+  bringCardToColumnTop(card);
+
+  // Drop any leftover local "-DES" twin so the designer list shows one card.
+  const desId = `${card.id}-DES`;
+  DATA.cards = (DATA.cards || []).filter(c => c && c.id !== desId && !(c.sourceCardId === card.id && c.boardId === designerBoard.id && c !== card));
+  card.linkedCardId = card.id;
 
   if (typeof persistClientCardMedia === "function") {
     persistClientCardMedia(card);
-    persistClientCardMedia(designerCard);
   }
   if (typeof persistDesignerBoardLink === "function") {
-    persistDesignerBoardLink(card, designerCard);
+    persistDesignerBoardLink(card, card);
+  }
+  if (typeof persistClientOrderDecision === "function") {
+    persistClientOrderDecision(card.id);
   }
 
-  // "New Design Request" is one of the 5 phases that sync between Client
-  // and Designer - route it through the exact same syncLinkedClientCard()
-  // path used for the other 4 (Design Revision, Design in Progress, Design
-  // Completed, Order Confirmed), instead of a separate, localStorage-only
-  // mechanism. This ensures the client's own card also gets a real backend
-  // API.cards.move() call for this first phase, not just subsequent ones.
-  const firstColumn = targetColumn;
-  if (typeof syncLinkedClientCard === "function" && firstColumn) {
-    syncLinkedClientCard(designerCard, designerBoard, firstColumn, {
-      activityText: `Approved by ${approverName} - now in ${firstColumn.name}`,
-    });
+  // Persist the board move so every designer login sees the same column.
+  if (typeof isLiveMode === "function" && isLiveMode() && card.dbId
+      && typeof isUuid === "function" && isUuid(designerBoard.id) && isUuid(targetColumnId)) {
+    const payload = { boardId: designerBoard.id, columnId: targetColumnId };
+    const run = async () => {
+      try {
+        if (window.API?.cards?.move) await API.cards.move(card.dbId, payload);
+      } catch (e) {
+        console.warn("[ensureDesignerBoardCard] move failed", e?.message || e);
+      }
+      try {
+        if (window.API?.cards?.update) {
+          await API.cards.update(card.dbId, { approval_status: "approved", _activity: "card_approved" });
+        }
+      } catch (e) {
+        console.warn("[ensureDesignerBoardCard] approval persist failed", e?.message || e);
+      }
+    };
+    run();
   }
 
-  return { card, designerCard, designerBoard, targetColumnId, fromBoard };
+  if (typeof announceCardMoved === "function" && fromBoardId !== designerBoard.id) {
+    try { announceCardMoved(card, fromBoardId, fromStatus, designerBoard.id, targetColumnId); } catch (e) {}
+  }
+
+  return { card, designerCard: card, designerBoard, targetColumnId, fromBoard };
 }
 
 // Move a card into the Designer Board when an Owner/Sales approver accepts it.

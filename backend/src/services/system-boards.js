@@ -139,3 +139,133 @@ export async function ensureSystemBoards(log, createdBy = null) {
     }
   }
 }
+
+async function findBoardByName(name) {
+  const { data, error } = await serviceClient
+    .from("boards")
+    .select("id, name")
+    .eq("archived", false)
+    .ilike("name", name);
+  if (error) throw error;
+  return (data || []).find(b => norm(b.name) === norm(name)) || null;
+}
+
+async function designerIntakeColumn(boardId) {
+  const { data, error } = await serviceClient
+    .from("board_columns")
+    .select("id, name, sort_order")
+    .eq("board_id", boardId)
+    .order("sort_order");
+  if (error) throw error;
+  const cols = data || [];
+  const preferred = ["designer request", "in designer", "new design request", "new design", "new"];
+  for (const want of preferred) {
+    const hit = cols.find(c => norm(c.name) === want);
+    if (hit) return hit;
+  }
+  return cols[0] || null;
+}
+
+async function matchingDesignerColumn(designerId, sourceColumnId) {
+  const intake = await designerIntakeColumn(designerId);
+  if (!sourceColumnId) return intake;
+  const { data: sourceCol } = await serviceClient
+    .from("board_columns")
+    .select("id, name")
+    .eq("id", sourceColumnId)
+    .maybeSingle();
+  const sourceName = norm(sourceCol?.name || "");
+  if (!sourceName) return intake;
+
+  const aliases = {
+    "new design request": "designer request",
+    "new design": "designer request",
+    "new": "designer request",
+    "in progress": "design in progress",
+    "changes requested": "design revision",
+    "design done": "design completed",
+    "confirmed order": "order confirmed",
+  };
+  const want = aliases[sourceName] || sourceName;
+
+  const { data: cols } = await serviceClient
+    .from("board_columns")
+    .select("id, name, sort_order")
+    .eq("board_id", designerId)
+    .order("sort_order");
+  const hit = (cols || []).find(c => norm(c.name) === want)
+    || (cols || []).find(c => norm(c.name) === sourceName);
+  return hit || intake;
+}
+
+// Put an approved order onto the real Designer Board so every designer login
+// sees it — not only the owner browser that kept a local "-DES" copy.
+// Keeps the same stage name when possible (Design Completed stays there).
+export async function placeApprovedCardOnDesignerBoard(card, log) {
+  if (!card?.id) return null;
+  if ((card.labels || []).some(l => String(l).startsWith("handoff:"))) return null;
+
+  const designer = await findBoardByName("Designer Board");
+  if (!designer) return null;
+  if (card.board_id === designer.id) return card;
+
+  const production = await findBoardByName("Production Floor");
+  if (production && card.board_id === production.id) return null;
+
+  const column = await matchingDesignerColumn(designer.id, card.column_id);
+  if (!column) return null;
+
+  const { data, error } = await serviceClient
+    .from("cards")
+    .update({
+      board_id: designer.id,
+      column_id: column.id,
+      approval_status: "approved",
+    })
+    .eq("id", card.id)
+    .select("*")
+    .maybeSingle();
+  if (error) throw error;
+  log?.info?.({ cardId: card.id, boardId: designer.id, columnId: column.id, stage: column.name }, "approved card placed on Designer Board");
+  return data;
+}
+
+// Repair older approvals that stayed on a client board (owner-only local
+// mirrors). Runs during bootstrap so the designer board is never empty for
+// work that was already accepted.
+export async function healApprovedCardsOntoDesignerBoard(log) {
+  const designer = await findBoardByName("Designer Board");
+  if (!designer) return 0;
+
+  const { data: boards, error: boardErr } = await serviceClient
+    .from("boards")
+    .select("id, client_id, name")
+    .eq("archived", false);
+  if (boardErr) throw boardErr;
+
+  const production = (boards || []).find(b => norm(b.name) === "production floor");
+  const clientBoardIds = (boards || [])
+    .filter(b => b.client_id && b.id !== designer.id && (!production || b.id !== production.id))
+    .map(b => b.id);
+  if (!clientBoardIds.length) return 0;
+
+  const { data: cards, error } = await serviceClient
+    .from("cards")
+    .select("id, board_id, column_id, labels, approval_status")
+    .eq("archived", false)
+    .eq("approval_status", "approved")
+    .in("board_id", clientBoardIds);
+  if (error) throw error;
+
+  let moved = 0;
+  for (const card of cards || []) {
+    try {
+      const out = await placeApprovedCardOnDesignerBoard(card, log);
+      if (out && out.board_id === designer.id) moved += 1;
+    } catch (err) {
+      log?.warn?.({ err: err.message, cardId: card.id }, "designer board heal failed");
+    }
+  }
+  if (moved) log?.info?.({ moved }, "healed approved cards onto Designer Board");
+  return moved;
+}

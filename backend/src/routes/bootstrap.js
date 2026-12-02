@@ -12,7 +12,7 @@ import { clientIdForUser } from "../helpers.js";
 import { syncClientProductBoards } from "../services/product-steps.js";
 import { applyCardSpecs } from "../services/card-specs.js";
 import { getSignedDownloadUrl, publicUrlFor, localFileUrl } from "../spaces.js";
-import { ensureSystemBoards } from "../services/system-boards.js";
+import { ensureSystemBoards, healApprovedCardsOntoDesignerBoard } from "../services/system-boards.js";
 
 export default async function bootstrapRoutes(fastify) {
   fastify.get("/", async (req, reply) => {
@@ -20,17 +20,27 @@ export default async function bootstrapRoutes(fastify) {
     // response is REDACTED based on their role (see below).
     // In development the dev-bypass user (owner) gets everything.
     const user = config.isProd ? req.requireAuth() : (req.user || { roleId: "owner", permissions: [] });
-    // Demo board ids (b1/b2) cannot store covers. Create real shared boards first.
-    if (user.roleId === "owner" || user.isDev) {
-      await ensureSystemBoards(req.log, user.id || null);
-    }
     const isOwner = user.roleId === "owner" || !!user.isDev;
     const isClient = user.roleId === "client";
+    // Designers/HOD/sales/production must always receive boards + cards even
+    // if role_permissions were trimmed in the live DB — otherwise the
+    // Designer Board opens empty while the owner still sees every order.
+    const staffWorkRoles = new Set(["designer", "hod", "sales", "production"]);
+    const isStaffWork = staffWorkRoles.has(String(user.roleId || "").toLowerCase());
+    // Demo board ids (b1/b2) cannot store covers. Create real shared boards first.
+    if (isOwner || isStaffWork) {
+      await ensureSystemBoards(req.log, user.id || null);
+      try {
+        await healApprovedCardsOntoDesignerBoard(req.log);
+      } catch (err) {
+        req.log?.warn?.({ err: err.message }, "designer board heal skipped");
+      }
+    }
     const perms = new Set(user.permissions || []);
     const allow = (key) => isOwner || perms.has(key);
     const myClientId = isClient ? await clientIdForUser(user) : null;
     const mine = myClientId || "00000000-0000-0000-0000-000000000000";
-    const seeWork = isOwner || allow("view_all_boards") || allow("edit_cards") || allow("create_cards");
+    const seeWork = isOwner || isStaffWork || allow("view_all_boards") || allow("edit_cards") || allow("create_cards");
     const seeMoney = isOwner || allow("view_invoices") || allow("record_payment") || allow("create_invoices") || allow("edit_invoices");
     const seeCatalog = isOwner || isClient || allow("view_catalog") || allow("manage_catalog");
     const seeRules = isOwner || allow("manage_automations");

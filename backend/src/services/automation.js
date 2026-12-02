@@ -85,9 +85,18 @@ export async function runScheduledAutomations() {
 async function execute(rule, event, context) {
   const kinds = actionKinds(rule.action);
   const card = context.card;
-  // Approving a request starts it in New Design Request. Design in Progress
-  // is a later step, chosen by hand after the design is on the board.
-  if (event === "card_approved" && card) await moveCard(card, /new design request|^new design$|^new$/i);
+  // Approving a request places it on the Designer Board intake column.
+  // Same-board "New Design Request" moves are not enough — designers only
+  // see work that actually lives on the Designer Board in the database.
+  if (event === "card_approved" && card) {
+    try {
+      const { placeApprovedCardOnDesignerBoard } = await import("./system-boards.js");
+      await placeApprovedCardOnDesignerBoard(card);
+    } catch (err) {
+      console.warn("[automations] designer board place failed", err.message);
+      await moveCard(card, /designer request|in designer|new design request|^new design$|^new$/i);
+    }
+  }
   else if (kinds.includes("move_progress") && card) await moveCard(card, /in progress/i);
   if (kinds.includes("move_done") && card) await moveCard(card, /design done|^done$/i);
   // Match the confirm column itself. /confirmed/ also hits "Awaiting Confirmation",

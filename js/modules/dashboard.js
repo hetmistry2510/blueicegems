@@ -1210,17 +1210,13 @@ const Dashboard = {
     }
 
     const approverName = (typeof Session !== "undefined" && Session.display) ? Session.display().name : "Sales";
-    const fromBoardId = card.boardId;
-    const fromStatus = card.status;
+    // Moves the real card onto the Designer Board so designers see it too.
     const moved = moveCardToDesignerBoard(card, {
       approverName,
       activityText: `Approved by ${approverName}  -  moved to Designer Board`,
     });
 
     if (moved) {
-      if (typeof announceCardMoved === "function") {
-        announceCardMoved(card, fromBoardId, fromStatus, moved.designerBoard.id, moved.targetColumnId);
-      }
       const targetColObj = (typeof getBoardColumn === "function")
         ? getBoardColumn(moved.designerBoard.id, moved.targetColumnId)
         : null;
@@ -1235,37 +1231,15 @@ const Dashboard = {
         });
       }
 
-      // Notify the client by email that their order has entered the Designer Board.
       if (typeof notifyClientOfCardPhaseChange === "function") {
         notifyClientOfCardPhaseChange(card, moved.designerBoard, targetColObj);
       }
 
-      showToast(`✓ ${cardId} approved → New Design Request`);
+      showToast(`✓ ${cardId} approved → ${targetColObj?.name || "Designer Request"}`);
     } else {
+      card.approvalStatus = "approved";
+      if (typeof persistClientOrderDecision === "function") persistClientOrderDecision(card.id);
       showToast(`✓ ${cardId} approved`);
-    }
-
-    // Mark as approved so it drops off the Owner/Sales "awaiting approval" feed.
-    card.approvalStatus = "approved";
-    // Instant local reflection + offline-safe cache (small string, self-prunes
-    // once the backend confirms it  -  see client-portal.js).
-    if (typeof persistClientOrderDecision === "function") persistClientOrderDecision(card.id);
-
-    // ROOT-CAUSE FIX: this used to stop here  -  approvalStatus only ever
-    // lived in memory + localStorage, which is exactly why an approved
-    // design fell back to "pending" and reappeared in this list after a
-    // refresh or a cleared localStorage. approval_status is now a real
-    // column (see migration 0002), so persist it for real.
-    if (window.__AURUM_LIVE__ && window.API?.cards?.update && card.dbId) {
-      try {
-        await API.cards.update(card.dbId, {
-          approval_status: "approved",
-          _activity: "card_approved",
-        });
-      } catch (e) {
-        console.warn("[Dashboard] Could not persist approval to backend", e);
-        showToast("⚠ Approved locally, but saving to the server failed  -  it may revert on refresh.");
-      }
     }
 
     AppState.refresh();

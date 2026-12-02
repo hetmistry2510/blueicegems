@@ -376,6 +376,27 @@ function designStudioExcludedBoard(board) {
 // Every design card, placed in the matching column of the one design board.
 // Display copies keep the real card untouched. A Designer Board mirror is
 // hidden when the original order is already in the list.
+function _designStudioColumnAliases(normName) {
+  const n = String(normName || "");
+  const map = {
+    "new design request": ["designer request", "in designer"],
+    "new design": ["designer request", "in designer"],
+    "new": ["designer request", "in designer"],
+    "designer request": ["new design request", "in designer", "new design", "new"],
+    "in designer": ["designer request", "new design request"],
+    "in progress": ["design in progress"],
+    "design in progress": ["in progress"],
+    "changes requested": ["design revision"],
+    "design revision": ["changes requested"],
+    "design done": ["design completed"],
+    "design completed": ["design done"],
+    "awaiting confirmation": ["awaiting for confirmation"],
+    "confirmed order": ["order confirmed"],
+    "order confirmed": ["confirmed order"],
+  };
+  return map[n] || [];
+}
+
 function cardsForDesignStudio(studioBoard) {
   if (!studioBoard) return [];
   const boardIds = new Set(
@@ -383,9 +404,18 @@ function cardsForDesignStudio(studioBoard) {
       .filter(b => b && !b.archived && !designStudioExcludedBoard(b))
       .map(b => b.id)
   );
+  // Always include the studio itself even if filters above miss it.
+  if (studioBoard.id) boardIds.add(studioBoard.id);
+
   const viewerIsDesigner = ((typeof AppState !== "undefined" && AppState.role) || "").toLowerCase() === "designer";
   const raw = (DATA.cards || []).filter(c => {
-    if (c.archived || c.hiddenFromDesigner || !boardIds.has(c.boardId)) return false;
+    if (!c || c.archived || c.hiddenFromDesigner) return false;
+    // Cards already on the Designer Board always show (that is their home).
+    if (c.boardId === studioBoard.id) {
+      if (typeof cardWaitsForApproval === "function" && cardWaitsForApproval(c)) return false;
+      return true;
+    }
+    if (!boardIds.has(c.boardId)) return false;
     if (typeof cardWaitsForApproval === "function" && cardWaitsForApproval(c)) return false;
     // Order Confirmed is the end of design. The designer must not keep
     // seeing the job after it has been handed to production.
@@ -412,6 +442,13 @@ function cardsForDesignStudio(studioBoard) {
     let match = (studioBoard.columns || []).find(col =>
       (typeof normalizeBoardColumnName === "function" ? normalizeBoardColumnName(col.name) : col.name) === norm
     );
+    if (!match && norm) {
+      const aliases = _designStudioColumnAliases(norm);
+      match = (studioBoard.columns || []).find(col => {
+        const cn = normalizeBoardColumnName(col.name);
+        return aliases.includes(cn);
+      });
+    }
     if (!match && norm && typeof PRODUCTION_TO_CLIENT_PHASE_NAME !== "undefined") {
       const phase = PRODUCTION_TO_CLIENT_PHASE_NAME[norm];
       if (phase) {
@@ -420,7 +457,7 @@ function cardsForDesignStudio(studioBoard) {
         );
       }
     }
-    const col = match || studioBoard.columns?.[0];
+    const col = match || findNewDesignRequestColumn(studioBoard) || studioBoard.columns?.[0];
     if (!col) return c;
     return {
       ...c,
@@ -6201,18 +6238,13 @@ const ProjectsView = {
     const c = DATA.cards.find(x => x.id === cardId);
     if (!c) return;
 
-    const fromBoardId = c.boardId;
-    const fromStatus = c.status;
+    const fromBoard = getBoard(c.clientBoardId || c.boardId);
     const moved = moveCardToDesignerBoard(c, {
       approverName: "System",
       activityText: `Order ${c.id} accepted and moved to Designer Board`,
     });
     if (!moved) { showToast("✗ Designer Board not found"); return; }
-    if (typeof announceCardMoved === "function") {
-      announceCardMoved(c, fromBoardId, fromStatus, moved.designerBoard.id, moved.targetColumnId);
-    }
 
-    const fromBoard = getBoard(c.boardId);
     const targetColObj = (typeof getBoardColumn === "function")
       ? getBoardColumn(moved.designerBoard.id, moved.targetColumnId)
       : null;
